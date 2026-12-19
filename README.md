@@ -4,7 +4,7 @@
 
 [![Demo video: a flight seen through the goggles](media/demo.jpg)](media/demo.mp4)
 
-*Demo video (click): the goggles' own recording of a flight with a 65 mm whoop, started with a switch of the radio.*
+*Demo video (click): first a look through the lens, then the goggles' own recording of a flight with a 65 mm whoop. The recorder skips frames, so the flight was edited to a steady 60 fps. Music: ZERTAL, "pyro - slowed" (not covered by this repository's license).*
 
 > [!CAUTION]
 > **DISCLAIMER — EXPERIMENTAL SOFTWARE, RECEIVE-ONLY, NO AFFILIATION**
