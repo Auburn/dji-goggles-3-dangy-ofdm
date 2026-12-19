@@ -41,6 +41,40 @@ Status: **alpha / WIP**. Live `720p60` from real transmitters works on physical 
 | Recording | The goggles' own recorder, by its Record button or a switch of the radio (`record.c`, `view/rec_switch.h`, setting **Record by radio switch**, off by default) |
 | Start | The last channel opens by itself after power-on (setting **Open at power-on**, off by default) |
 
+## How good is it?
+
+Measured in December 2026 with **one** pair of Goggles 3 against the video system's own goggles. Small samples: take the numbers as a rough guide.
+
+**Latency**, from the quad's camera to the display at `720p60`. A lamp was switched off, and one lens was filmed at 240 fps:
+
+| Goggles | Latency | Measurements |
+|---|---|---|
+| Goggles 3 with this mod | about 38 ms (± 7) | 6 |
+| The system's own goggles | about 25 ms (± 7) | 7 |
+
+That is about 13 ms more (± 10). It includes the camera's wait for its next picture, so it cannot be compared with figures for the radio link alone.
+
+**Reception.** Both goggles received and recorded the same flights at the same time. Share of the picture that was broken, estimated from the recordings:
+
+| Flight | Goggles 3 with this mod | The system's own goggles |
+|---|---|---|
+| 3.5" quad, near | 6.6 % | 2.1 % |
+| 3.5" quad, farther out | 18.6 % | 1.8 % |
+| 65 mm whoop, near | 3.7 % | 4.6 % |
+| 3.5" quad, long range | 22.2 % | 1.5 % |
+
+Antennas and the place of the goggles count too and were not the same.
+
+### Known limits
+
+- **Range:** farther out the picture breaks up much earlier than in the system's own goggles.
+- **Recordings:** the goggles' recorder takes about 50 pictures a second from a display that shows 60 fps video, and some more get lost. In five recordings 41 to 49 fps were left, and the files play 8 to 12 % too slow. [`tools/dvrfix.py`](tools/README.md) repairs both on a computer.
+
+### Next
+
+1. Better reception at a distance.
+2. Recordings with true times, then without missing pictures.
+
 ## Recording with a switch of the radio
 
 The goggles have no receiver for an ELRS backpack, so the switch comes over the video link: Betaflight's OSD element *AUX value* writes the channel's value behind a sign of one's choice, and the mod reads it and does not draw it.
@@ -53,7 +87,7 @@ set osd_aux_pos = 2145       # OSD profile 1, column 1, row 3: any place where n
 save
 ```
 
-Make a backup (`diff all`) first, and turn on **Record by radio switch** in the mod's settings. It is off by default because the sign comes with the picture: a picture of somebody else could carry it too. A change of the switch starts or stops the recording; when the link is lost or the battery is changed, the recording goes on; leaving OpenOFDM stops it. Betaflight writes the value once a second, so it takes one to two seconds. The file is a normal `DJI_nnnn.MOV` on the SD card, with the OSD in it; its frame rate varies (about 36 fps on average was measured).
+Make a backup (`diff all`) first, and turn on **Record by radio switch** in the mod's settings. It is off by default because the sign comes with the picture: a picture of somebody else could carry it too. A change of the switch starts or stops the recording; when the link is lost or the battery is changed, the recording goes on; leaving OpenOFDM stops it. Betaflight writes the value once a second, so it takes one to two seconds. The file is a normal `DJI_nnnn.MOV` on the SD card, with the OSD in it; see [Known limits](#known-limits) for its frame rate.
 
 If nothing is recorded, look for `record switch on` / `off` in `open_ofdm.log`. If it is not there, the sign does not reach the goggles: something else may be drawn over its place.
 
@@ -221,6 +255,10 @@ OFDM_DUMP=/tmp/r.bin open_ofdm_view --engine hook -f 5658 --band narrow --gain 0
 open_ofdm_view --replay /tmp/r.bin --band narrow
 open_ofdm_view --replay recording.cs16 --rate 40000000 --band narrow --ppm frame0.ppm
 ```
+
+### Tools for recordings
+
+[`tools/`](tools/README.md) has three programs for the computer: `dvrfix.py` brings a recording back to a steady 60 fps, `sidebyside.py` puts two recordings of the same flight next to each other, and `latency.py` measures the latency from a phone's slow-motion clip.
 
 ## OPENOFDM in Select Aircraft
 
