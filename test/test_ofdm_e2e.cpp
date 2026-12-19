@@ -940,14 +940,11 @@ static int run_sparrow2_mrc4_e2e_test(const char *label, bool clip_ant0) {
     std::vector<uint8_t> pkt(iqp_payload_bytes(IQP_FMT_IQ66_27M, FR27) + 4u);
     std::vector<ofdm_cf_t> rs_out(ofdm_resampler_capacity(&rs, FR27));
 
-    uint32_t rd_bytes = 0u, ph = 0u, shift = 99u, upd_cnt = 0u, prev_pk = 0u;
+    uint32_t rd_bytes = 0u, ph = 0u, shift = 99u;
     while (in_cursor < n3072) {
         const uint32_t adv = FR27 + (ph + 31u * FR27) / 225u;
-        if (!mrc.have || (upd_cnt++ & 7u) == 0u) ap_mrc4_update(&mrc, ring.data(), RING_BYTES, rd_bytes, adv + 3u);
-        if (shift > 6u) shift = iqp_pick_shift(IQP_FMT_IQ66_27M, mrc.rf_peak * 2u, IQP_SHIFT_MAX_IQ66 + 1u);
-        else            shift = iqp_pick_shift(IQP_FMT_IQ66_27M, prev_pk, shift);
-        if (shift < 2u) shift = 2u;
-        else if (shift > 6u) shift = 6u;
+        ap_mrc4_update(&mrc, ring.data(), RING_BYTES, rd_bytes, adv + 3u);
+        shift = ap_mrc4_pick_shift(&mrc, shift);
 
         const uint32_t n_ap   = ((FR27 * 12u / 25u) & ~63u) + 32u;
         const uint32_t n_cp   = FR27 - n_ap;
@@ -955,7 +952,7 @@ static int run_sparrow2_mrc4_e2e_test(const char *label, bool clip_ant0) {
         const uint32_t ph_cp  = (ph + 31u * n_ap) % 225u;
         const uint32_t rd_cp  = (rd_bytes + adv_ap * 8u) % RING_BYTES;
 
-        prev_pk = cp_ofdm27_mrc4_iq66_tiled(&mrc.wr01, ring.data(), RING_BYTES, rd_bytes, ph, n_ap,
+        (void)cp_ofdm27_mrc4_iq66_tiled(&mrc.wr01, ring.data(), RING_BYTES, rd_bytes, ph, n_ap,
                                            shift + 4u, pkt.data(), tile, out_tile);
         (void)cp_ofdm27_mrc4_iq66_tiled(&mrc.wr01, ring.data(), RING_BYTES, rd_cp, ph_cp, n_cp,
                                        shift + 4u, pkt.data() + (n_ap >> 1) * 3u, tile, nullptr);

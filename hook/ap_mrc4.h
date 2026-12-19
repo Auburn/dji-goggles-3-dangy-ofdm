@@ -17,17 +17,22 @@
 #endif
 #include "../view/iq_pack.h"
 
+#define AP_MRC4_LINES 16u     /* cache lines of 4 records a block: every record of a line costs one miss together */
+#define AP_MRC4_RECS  (AP_MRC4_LINES * 4u)
+#define AP_MRC4_NORM  89       /* |w| in Q7: 8 parts of it add up to at most sqrt(8) * 89 = 252, so no sum passes int16 */
+
 typedef struct {
     /* First 6 words loaded via ldmia in ap_mrc4_combine_w_span — keep order & alignment! */
     uint32_t wr01, wr23;      /* packed int16 [wr1 | wr0], [wr3 | wr2] */
     uint32_t wi01, wi23;      /* packed int16 [wi1 | wi0], [wi3 | wi2] */
     uint32_t nwi01, nwi23;    /* packed int16 [-wi1 | -wi0], [-wi3 | -wi2] */
-    int32_t  cr[4], ci[4];    /* smoothed cross-correlation with ref */
-    uint32_t p[4];            /* smoothed signal power */
-    int16_t  wr[4], wi[4];    /* Q7 complex weights: |w| <= 127, sum(|wr|+|wi|) <= 254 */
+    int16_t  wr[4], wi[4];    /* Q7 complex weights, conj(v), of constant length AP_MRC4_NORM */
+    int32_t  vr[4], vi[4];    /* the same in Q14: the next block's power iteration starts from it */
     uint32_t have;
-    uint32_t ref;
+    uint32_t ref;             /* strongest antenna: for the display only, the output's phase does not hang on it */
     uint32_t rf_peak;         /* max(|I|, |Q|) across all 4 chains on 12-bit (int8 << 4) scale */
+    uint32_t out;             /* antennas left out because they clip, a bit each */
+    uint32_t out_pow;         /* mean I^2 (= Q^2) of the combined 16-bit output */
 } ap_mrc4_t;
 
 static inline void ap_mrc4_pack_weights(ap_mrc4_t *m)
@@ -43,179 +48,237 @@ static inline void ap_mrc4_pack_weights(ap_mrc4_t *m)
 static inline void ap_mrc4_reset(ap_mrc4_t *m)
 {
     for (uint32_t a = 0u; a < 4u; a++) {
-        m->cr[a] = 0;
-        m->ci[a] = 0;
-        m->p[a]  = 0u;
-        m->wr[a] = (a == 2u) ? 127 : 0;
+        m->wr[a] = (a == 2u) ? AP_MRC4_NORM : 0;
         m->wi[a] = 0;
+        m->vr[a] = (a == 2u) ? 16384 : 0;
+        m->vi[a] = 0;
     }
     m->have    = 0u;
     m->ref     = 2u;
     m->rf_peak = 0u;
+    m->out     = 0u;
+    m->out_pow = 0u;
     ap_mrc4_pack_weights(m);
 }
 
-static inline uint32_t ap_mrc4_sample_stats(const uint32_t *ring_base, uint32_t ring_len,
-                                            uint32_t rd_bytes, uint32_t n_in, uint32_t ref,
-                                            uint32_t p_out[4], int32_t cr_out[4], int32_t ci_out[4],
-                                            uint32_t clip_out[4])
+/* z = [Q:i16 | I:i16]: re and im of a * conj(b), added to acc; and the larger of each unsigned byte */
+#if defined(__ARM_FEATURE_DSP) && __ARM_FEATURE_DSP
+static inline int32_t ap_mrc4_re(uint32_t a, uint32_t b, int32_t acc)
 {
-    uint32_t pk8 = 0u;
-    for (uint32_t a = 0u; a < 4u; a++) {
-        p_out[a] = 0u;
-        cr_out[a] = 0;
-        ci_out[a] = 0;
-        clip_out[a] = 0u;
+    __asm__("smlad %0, %1, %2, %0" : "+r"(acc) : "r"(a), "r"(b));
+    return acc;
+}
+static inline int32_t ap_mrc4_im(uint32_t a, uint32_t b, int32_t acc)
+{
+    __asm__("smlsdx %0, %2, %1, %0" : "+r"(acc) : "r"(a), "r"(b));
+    return acc;
+}
+static inline uint32_t ap_mrc4_max8(uint32_t a, uint32_t b)
+{
+    uint32_t d;
+    __asm__("uqsub8 %0, %1, %2" : "=r"(d) : "r"(b), "r"(a));
+    return a + d;   /* a byte never passes 255: no carry */
+}
+#else
+static inline int32_t ap_mrc4_re(uint32_t a, uint32_t b, int32_t acc)
+{
+    return acc + (int32_t)(int16_t)a * (int16_t)b + (int32_t)(int16_t)(a >> 16) * (int16_t)(b >> 16);
+}
+static inline int32_t ap_mrc4_im(uint32_t a, uint32_t b, int32_t acc)
+{
+    return acc + (int32_t)(int16_t)(a >> 16) * (int16_t)b - (int32_t)(int16_t)a * (int16_t)(b >> 16);
+}
+static inline uint32_t ap_mrc4_max8(uint32_t a, uint32_t b)
+{
+    uint32_t r = 0u;
+    for (uint32_t s = 0u; s < 32u; s += 8u) {
+        const uint32_t x = (a >> s) & 0xffu, y = (b >> s) & 0xffu;
+        r |= (x > y ? x : y) << s;
     }
-    const uint32_t stride_bytes = 367u * 8u; /* coprime stride, 64 samples across frame (~320 Hz) */
-    uint32_t off = rd_bytes;
-    uint32_t sampled = 0u;
-    for (uint32_t k = 0u; k < n_in && sampled < 64u; k += 367u, sampled++) {
-        const uint32_t w0 = ring_base[off >> 2];
-        const uint32_t w1 = ring_base[(off >> 2) + 1u];
-        int32_t si[4], sq[4];
-        si[0] = (int8_t)(w0 & 0xffu);
-        sq[0] = (int8_t)((w0 >> 8) & 0xffu);
-        si[1] = (int8_t)((w0 >> 16) & 0xffu);
-        sq[1] = (int8_t)(w0 >> 24);
-        si[2] = (int8_t)(w1 & 0xffu);
-        sq[2] = (int8_t)((w1 >> 8) & 0xffu);
-        si[3] = (int8_t)((w1 >> 16) & 0xffu);
-        sq[3] = (int8_t)(w1 >> 24);
-        const int32_t ri = si[ref], rq = sq[ref];
-        for (uint32_t a = 0u; a < 4u; a++) {
-            const int32_t i = si[a], q = sq[a];
-            const uint32_t ai = (uint32_t)(i < 0 ? -i : i);
-            const uint32_t aq = (uint32_t)(q < 0 ? -q : q);
-            if (ai > pk8) pk8 = ai;
-            if (aq > pk8) pk8 = aq;
-            if (ai >= 118u || aq >= 118u) clip_out[a]++;
-            p_out[a]  += (uint32_t)(i * i + q * q);
-            cr_out[a] += i * ri + q * rq;
-            ci_out[a] += q * ri - i * rq;
-        }
-        off += stride_bytes;
-        while (off >= ring_len) off -= ring_len;
+    return r;
+}
+#endif
+
+static inline uint32_t ap_mrc4_isqrt(uint32_t x)
+{
+    uint32_t r = 0u, b = 1u << 30;
+    while (b > x) b >>= 2;
+    while (b) {
+        if (x >= r + b) { x -= r + b; r = (r >> 1) + b; }
+        else r >>= 1;
+        b >>= 2;
     }
-    return pk8 << 4;
+    return r;
 }
 
-static inline void ap_mrc4_update(ap_mrc4_t *m, const uint32_t *ring_base, uint32_t ring_len,
+typedef struct {
+    int32_t  p[4];              /* sum |x_a|^2 */
+    int32_t  re[6], im[6];      /* sum x_a conj(x_b), (a, b) = 01 02 03 12 13 23 */
+    uint32_t clip[4];           /* records with a part of 118 or more */
+    uint32_t peak8;
+} ap_mrc4_cov_t;
+
+/* The 4 x 4 covariance over AP_MRC4_RECS records spread evenly over the block, whole cache lines at a time (neighbours'
+ * noise is as good as independent). 2 * 64 * 2 * 128^2 < 2^22. */
+static inline void ap_mrc4_cov(const uint32_t *ring_base, uint32_t ring_len, uint32_t rd_bytes, uint32_t n_in,
+                               ap_mrc4_cov_t *c)
+{
+    const uint32_t step = (((n_in - 8u) / AP_MRC4_LINES) & ~3u) * 8u;
+    int32_t p0 = 0, p1 = 0, p2 = 0, p3 = 0;
+    uint32_t pk0 = 0u, pk1 = 0u, cl01 = 0u, cl23 = 0u;
+    for (uint32_t k = 0u; k < 6u; k++) c->re[k] = c->im[k] = 0;
+    uint32_t off = (rd_bytes & ~31u) + 32u;
+    for (uint32_t l = 0u; l < AP_MRC4_LINES; l++, off += step) {
+        while (off >= ring_len) off -= ring_len;
+        const uint32_t *s = ring_base + (off >> 2);
+        for (uint32_t r = 0u; r < 4u; r++, s += 2) {
+            const uint32_t w0 = s[0], w1 = s[1];
+            const uint32_t z0 = ((uint32_t)(int32_t)(int8_t)w0 & 0xffffu)         | ((uint32_t)(int32_t)(int8_t)(w0 >> 8) << 16);
+            const uint32_t z1 = ((uint32_t)(int32_t)(int8_t)(w0 >> 16) & 0xffffu) | ((uint32_t)((int32_t)w0 >> 24) << 16);
+            const uint32_t z2 = ((uint32_t)(int32_t)(int8_t)w1 & 0xffffu)         | ((uint32_t)(int32_t)(int8_t)(w1 >> 8) << 16);
+            const uint32_t z3 = ((uint32_t)(int32_t)(int8_t)(w1 >> 16) & 0xffffu) | ((uint32_t)((int32_t)w1 >> 24) << 16);
+            p0 = ap_mrc4_re(z0, z0, p0);
+            p1 = ap_mrc4_re(z1, z1, p1);
+            p2 = ap_mrc4_re(z2, z2, p2);
+            p3 = ap_mrc4_re(z3, z3, p3);
+            c->re[0] = ap_mrc4_re(z0, z1, c->re[0]); c->im[0] = ap_mrc4_im(z0, z1, c->im[0]);
+            c->re[1] = ap_mrc4_re(z0, z2, c->re[1]); c->im[1] = ap_mrc4_im(z0, z2, c->im[1]);
+            c->re[2] = ap_mrc4_re(z0, z3, c->re[2]); c->im[2] = ap_mrc4_im(z0, z3, c->im[2]);
+            c->re[3] = ap_mrc4_re(z1, z2, c->re[3]); c->im[3] = ap_mrc4_im(z1, z2, c->im[3]);
+            c->re[4] = ap_mrc4_re(z1, z3, c->re[4]); c->im[4] = ap_mrc4_im(z1, z3, c->im[4]);
+            c->re[5] = ap_mrc4_re(z2, z3, c->re[5]); c->im[5] = ap_mrc4_im(z2, z3, c->im[5]);
+            /* |x| of each byte (of a negative one |x| - 1) */
+            const uint32_t a0 = w0 ^ (((w0 >> 7) & 0x01010101u) * 0xffu), a1 = w1 ^ (((w1 >> 7) & 0x01010101u) * 0xffu);
+            pk0 = ap_mrc4_max8(pk0, a0);
+            pk1 = ap_mrc4_max8(pk1, a1);
+            const uint32_t t0 = (a0 + 0x0a0a0a0au) & 0x80808080u, t1 = (a1 + 0x0a0a0a0au) & 0x80808080u;
+            cl01 += ((t0 | (t0 >> 8)) >> 7) & 0x00010001u;
+            cl23 += ((t1 | (t1 >> 8)) >> 7) & 0x00010001u;
+        }
+    }
+    c->p[0] = p0; c->p[1] = p1; c->p[2] = p2; c->p[3] = p3;
+    c->clip[0] = cl01 & 0xffffu; c->clip[1] = cl01 >> 16;
+    c->clip[2] = cl23 & 0xffffu; c->clip[3] = cl23 >> 16;
+    pk0 = ap_mrc4_max8(pk0, pk1);
+    pk0 = ap_mrc4_max8(pk0, pk0 >> 16);
+    pk0 = ap_mrc4_max8(pk0, pk0 >> 8);
+    c->peak8 = pk0 & 0xffu;
+}
+
+/* The weights for the block at rd_bytes from that block itself, every block and without a memory: the channel of a moving
+ * quad is another one after a millisecond or two.
+ * w is the covariance's strongest eigenvector, by power iteration from the last block's. Noise of one power on all four
+ * adds a multiple of 1 to the covariance and leaves it where it is, no antenna is a reference (nor is there one to
+ * change), and as v_new = R v_old has v_old^H v_new > 0 the output's phase goes on over the block's boundary. Its length
+ * is constant, so the output's level is the channel's own and does not jump with the weights' angles. */
+static __attribute__((noinline, unused)) void ap_mrc4_update(ap_mrc4_t *m, const uint32_t *ring_base, uint32_t ring_len,
                                   uint32_t rd_bytes, uint32_t n_in)
 {
-    if (n_in == 0u || ring_len == 0u) return;
+    if (ring_len == 0u || n_in < 5u * AP_MRC4_LINES) return;    /* a stub before a pause: the last block's weights do */
 
-    uint32_t clip[4];
-    for (int pass = 0; pass < 2; pass++) {
-        uint32_t p_new[4];
-        int32_t cr_new[4], ci_new[4];
-        m->rf_peak = ap_mrc4_sample_stats(ring_base, ring_len, rd_bytes, n_in, m->ref, p_new, cr_new, ci_new, clip);
-        if (!m->have) {
-            for (uint32_t a = 0u; a < 4u; a++) {
-                m->p[a]  = p_new[a];
-                m->cr[a] = cr_new[a];
-                m->ci[a] = ci_new[a];
-            }
-            m->have = 1u;
-        } else {
-            for (uint32_t a = 0u; a < 4u; a++) {
-                m->p[a]  = (m->p[a] * 3u + p_new[a]) >> 2;
-                m->cr[a] = (m->cr[a] * 3 + cr_new[a]) >> 2;
-                m->ci[a] = (m->ci[a] * 3 + ci_new[a]) >> 2;
-            }
-        }
+    ap_mrc4_cov_t c;
+    ap_mrc4_cov(ring_base, ring_len, rd_bytes, n_in, &c);
+    m->rf_peak = c.peak8 << 4;
 
-        uint32_t best = m->ref;
-        uint32_t best_clean = 4u;
-        for (uint32_t a = 0u; a < 4u; a++) {
-            if (m->p[a] > m->p[best]) best = a;
-            if (clip[a] < 2u && (best_clean == 4u || m->p[a] > m->p[best_clean])) best_clean = a;
-        }
-
-        const uint32_t cur = m->ref;
-        uint32_t next_ref = cur;
-        if (clip[cur] >= 2u && best_clean < 4u && m->p[best_clean] >= 1400u && m->p[best_clean] >= m->p[cur] / 64u) {
-            next_ref = best_clean;
-        } else {
-            const uint32_t cand = (best_clean < 4u && m->p[best_clean] >= 1400u && m->p[best_clean] >= m->p[best] / 64u) ? best_clean : best;
-            if (cand != cur && m->p[cand] > m->p[cur] * 4u) next_ref = cand;
-        }
-        if (next_ref == cur) break;
-        m->ref = next_ref;
-        m->have = 0u;
-    }
-
-    int32_t ca_r[4], ca_i[4];
-    uint32_t any_clean = 0u, max_clean_p = 0u;
+    /* An antenna is left out only when half of its records clip and another has 1/64 of its power, until less than a
+     * quarter do: clipping that is rarer costs less than the antenna, and one that goes in and out costs most. */
+    uint32_t best = 0u;
+    int32_t clean = 0;
     for (uint32_t a = 0u; a < 4u; a++) {
-        if (clip[a] < 2u) {
-            any_clean = 1u;
-            if (m->p[a] > max_clean_p) max_clean_p = m->p[a];
-        }
+        const uint32_t lim = (m->out >> a) & 1u ? AP_MRC4_RECS / 4u : AP_MRC4_RECS / 2u;
+        if (c.clip[a] >= lim) m->out |= 1u << a;
+        else                  m->out &= ~(1u << a);
+        if (!((m->out >> a) & 1u) && c.p[a] > clean) clean = c.p[a];
     }
-
-    uint32_t s_sum = 0u, s_top = 0u;
     for (uint32_t a = 0u; a < 4u; a++) {
-        if (any_clean && clip[a] >= 2u && max_clean_p >= 1400u && max_clean_p >= m->p[a] / 64u) {
-            ca_r[a] = 0;
-            ca_i[a] = 0;
-        } else {
-            ca_r[a] = m->cr[a];
-            ca_i[a] = -m->ci[a];
-        }
-        const uint32_t ar = (uint32_t)(ca_r[a] < 0 ? -ca_r[a] : ca_r[a]);
-        const uint32_t ai = (uint32_t)(ca_i[a] < 0 ? -ca_i[a] : ca_i[a]);
-        s_sum += ar + ai;
-        if (ar > s_top) s_top = ar;
-        if (ai > s_top) s_top = ai;
+        if (!((m->out >> a) & 1u) || clean < c.p[a] / 64) continue;
+        static const uint8_t pair[4][3] = { { 0, 1, 2 }, { 0, 3, 4 }, { 1, 3, 5 }, { 2, 4, 5 } };
+        c.p[a] = 0;
+        for (uint32_t k = 0u; k < 3u; k++) c.re[pair[a][k]] = c.im[pair[a][k]] = 0;
     }
+    for (uint32_t a = 1u; a < 4u; a++) if (c.p[a] > c.p[best]) best = a;
+    if (c.p[best] == 0) return;                                 /* no samples at all */
+    if (best != m->ref && (c.p[best] >> 1) > c.p[m->ref]) m->ref = best;
 
-    if (s_sum == 0u || s_top == 0u) {
+    const uint32_t bits = 32u - (uint32_t)__builtin_clz((uint32_t)c.p[best]);
+    const uint32_t sh = bits > 12u ? bits - 12u : 0u;           /* |R| < 2^12, v Q14, four complex terms: < 2^30 */
+    for (uint32_t a = 0u; a < 4u; a++) c.p[a] >>= sh;
+    for (uint32_t k = 0u; k < 6u; k++) { c.re[k] >>= sh; c.im[k] >>= sh; }
+
+    int32_t *const vr = m->vr, *const vi = m->vi;
+    uint32_t lambda = 0u, turns = 2u;
+    if (!m->have) {
+        for (uint32_t a = 0u; a < 4u; a++) { vr[a] = (a == best) ? 16384 : 0; vi[a] = 0; }
+        turns = 8u;
+        m->ref = best;
+    }
+    while (turns--) {
+        const int32_t *const p = c.p, *const re = c.re, *const im = c.im;
+        int32_t ur[4], ui[4];
+        ur[0] = p[0] * vr[0] + re[0] * vr[1] - im[0] * vi[1] + re[1] * vr[2] - im[1] * vi[2] + re[2] * vr[3] - im[2] * vi[3];
+        ui[0] = p[0] * vi[0] + re[0] * vi[1] + im[0] * vr[1] + re[1] * vi[2] + im[1] * vr[2] + re[2] * vi[3] + im[2] * vr[3];
+        ur[1] = p[1] * vr[1] + re[0] * vr[0] + im[0] * vi[0] + re[3] * vr[2] - im[3] * vi[2] + re[4] * vr[3] - im[4] * vi[3];
+        ui[1] = p[1] * vi[1] + re[0] * vi[0] - im[0] * vr[0] + re[3] * vi[2] + im[3] * vr[2] + re[4] * vi[3] + im[4] * vr[3];
+        ur[2] = p[2] * vr[2] + re[1] * vr[0] + im[1] * vi[0] + re[3] * vr[1] + im[3] * vi[1] + re[5] * vr[3] - im[5] * vi[3];
+        ui[2] = p[2] * vi[2] + re[1] * vi[0] - im[1] * vr[0] + re[3] * vi[1] - im[3] * vr[1] + re[5] * vi[3] + im[5] * vr[3];
+        ur[3] = p[3] * vr[3] + re[2] * vr[0] + im[2] * vi[0] + re[4] * vr[1] + im[4] * vi[1] + re[5] * vr[2] + im[5] * vi[2];
+        ui[3] = p[3] * vi[3] + re[2] * vi[0] - im[2] * vr[0] + re[4] * vi[1] - im[4] * vr[1] + re[5] * vi[2] - im[5] * vr[2];
+        uint32_t top = 0u;
         for (uint32_t a = 0u; a < 4u; a++) {
-            m->wr[a] = (a == m->ref) ? 127 : 0;
-            m->wi[a] = 0;
+            const uint32_t x = (uint32_t)(ur[a] < 0 ? -ur[a] : ur[a]), y = (uint32_t)(ui[a] < 0 ? -ui[a] : ui[a]);
+            if (x > top) top = x;
+            if (y > top) top = y;
         }
-        ap_mrc4_pack_weights(m);
-        return;
-    }
-
-    const uint32_t bits = 32u - (uint32_t)__builtin_clz(s_sum);
-    if (bits > 15u) {
-        const uint32_t sh = bits - 15u;
-        s_sum = 0u;
-        s_top = 0u;
+        const uint32_t tb = top ? 32u - (uint32_t)__builtin_clz(top) : 0u;
+        if (tb < 12u) {                                         /* what v stood on is gone: from the strongest again */
+            for (uint32_t a = 0u; a < 4u; a++) { vr[a] = (a == best) ? 16384 : 0; vi[a] = 0; }
+            if (turns < 2u) turns = 2u;
+            continue;
+        }
+        const uint32_t us = tb > 14u ? tb - 14u : 0u;
+        uint32_t nn = 0u;
         for (uint32_t a = 0u; a < 4u; a++) {
-            ca_r[a] >>= sh;
-            ca_i[a] >>= sh;
-            const uint32_t ar = (uint32_t)(ca_r[a] < 0 ? -ca_r[a] : ca_r[a]);
-            const uint32_t ai = (uint32_t)(ca_i[a] < 0 ? -ca_i[a] : ca_i[a]);
-            s_sum += ar + ai;
-            if (ar > s_top) s_top = ar;
-            if (ai > s_top) s_top = ai;
+            ur[a] >>= us; ui[a] >>= us;
+            nn += (uint32_t)(ur[a] * ur[a] + ui[a] * ui[a]);
         }
-    }
-
-    if (s_sum == 0u || s_top == 0u) {
+        const int32_t len = (int32_t)ap_mrc4_isqrt(nn);
         for (uint32_t a = 0u; a < 4u; a++) {
-            m->wr[a] = (a == m->ref) ? 127 : 0;
-            m->wi[a] = 0;
+            vr[a] = ur[a] * 16384 / len;
+            vi[a] = ui[a] * 16384 / len;
         }
-        ap_mrc4_pack_weights(m);
-        return;
+        /* |R v| / |v|, v being 2^14 long */
+        const uint32_t up = us + sh;
+        lambda = up >= 14u ? (uint32_t)len << (up - 14u) : (uint32_t)len >> (14u - up);
     }
-
-    const uint32_t d1 = (254u * 65536u) / s_sum;
-    const uint32_t d2 = (127u * 65536u) / s_top;
-    const int32_t g16 = (int32_t)(d1 < d2 ? d1 : d2);
+    /* lambda <= 4 * 64 * 2 * 128^2 = 2^23; 8 lambda / (2 * 64) * 89^2 < 2^32 */
+    m->out_pow = ((lambda << 3) / (2u * AP_MRC4_RECS)) * (uint32_t)(AP_MRC4_NORM * AP_MRC4_NORM) >> 3;
     for (uint32_t a = 0u; a < 4u; a++) {
-        m->wr[a] = (int16_t)((ca_r[a] * g16) / 65536);
-        m->wi[a] = (int16_t)((ca_i[a] * g16) / 65536);
+        m->wr[a] = (int16_t)((vr[a] * AP_MRC4_NORM + 8192) >> 14);
+        m->wi[a] = (int16_t)((-vi[a] * AP_MRC4_NORM + 8192) >> 14);
     }
+    m->have = 1u;
     ap_mrc4_pack_weights(m);
+}
+
+/* The frame's shift (2..6, the packer takes shift + 4 of the 16-bit sum) by the output's power rather than by its largest
+ * of a few samples: 6 bits hold an rms of 6.5 to 14 steps with the least noise of rounding and clipping together. Keeps
+ * cur while it is in that range. */
+static inline uint32_t ap_mrc4_pick_shift(const ap_mrc4_t *m, uint32_t cur)
+{
+    const uint32_t p = m->out_pow >> 8;                         /* in steps of the packer's shift 4, squared */
+    if (cur >= 2u && cur <= 6u) {
+        const uint32_t q = p >> (2u * cur);
+        if (q <= 196u && q >= 42u) return cur;
+    }
+    uint32_t s = 2u;
+    while (s < 6u && (p >> (2u * s)) > 184u) s++;
+    return s;
 }
 
 #if defined(__ARM_FEATURE_DSP) && __ARM_FEATURE_DSP
-__attribute__((noinline, naked))
+/* aligned: 4 bytes off an 8-byte boundary this loop takes 0.7 cycles a sample more, and the AP then loses samples
+ * (measured 2026-12-19: 19.3 against 18.6) */
+__attribute__((noinline, naked, aligned(8)))
 static void ap_mrc4_combine_w_span(const uint32_t *src __attribute__((unused)),
                                    uint32_t *dst __attribute__((unused)),
                                    uint32_t n __attribute__((unused)),

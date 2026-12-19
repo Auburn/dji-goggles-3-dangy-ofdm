@@ -824,7 +824,6 @@ static uint32_t NAME(const uint32_t *src, uint32_t rounds, uint32_t shift, uint3
 }
 PK_SPAN_FN(pk_span44_1, 1, PK_B44)
 PK_SPAN_FN(pk_span44_2, 2, PK_B44)
-PK_SPAN_FN(pk_span44_4, 4, PK_B44)
 
 /* OpenOFDM 20.48 MS/s (3:2 decimation of bw=5 30.72 MS/s, stride 3 words = 12 bytes per output sample):
  * 3 input samples (s0, s1, s2 at src[0], src[2], src[4]) -> 2 output samples at uniform 1.5-sample spacing:
@@ -1021,7 +1020,7 @@ static uint32_t pk_span(const uint32_t *src, uint32_t stride, uint32_t n, uint32
         uint32_t *const d = (uint32_t *)(void *)dst;
         if (stride == 2u)      pk = pk_span44_2(src, rounds, shift, d);
         else if (stride == 1u) pk = pk_span44_1(src, rounds, shift, d);
-        else if (stride == 4u) pk = pk_span44_4(src, rounds, shift, d);
+        /* (stride 4 is the analog mod's: the loop below does it, there is no room for its own) */
         else rounds = 0u;
     }
     for (uint32_t k = rounds * 16u; k < n; k++) {
@@ -1541,13 +1540,11 @@ COLD static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_m
         if (mrc4) {
             const uint32_t c0 = REG32(DWT_CYCCNT);
             if (cached) pk_dcache_all(SCB_DCISW);
-            if (!g_mrc4.have || other || (mrc_upd_cnt++ & 7u) == 0u) {
+            /* every 2nd frame (1.6 ms): every one is hardly better and takes the AP close to its limit, where
+             * the ring loses samples now and then (18.8 cycles a sample; 18.6 so) */
+            if (!g_mrc4.have || other || (mrc_upd_cnt++ & 1u) == 0u)
                 ap_mrc4_update(&g_mrc4, (const uint32_t *)(uintptr_t)PK_RING_BASE, PK_RING_LEN, rd, mrc_adv + 3u);
-            }
-            if (shift > 6u || other) shift = iqp_pick_shift(fmt, g_mrc4.rf_peak * 2u, shift_max + 1u);
-            else                     shift = iqp_pick_shift(fmt, g_pk_peak, shift);
-            if (shift < 2u) shift = 2u;
-            else if (shift > 6u) shift = 6u;
+            shift = ap_mrc4_pick_shift(&g_mrc4, shift);
             other = 0u;
 
             uint32_t n_ap = (take >= 256u) ? (((take * 12u / 25u) & ~63u) + 32u) : 0u;
