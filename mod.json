@@ -9,8 +9,8 @@
   "authors": [{ "name": "0x796935" }],
   "license": "AGPL-3.0-or-later",
   "links": {
-    "source": "https://github.com/fpvdangy/dji-g3-hdzero",
-    "issues": "https://github.com/fpvdangy/dji-g3-hdzero/issues"
+    "source": "https://github.com/fpvdangy/dji-goggles-3-dangy-ofdm",
+    "issues": "https://github.com/fpvdangy/dji-goggles-3-dangy-ofdm/issues"
   },
   "platforms": { "zv902": "1.0.1600" },
   "default": false,
