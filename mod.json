@@ -24,6 +24,7 @@
     "hides O4 link clutter and connection messages, keeps the goggles awake, and caches O4 background-clip polls while OpenOFDM runs",
     "renders decoded NV12 video frames directly to the goggles' VIDEO0 display plane",
     "records what the goggles show with their own recorder while OpenOFDM runs, by the Record button or a switch of the pilot's radio (Betaflight's OSD element AUX value)",
+    "opens the channel last watched by itself once after power-on (off by default)",
     "adds an OPENOFDM row to the stock Select Aircraft menu, which opens the channel list",
     "adds an OpenOFDM channel selector to the tinkerglass console's Apps and a status row on Home"
   ],
@@ -47,6 +48,13 @@
     }
   },
   "config": {
+    "at_start": {
+      "type": "bool",
+      "label": "Open at power-on",
+      "default": false,
+      "live": true,
+      "help": "Opens the channel last watched by itself, once after the goggles are switched on. BACK leads to DJI's menus as always. Not while Analog has the radio."
+    },
     "band": {
       "type": "enum",
       "label": "RF Band",
