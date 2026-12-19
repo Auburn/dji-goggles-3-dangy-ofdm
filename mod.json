@@ -54,6 +54,28 @@
       "live": true,
       "help": "Auto detects Wide (720p60/540p90/1080p30, 27 MS/s) vs Narrow (540p60, 17 MS/s) from cyclic prefix on each tune."
     },
+    "aspect": {
+      "type": "enum",
+      "label": "Picture",
+      "default": "16:9 Fullscreen",
+      "options": ["16:9 Fullscreen", "Native (1:1)"],
+      "live": true,
+      "help": "16:9 Fullscreen stretches the picture over the whole panel, as the goggles these transmitters are made for show a 16:9 camera (720p60 arrives squeezed to 960x720). Native shows it pixel for pixel in the middle."
+    },
+    "early": {
+      "type": "bool",
+      "label": "Early display",
+      "default": true,
+      "live": true,
+      "help": "Hands a picture to the display while its last rows are still being written, timed to be ahead of the panel: up to one refresh (10 ms) less latency. Turn it off if the bottom of the picture tears."
+    },
+    "hide": {
+      "type": "bool",
+      "label": "Hide broken blocks",
+      "default": false,
+      "live": true,
+      "help": "Shows a block of the picture that was received badly as it was in the picture before, for up to a tenth of a second, instead of a coloured flash. Costs more computing time than 720p60 leaves: the picture can stutter."
+    },
     "osd": {
       "type": "bool",
       "label": "OpenOFDM OSD",

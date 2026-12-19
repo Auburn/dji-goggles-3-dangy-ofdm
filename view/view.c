@@ -50,6 +50,8 @@
 #include "radio.h"
 #include "s2_radio.h"
 #include "screen.h"
+#include "upscale.h"
+#include "picstream.h"
 #include "settings.h"
 #include "../hook/dsp_offload.h"
 
@@ -68,6 +70,7 @@ static int screen_wait_cb(void) {
 /* ---- Input thread: BACK exits, UP/DOWN steps OpenOFDM channels ---- */
 static pthread_t g_key_th;
 static int g_key_started = 0;
+static volatile int g_keys_quit = 0;   /* ends the key thread without stopping the receiver (fallback path) */
 
 /* Ignore key presses while DJI menus, system panels, or a tinkerglass popup hold focus. */
 static int buttons_taken(void) {
@@ -96,7 +99,7 @@ static void *key_thread(void *arg) {
     if (fd_b >= 0) { pfds[nfds].fd = fd_b; pfds[nfds].events = POLLIN; nfds++; }
     if (fd_u >= 0 && fd_u != fd_b) { pfds[nfds].fd = fd_u; pfds[nfds].events = POLLIN; nfds++; }
 
-    while (!g_stop && nfds > 0) {
+    while (!g_stop && !g_keys_quit && nfds > 0) {
         if (poll(pfds, (nfds_t)nfds, 150) <= 0) continue;
         for (int k = 0; k < nfds; k++) {
             if (!(pfds[k].revents & POLLIN)) continue;
@@ -121,7 +124,7 @@ static void keys_start(void) {
 }
 
 static void keys_stop(void) {
-    if (g_key_started) { pthread_join(g_key_th, NULL); g_key_started = 0; }
+    if (g_key_started) { g_keys_quit = 1; pthread_join(g_key_th, NULL); g_key_started = 0; g_keys_quit = 0; }
 }
 
 /* ---- Status file for tinkerglass console Home ---- */
@@ -176,6 +179,9 @@ static int      g_hud_ch_idx = -1;
 static uint32_t g_hud_ant_pwr[4];
 static int      g_show_osd = 1;
 static int      g_diversity = 1;
+static int      g_aspect = 0;      /* 0 = 16:9 fullscreen (1920x1080), 1 = native 1:1 */
+static int      g_early = 1;       /* hand pictures to the display before their last rows are written */
+static int      g_hide = 0;        /* show blocks received badly as they were in the picture before */
 static int      g_div_changed = 0;
 
 static int hud_mode_id(const ofdm_mode_t *mode) {
@@ -229,6 +235,9 @@ static void hud_sample(hud_in_t *in) {
 static void on_hud_settings(const ofdm_settings_t *set) {
     __atomic_store_n(&g_show_osd, set->osd, __ATOMIC_RELAXED);
     const int old = __atomic_exchange_n(&g_diversity, set->diversity, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_aspect, set->aspect, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_early, set->early, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_hide, set->hide, __ATOMIC_RELAXED);
     if (old != set->diversity) __atomic_store_n(&g_div_changed, 1, __ATOMIC_RELAXED);
 }
 
@@ -334,44 +343,60 @@ static void draw_status_screen(live_ctx_t *ctx, const char *headline, hud_color_
 
 /* The flight controller's OSD (MSP DisplayPort) in the 5x7 font: letters, digits and the few signs it has;
  * Betaflight's own symbols (arrows, battery, ...) are left out. */
-static void draw_osd(screen_buf_t *b, const ofdm_mode_t *mode, const ofdm_osd_t *o) {
-    if (o->cols <= 0 || o->rows <= 0) return;
-    const int cw = mode->w / o->cols, chh = mode->h / o->rows;
+static int osd_shows(uint16_t v) {
+    return (v >= '0' && v <= '9') || (v >= 'A' && v <= 'Z') || (v && v < 128 && strchr(".:-/%()+=", (int)v));
+}
+
+/* Only rows top..top+n of a w x h picture, y = the first of them; y NULL: is there anything to draw? */
+static int draw_osd_rows(uint8_t *y, int stride, int w, int h, const ofdm_osd_t *o, int top, int n) {
+    if (o->cols <= 0 || o->rows <= 0) return 0;
+    const int cw = w / o->cols, chh = h / o->rows;
     int scale = cw / 6 < chh / 8 ? cw / 6 : chh / 8;
     if (scale < 1) scale = 1;
     for (int r = 0; r < o->rows && r < OFDM_OSD_ROWS; r++) {
+        const int y0 = r * chh + (chh - 7 * scale) / 2 - top;
+        if (y0 + 7 * scale + 1 <= 0 || y0 - 1 >= n) continue;
         for (int c = 0; c < o->cols && c < OFDM_OSD_COLS; c++) {
             const uint16_t v = o->cell[r][c];
-            if (!((v >= '0' && v <= '9') || (v >= 'A' && v <= 'Z') || (v && strchr(".:-/%()+=", (int)v)))) continue;
+            if (!osd_shows(v)) continue;
+            if (!y) return 1;
             const char s[2] = { (char)v, 0 };
-            hud_text_rim(b->y, mode->w, mode->h, b->stride, c * cw + (cw - 5 * scale) / 2,
-                         r * chh + (chh - 7 * scale) / 2, scale, s, 235);
+            hud_text_rim(y, w, n, stride, c * cw + (cw - 5 * scale) / 2, y0, scale, s, 235);
         }
     }
+    return 0;
 }
 
-/* Picture decoding on its own thread: 3-slot FIFO ring driven per complete frame so the equalizer
- * only takes one lock per frame (~60/s) instead of 90 row locks, and decodes directly from the slot
- * without overwriting an in-progress frame. */
-#define PIC_SLOTS 3
+/* Picture decoding on its own threads, see picstream.h */
 typedef struct {
-    uint8_t          *cells[PIC_SLOTS];  /* OFDM_MAX_STREAM each */
-    const ofdm_mode_t *mode[PIC_SLOTS];
-    ofdm_osd_t         osd[PIC_SLOTS];
-    size_t            n_cells[PIC_SLOTS];
-    unsigned          wr, rd;
-    int               stop;
-    uint64_t          replaced;
-    pthread_mutex_t   mu;
-    pthread_cond_t    cv;
-    live_ctx_t       *lctx;
+    pic_stream_t  ps;
+    live_ctx_t   *lctx;
+    pthread_mutex_t mu;                                        /* the counters below, since the last log line */
+    uint32_t      n_pic, us_tail, us_tail_max, us_push, us_cpu, n_early, n_late, n_sync;
+    int64_t       us_sync;                                     /* whole picture received -> the sync that shows it */
 } pic_worker_t;
 
 static void first_in_line(int prio);
 
+/* Debugging: while shot.req exists, the next picture is written as it goes to the panel (NV12, w x h in the name). */
+#define SHOT_DIR "/data/tinkerglass/run/open_ofdm/"
+static int g_shot = 0;
+
+static void shot_write(const screen_buf_t *b, int w, int h) {
+    char path[96];
+    snprintf(path, sizeof path, SHOT_DIR "shot_%dx%d.nv12", w, h);
+    FILE *f = fopen(path, "wb");
+    if (!f) return;
+    for (int y = 0; y < h; y++) fwrite(b->y + (size_t)y * (size_t)b->stride, 1, (size_t)w, f);
+    for (int y = 0; y < h / 2; y++) fwrite(b->uv + (size_t)y * (size_t)b->stride, 1, (size_t)w, f);
+    fclose(f);
+}
+
 static void finish_picture(live_ctx_t *ctx, screen_buf_t *b, const ofdm_mode_t *mode,
                            const ofdm_osd_t *osd) {
-    if (__atomic_load_n(&g_show_osd, __ATOMIC_RELAXED)) draw_osd(b, mode, osd);
+    if (osd && __atomic_load_n(&g_show_osd, __ATOMIC_RELAXED))     /* NULL: it is in the picture already */
+        draw_osd_rows(b->y, b->stride, mode->w, mode->h, osd, 0, mode->h);
+    if (mode && __atomic_exchange_n(&g_shot, 0, __ATOMIC_RELAXED)) shot_write(b, mode->w, mode->h);
     pthread_mutex_lock(&ctx->screen_mu);
     screen_push(b);
     __atomic_fetch_add(&ctx->shown_frames, 1u, __ATOMIC_RELAXED);
@@ -392,83 +417,181 @@ static void pin_core(int core) {
     sched_setaffinity(0, sizeof cs, &cs);
 }
 
+static screen_buf_t *pic_screen(live_ctx_t *ctx, int w, int h) {
+    screen_buf_t *b = NULL;
+    for (int i = 0; i < 8 && !b; i++) {                        /* all in use: one comes back with the next refresh */
+        if (i) usleep(500);
+        pthread_mutex_lock(&ctx->screen_mu);
+        ensure_screen(ctx, w, h);
+        const int ok = ctx->screen_ok && ctx->screen_w == w && ctx->screen_h == h;
+        if (ok) b = screen_get();
+        pthread_mutex_unlock(&ctx->screen_mu);
+        if (!ok) break;
+    }
+    return b;
+}
+
+/* The OSD as of the last picture: this one's is complete only at its end */
+typedef struct { ofdm_osd_t osd; int w, h, on; } pic_osd_t;
+
+static int pic_osd_rows(void *ctx, uint8_t *y, int stride, int top, int n) {
+    const pic_osd_t *o = (const pic_osd_t *)ctx;
+    return o->on ? draw_osd_rows(y, stride, o->w, o->h, &o->osd, top, n) : 0;
+}
+
+/* Hands the picture over as soon as the panel cannot catch up with the rows still to be written */
+typedef struct {
+    live_ctx_t   *ctx;
+    screen_buf_t *b;
+    int           on, rows, lh, row_us, pushed;
+    uint64_t      sync;                                        /* with pushed: when the panel starts to read it */
+} pic_early_t;
+
+static void pic_row_done(void *vctx, int row) {
+    pic_early_t *e = (pic_early_t *)vctx;
+    if (!e->on) return;
+    if (e->pushed) { screen_rows(e->b, row * e->lh, (row + 1) * e->lh); return; }
+    const uint64_t now = now_us();
+    beam_t bm;
+    screen_beam(&bm);
+    if (!beam_go(&bm, now, now + (uint64_t)((e->rows - 1 - row) * e->row_us))) return;
+    e->sync = beam_next(&bm, now);
+    e->pushed = 1;
+    finish_picture(e->ctx, e->b, NULL, NULL);
+}
+
 static void *pic_worker_fn(void *arg) {
     pic_worker_t *w = (pic_worker_t *)arg;
-    pin_core(-1);                                           /* free to run on Core 0 without inheriting caller affinity */
-    const struct sched_param sp = { .sched_priority = 0 };   /* keep fan/compositor (dji_sys/dji_glasses) responsive */
-    pthread_setschedparam(pthread_self(), SCHED_OTHER, &sp);
-    setpriority(PRIO_PROCESS, 0, -10);
-    screen_buf_t *cur = NULL;
-    int cur_w = 0, cur_h = 0;
+    pin_core(-1);                                           /* any core, whatever the caller was pinned to */
+    /* As the analog mod's scaler: ahead of the goggles' ordinary programs, below the radio and decoder threads (5..10).
+     * It takes ~10 ms of one core per 16.7 ms picture and sleeps between rows, so it needs no second thread then. */
+    first_in_line(4);
+    struct sched_param sp;
+    int pol = SCHED_OTHER;
+    pthread_getschedparam(pthread_self(), &pol, &sp);
+    if (pol != SCHED_FIFO) fprintf(stderr, "open_ofdm: picture thread is not real-time, using two\n");
+    const int sc_stride = (OFDM_MAX_W + 255) & ~255;        /* sizes that do not stretch in bands go through here */
+    uint8_t *sc_y = NULL, *sc_uv = NULL;
+    pic_job_t job;
+    pic_job_start(&job, pol != SCHED_FIFO);
+    static pic_osd_t po;
+    memset(&po, 0, sizeof po);
+    job.over = pic_osd_rows;
+    job.over_ctx = &po;
+    pic_early_t early = { .ctx = w->lctx };
+    job.row_done = pic_row_done;
+    job.row_ctx = &early;
+    ofdm_hide_t hide;
+    const int can_hide = ofdm_hide_init(&hide) == 0;
 
-    for (;;) {
-        pthread_mutex_lock(&w->mu);
-        while (w->wr == w->rd && !w->stop) pthread_cond_wait(&w->cv, &w->mu);
-        if (w->stop && w->wr == w->rd) {
+    pic_slot_t *s;
+    while ((s = ps_claim(&w->ps)) != NULL) {
+        const ofdm_mode_t *mode = s->mode;
+        int fill = __atomic_load_n(&g_aspect, __ATOMIC_RELAXED) == 0;
+        const int bands = !fill || bands_ok(mode);
+        if (!bands && !sc_y) {
+            sc_y  = (uint8_t *)malloc((size_t)sc_stride * (size_t)OFDM_MAX_H);
+            sc_uv = (uint8_t *)malloc((size_t)sc_stride * (size_t)(OFDM_MAX_H / 2));
+            if (!sc_y || !sc_uv) { free(sc_y); free(sc_uv); sc_y = sc_uv = NULL; }
+        }
+        if (!bands && !sc_y) fill = 0;
+        ofdm_mode_t shown_mode = *mode;                     /* what is on the panel: mode, or mode stretched to 16:9 */
+        if (fill) { shown_mode.w = 1920; shown_mode.h = 1080; }
+
+        int ok = 0;
+        uint32_t cpu = 0;
+        screen_buf_t *cur = NULL;
+        if (ps_wait(s, 0)) {                                /* no screen for a beginning that turns out to be nothing */
+            cur = pic_screen(w->lctx, shown_mode.w, shown_mode.h);
+            po.w = shown_mode.w; po.h = shown_mode.h;
+            po.on = __atomic_load_n(&g_show_osd, __ATOMIC_RELAXED);
+            early.b = cur;
+            early.pushed = 0;
+            early.rows = mode->rows;
+            early.lh = 8 * 1080 / mode->h;
+            early.row_us = (mode->frame - mode->picture_from) * (mode->band == OFDM_BAND_WIDE ? 40 : 63) / mode->rows + 1;
+            early.on = fill && __atomic_load_n(&g_early, __ATOMIC_RELAXED) && !__atomic_load_n(&g_shot, __ATOMIC_RELAXED);
+            job.hide = can_hide && __atomic_load_n(&g_hide, __ATOMIC_RELAXED) ? &hide : NULL;
+            if (!job.hide) hide.units = 0;                  /* turned on again: nothing remembered from before */
+            if (cur && (bands || !fill)) {
+                ok = pic_job_run(&job, s, cur->y, cur->uv, cur->stride, fill);
+                cpu = __atomic_load_n(&job.cpu_us, __ATOMIC_RELAXED);
+            } else if (cur && (ps_wait(s, 0xffff) & PS_DONE)) {
+                ofdm_decode_frame_nv12(mode, s->cells, s->n_cells, sc_y, sc_uv, sc_stride);
+                nv12_upscale(sc_y, sc_uv, sc_stride, mode->w, mode->h, cur->y, cur->uv, cur->stride, 1920, 1080);
+                ok = 1;
+            }
+        }
+        if (ok) {
+            const uint64_t t_end = s->t_done, t_drawn = now_us();
+            const int was_early = early.pushed && bands;
+            if (!was_early) {
+                beam_t bm;
+                finish_picture(w->lctx, cur, &shown_mode, (bands || !fill) ? NULL : &s->osd);
+                screen_beam(&bm);
+                early.sync = beam_next(&bm, now_us());
+            }
+            const uint64_t t = now_us();
+            const uint32_t tail = t > t_end ? (uint32_t)(t - t_end) : 0u;
+            pthread_mutex_lock(&w->mu);
+            w->n_pic++;
+            w->n_early += (uint32_t)was_early;
+            w->n_late += was_early && t_drawn > early.sync + BEAM_LAST;
+            if (early.sync) { w->n_sync++; w->us_sync += (int64_t)early.sync - (int64_t)t_end; }
+            w->us_tail += tail;
+            w->us_push += (uint32_t)(t - t_drawn);
+            w->us_cpu += cpu;
+            if (tail > w->us_tail_max) w->us_tail_max = tail;
             pthread_mutex_unlock(&w->mu);
-            break;
+            po.osd = s->osd;
+        } else if (cur && !(early.on && early.pushed)) {       /* handed over already: the display gives it back */
+            pthread_mutex_lock(&w->lctx->screen_mu);
+            screen_put_back(cur);
+            pthread_mutex_unlock(&w->lctx->screen_mu);
         }
-        const unsigned s = w->rd % PIC_SLOTS;
-        const ofdm_mode_t *mode = w->mode[s];
-        const size_t nc = w->n_cells[s];
-        const ofdm_osd_t osd_snap = w->osd[s];
-        pthread_mutex_unlock(&w->mu);
-
-        if (mode) {
-            if (cur && (cur_w != mode->w || cur_h != mode->h)) {
-                pthread_mutex_lock(&w->lctx->screen_mu);
-                screen_put_back(cur);
-                pthread_mutex_unlock(&w->lctx->screen_mu);
-                cur = NULL;
-            }
-            if (!cur) {
-                pthread_mutex_lock(&w->lctx->screen_mu);
-                ensure_screen(w->lctx, mode->w, mode->h);
-                if (w->lctx->screen_ok) cur = screen_get();
-                pthread_mutex_unlock(&w->lctx->screen_mu);
-                if (cur) { cur_w = mode->w; cur_h = mode->h; }
-            }
-            if (cur) ofdm_decode_frame_nv12(mode, w->cells[s], nc, cur->y, cur->uv, cur->stride);
-        }
-
-        pthread_mutex_lock(&w->mu);
-        w->rd++;
-        pthread_mutex_unlock(&w->mu);
-
-        if (cur && mode) {
-            finish_picture(w->lctx, cur, mode, &osd_snap);
-            cur = NULL;
-        }
+        ps_release(&w->ps, !ok);
     }
-    if (cur) {
-        pthread_mutex_lock(&w->lctx->screen_mu);
-        screen_put_back(cur);
-        pthread_mutex_unlock(&w->lctx->screen_mu);
-    }
+    pic_job_stop(&job);
+    ofdm_hide_free(&hide);
+    free(sc_y);
+    free(sc_uv);
     return NULL;
 }
 
-/* on the decoder's thread: the cells are only valid during the call */
+/* tail: from the whole picture received to handed to the display, push (OSD and hand-over) included;
+ * cpu: decoding and stretching; sync: from the whole picture received to the refresh that shows it (negative: it began
+ * before the end); early: handed over before the last row; late: of those, with a row written after the panel read it */
+static void pic_times(pic_worker_t *w, char *out, size_t n) {
+    pthread_mutex_lock(&w->mu);
+    const double k = w->n_pic ? 1e-3 / w->n_pic : 0.0;
+    snprintf(out, n, "pic/2s=%u tail=%.1f max=%.1f push=%.1f cpu=%.1fms ab=%llu", w->n_pic, w->us_tail * k,
+             w->us_tail_max * 1e-3, w->us_push * k, w->us_cpu * k, (unsigned long long)w->ps.aborted);
+    w->n_pic = w->us_tail = w->us_tail_max = w->us_push = w->us_cpu = 0;
+    screen_stats_t ss;
+    screen_stats(&ss);                       /* flip: from a push to the display letting go of the picture before it */
+    size_t at = strlen(out);
+    beam_t bm;
+    screen_beam(&bm);
+    snprintf(out + at, n - at, " sync=%.1fms early=%u late=%u beam=%d/%.0f", w->n_sync ? (double)w->us_sync * 1e-3 / w->n_sync : 0.0,
+             w->n_early, w->n_late, bm.steady, bm.period);
+    w->n_sync = w->n_early = w->n_late = 0;
+    w->us_sync = 0;
+    at = strlen(out);
+    snprintf(out + at, n - at, " flip=%.1f/%.1f/%.1fms", ss.flip_min * 1e-3, ss.flips ? ss.flip_sum * 1e-3 / ss.flips : 0.0,
+             ss.flip_max * 1e-3);
+    pthread_mutex_unlock(&w->mu);
+}
+
+/* both on the decoder's thread: the cells are only valid during the call */
+static void on_live_row(void *vctx, int row, const uint8_t *cells, size_t n, const ofdm_mode_t *mode) {
+    pic_worker_t *w = (pic_worker_t *)vctx;
+    if (row < 0) ps_begin(&w->ps, mode);
+    else ps_row(&w->ps, row, cells, n, mode);
+}
+
 static void on_live_frame(void *vctx, const uint8_t *cells, size_t n_cells, const ofdm_mode_t *mode) {
     pic_worker_t *w = (pic_worker_t *)vctx;
-    if (!mode) return;
-    pthread_mutex_lock(&w->mu);
-    if (w->wr - w->rd >= PIC_SLOTS) {
-        /* w->rd may be actively decoded outside w->mu; overwrite the newest queued slot (wr - 1). */
-        __atomic_store_n(&w->replaced, w->replaced + 1u, __ATOMIC_RELAXED);
-        w->wr--;
-    }
-    const unsigned s = w->wr % PIC_SLOTS;
-    if (w->cells[s]) {
-        const size_t lim = n_cells < OFDM_MAX_STREAM ? n_cells : OFDM_MAX_STREAM;
-        memcpy(w->cells[s], cells, lim);
-        w->n_cells[s] = lim;
-        w->mode[s] = mode;
-        w->osd[s] = *ofdm_frontend_osd(w->lctx->fe);
-        w->wr++;
-        pthread_cond_signal(&w->cv);
-    }
-    pthread_mutex_unlock(&w->mu);
+    if (mode) ps_end(&w->ps, cells, n_cells, mode, ofdm_frontend_osd(w->lctx->fe));
 }
 
 /* ---- Replay ---- */
@@ -1006,6 +1129,9 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
     ofdm_settings_read(cfg_path, &set);
     __atomic_store_n(&g_show_osd, access(cfg_path, F_OK) == 0 ? set.osd : show_osd, __ATOMIC_RELAXED);
     __atomic_store_n(&g_diversity, access(cfg_path, F_OK) == 0 ? set.diversity : 1, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_aspect, access(cfg_path, F_OK) == 0 ? set.aspect : 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_early, access(cfg_path, F_OK) == 0 ? set.early : 1, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_hide, set.hide, __ATOMIC_RELAXED);
 
     live_ctx_t lctx = { .freq_mhz = freq_mhz, .band = band };
     pthread_mutex_init(&lctx.screen_mu, NULL);
@@ -1147,11 +1273,12 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
         pic_worker_t pic;
         memset(&pic, 0, sizeof pic);
         pthread_mutex_init(&pic.mu, NULL);
-        pthread_cond_init(&pic.cv, NULL);
         pic.lctx = &lctx;
-        for (int s = 0; s < PIC_SLOTS; s++) pic.cells[s] = (uint8_t *)malloc(OFDM_MAX_STREAM);
+        ps_init(&pic.ps);
         pthread_t pic_th;
         pthread_create(&pic_th, NULL, pic_worker_fn, &pic);
+        ofdm_frontend_set_row_cb(fe, on_live_row, &pic);
+        ofdm_frontend_set_doubt(fe, __atomic_load_n(&g_hide, __ATOMIC_RELAXED));
 
         /* Run unpack/DC on run_live main thread (prio 7) so fe_worker_fn (prio 6) only runs fe_track. */
         const int direct_iq44 = 0;
@@ -1175,6 +1302,8 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
 
         uint64_t last_ui = 0, last_log = now_us(), last_agc = now_us(), last_hud = last_agc;
         uint32_t last_peak = 0, usb_frames = 0, prev_usb = 0;
+        uint32_t lag_max = 0;       /* us, since the last log line */
+        unsigned feq_max = 0;
         int checked_start = 0;
         write_home_status("amber", "Searching", detail, "Search", 0);
         uint64_t locked_us = now_us();
@@ -1207,6 +1336,12 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
             if (__atomic_exchange_n(&g_div_changed, 0, __ATOMIC_RELAXED)) { div_restart = 1; break; }
             radio_frame_t *f = first_f ? first_f : radio_next(250);
             first_f = NULL;
+            if (f) {
+                const uint64_t lag = now_us() - f->t_us;     /* how far behind the USB reader this thread is */
+                if (lag > lag_max) lag_max = (uint32_t)lag;
+                const unsigned q = wk.wr - __atomic_load_n(&wk.rd, __ATOMIC_ACQUIRE);
+                if (q > feq_max) feq_max = q;
+            }
             if (!f) {
                 radio_stats_t rst;
                 radio_stats(&rst);
@@ -1306,6 +1441,7 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
             int have_ast = 0;
             if (now - last_hud >= 150000u) {
                 last_hud = now;
+                ofdm_frontend_set_doubt(fe, __atomic_load_n(&g_hide, __ATOMIC_RELAXED));
                 ofdm_frontend_status(fe, &ast);
                 have_ast = 1;
                 radio_stats_t hrst;
@@ -1364,9 +1500,10 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
                 uint32_t df = usb_frames - prev_usb; prev_usb = usb_frames;
                 const uint64_t log_shown = __atomic_load_n(&lctx.shown_frames, __ATOMIC_RELAXED);
                 /* cyc: the hook's packer, core cycles a sample; its budget at 620 MHz and 20.48 MS/s is about 30 */
-                char logline[512];
+                char logline[760], pt[256];
+                pic_times(&pic, pt, sizeof pt);
                 snprintf(logline, sizeof logline,
-                         "open_ofdm: %dMHz ant=%d usb/2s=%u ovr=%u rlost=%llu qdrop=%u cyc=%.1f ucyc=%.1f cpcyc=%.1f g=%ddB pk=%u locked=%d conj=%d cp=%.2f hr=%.2f pil=%.2f d=%d mode=%s frames=%llu shown=%llu rep=%llu evm=%.1fdB pauses=%u paused=%llu drop=%llu apwr=%u,%u,%u,%u\n",
+                         "open_ofdm: %dMHz ant=%d usb/2s=%u ovr=%u rlost=%llu qdrop=%u cyc=%.1f ucyc=%.1f cpcyc=%.1f g=%ddB pk=%u locked=%d conj=%d cp=%.2f hr=%.2f pil=%.2f d=%d mode=%s frames=%llu shown=%llu rep=%llu evm=%.1fdB pauses=%u paused=%llu drop=%llu apwr=%u,%u,%u,%u %s lag=%.1fms feq=%u osd=%d/%llu/%llu st=%02x/%u\n",
                          freq_mhz, ant, df, rst.overruns, (unsigned long long)rst.ring_lost, wk.drops,
                          rst.packed ? (double)rst.pack_cycles / (double)rst.packed : 0.0,
                          rst.packed ? (double)rst.usb_cycles / (double)rst.packed : 0.0,
@@ -1374,9 +1511,15 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
                          cur_gain, last_peak, st.locked, st.conj, st.acq_cp, st.acq_hole, st.acq_pil, st.acq_d,
                          st.mode ? st.mode->name : "?",
                          (unsigned long long)st.frames, (unsigned long long)log_shown,
-                         (unsigned long long)__atomic_load_n(&pic.replaced, __ATOMIC_RELAXED), st.evm_db,
+                         (unsigned long long)__atomic_load_n(&pic.ps.replaced, __ATOMIC_RELAXED), st.evm_db,
                          rst.pauses, (unsigned long long)rst.paused, (unsigned long long)st.dropped,
-                         rst.ant_pwr[0], rst.ant_pwr[1], rst.ant_pwr[2], rst.ant_pwr[3]);
+                         rst.ant_pwr[0], rst.ant_pwr[1], rst.ant_pwr[2], rst.ant_pwr[3],
+                         pt, lag_max * 1e-3, feq_max,
+                         __atomic_load_n(&g_show_osd, __ATOMIC_RELAXED), (unsigned long long)ofdm_frontend_osd(fe)->packets,
+                         (unsigned long long)ofdm_frontend_osd(fe)->bad, ofdm_frontend_osd(fe)->have_status ? ofdm_frontend_osd(fe)->status[0] : 0,
+                         ofdm_frontend_osd(fe)->status_repeats);
+                if (remove(SHOT_DIR "shot.req") == 0) __atomic_store_n(&g_shot, 1, __ATOMIC_RELAXED);
+                lag_max = 0; feq_max = 0;
                 if (g_later.running) later_to(LATER_LOG, "", logline, 0);
                 else fputs(logline, stderr);
                 if (st.locked) {
@@ -1396,14 +1539,10 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
         pthread_join(fe_th, NULL);
         ofdm_frontend_destroy(fe);
         lctx.fe = NULL;
-        pthread_mutex_lock(&pic.mu);
-        pic.stop = 1;
-        pthread_cond_signal(&pic.cv);
-        pthread_mutex_unlock(&pic.mu);
+        ps_stop(&pic.ps);
         pthread_join(pic_th, NULL);
-        for (int s = 0; s < PIC_SLOTS; s++) free(pic.cells[s]);
+        ps_free(&pic.ps);
         pthread_mutex_destroy(&pic.mu);
-        pthread_cond_destroy(&pic.cv);
         __atomic_store_n(&lctx.shown_frames, 0u, __ATOMIC_RELAXED);
         __atomic_store_n(&lctx.last_frame_us, 0u, __ATOMIC_RELEASE);
         for (int s = 0; s < FE_Q_SLOTS; s++) {
@@ -1438,6 +1577,10 @@ out_screen:
     return 0;
 }
 
+/* Set when Phase C could not start (firmware boot or CP <-> L1C IPC / DSP bring-up failed) before any
+ * streaming began; main() then falls back to the raw-IQ hook engine in auto mode. */
+static int g_s2_start_failed = 0;
+
 /* ---- Live receiver (Sparrow2 Phase C standalone demodulator: ap_ofdm + cp_ofdm + CEVA-XC DSP) ---- */
 static int run_live_s2(int freq_mhz, int band_sel, int use_nco, int gain_db, int show_osd,
                        const char *ap_path, const char *cp_path, const char *l1c_path,
@@ -1464,6 +1607,9 @@ static int run_live_s2(int freq_mhz, int band_sel, int use_nco, int gain_db, int
     ofdm_settings_read(cfg_path, &set);
     __atomic_store_n(&g_show_osd, access(cfg_path, F_OK) == 0 ? set.osd : show_osd, __ATOMIC_RELAXED);
     __atomic_store_n(&g_diversity, access(cfg_path, F_OK) == 0 ? set.diversity : 1, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_aspect, access(cfg_path, F_OK) == 0 ? set.aspect : 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_early, access(cfg_path, F_OK) == 0 ? set.early : 1, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_hide, set.hide, __ATOMIC_RELAXED);
 
     live_ctx_t lctx = { .freq_mhz = freq_mhz, .band = band };
     pthread_mutex_init(&lctx.screen_mu, NULL);
@@ -1494,6 +1640,7 @@ static int run_live_s2(int freq_mhz, int band_sel, int use_nco, int gain_db, int
             fprintf(stderr, "open_ofdm: failed to boot standalone Sparrow2 firmware\n");
             draw_status_screen(&lctx, "RADIO BOOT FAILED", HUD_RED, "SEE OPENOFDM LOG", NULL);
             usleep(2000000);
+            g_s2_start_failed = 1;
             goto out_screen;
         }
         loaded_here = 1;
@@ -1505,6 +1652,7 @@ static int run_live_s2(int freq_mhz, int band_sel, int use_nco, int gain_db, int
         draw_status_screen(&lctx, "RADIO INIT FAILED", HUD_RED, "SEE OPENOFDM LOG", NULL);
         usleep(2000000);
         if (loaded_here) radio_stock(1);
+        g_s2_start_failed = 1;
         goto out_screen;
     }
 
@@ -1540,11 +1688,12 @@ static int run_live_s2(int freq_mhz, int band_sel, int use_nco, int gain_db, int
         pic_worker_t pic;
         memset(&pic, 0, sizeof pic);
         pthread_mutex_init(&pic.mu, NULL);
-        pthread_cond_init(&pic.cv, NULL);
         pic.lctx = &lctx;
-        for (int s = 0; s < PIC_SLOTS; s++) pic.cells[s] = (uint8_t *)malloc(OFDM_MAX_STREAM);
+        ps_init(&pic.ps);
         pthread_t pic_th;
         pthread_create(&pic_th, NULL, pic_worker_fn, &pic);
+        ofdm_frontend_set_row_cb(fe, on_live_row, &pic);
+        ofdm_frontend_set_doubt(fe, __atomic_load_n(&g_hide, __ATOMIC_RELAXED));
 
         static FILE *s2_dump;
         static int s2_dumped;
@@ -1649,7 +1798,7 @@ static int run_live_s2(int freq_mhz, int band_sel, int use_nco, int gain_db, int
                          freq_mhz, two_ant ? 2 : 1, (unsigned long long)dc, rst.ring_drops,
                          st.locked, st.mode ? st.mode->name : "?",
                          (unsigned long long)st.frames, (unsigned long long)log_shown,
-                         (unsigned long long)__atomic_load_n(&pic.replaced, __ATOMIC_RELAXED),
+                         (unsigned long long)__atomic_load_n(&pic.ps.replaced, __ATOMIC_RELAXED),
                          (unsigned long long)st.dropped, st.evm_db);
                 if (g_later.running) later_to(LATER_LOG, "", logline, 0);
                 else fputs(logline, stderr);
@@ -1672,14 +1821,10 @@ static int run_live_s2(int freq_mhz, int band_sel, int use_nco, int gain_db, int
                     (unsigned long long)fst.chunks, fst.ap_overruns, fst.ap_avg_proc_us,
                     fst.ap_avg_dsp_us, fst.ap_avg_ap_us, fst.ap_max_proc_us);
         }
-        pthread_mutex_lock(&pic.mu);
-        pic.stop = 1;
-        pthread_cond_signal(&pic.cv);
-        pthread_mutex_unlock(&pic.mu);
+        ps_stop(&pic.ps);
         pthread_join(pic_th, NULL);
-        for (int s = 0; s < PIC_SLOTS; s++) free(pic.cells[s]);
+        ps_free(&pic.ps);
         pthread_mutex_destroy(&pic.mu);
-        pthread_cond_destroy(&pic.cv);
         ofdm_frontend_destroy(fe);
         lctx.fe = NULL;
         __atomic_store_n(&lctx.shown_frames, 0u, __ATOMIC_RELAXED);
@@ -1905,9 +2050,39 @@ int main(int argc, char **argv) {
     const int s2_assets_ok = (access(ap_path, R_OK) == 0 &&
                               access(use_l1c_lite ? l1c_path : cp_path, R_OK) == 0 &&
                               access(boot_path, R_OK) == 0 && access(rpc_path, R_OK) == 0);
+    /* Phase C now starts on a real Goggles 3 (the CP is no longer kicked twice), but AP + DSP take ~4.2 ms for a chunk
+     * that lasts 1.25 ms: ~400 of 1600 chunks per 2 s, so no picture. Until that is fixed, auto means the hook engine. */
+    const int s2_fast_enough = 0;
+    if (engine_sel == 0 && rf_bw == 0 && !s2_fast_enough) {
+        if (s2_radio_present()) radio_stock(1);   /* a Phase C image left from an earlier run */
+        rf_bw = 27;
+    }
     if (engine_sel == 1 || (engine_sel == 0 && rf_bw == 0 && (s2_radio_present() || s2_assets_ok))) {
-        return run_live_s2(freq_mhz, band_sel, use_nco, gain_db, show_osd,
-                           ap_path, cp_path, use_l1c_lite ? l1c_path : NULL, boot_path, rpc_path);
+        const int rc = run_live_s2(freq_mhz, band_sel, use_nco, gain_db, show_osd,
+                                   ap_path, cp_path, use_l1c_lite ? l1c_path : NULL, boot_path, rpc_path);
+        /* Auto mode: Phase C could not start (e.g. "CP <-> L1C IPC not ready" on live Goggles 3) ->
+         * fall back to the raw-IQ hook engine at native 27 MS/s, which has been seen locking 720p60
+         * from a real VTX on fw 01.00.1600. */
+        if (engine_sel == 0 && g_s2_start_failed && !g_stop) {
+            fprintf(stderr, "open_ofdm: Phase C start failed; falling back to raw-IQ hook engine (--bw 27)\n");
+            if (s2_radio_present()) radio_stock(1);   /* a Phase C image left from an earlier run */
+            /* Re-exec instead of calling run_live() here: DJI's ion allocator refuses a second display
+             * open in the same process ("ion: -1004", "open /dev/ion0 fail for state mismatch").
+             * Later options win in the parser, so appending forces the hook engine. */
+            char **nargv = calloc((size_t)argc + 5u, sizeof *nargv);
+            if (nargv) {
+                for (int i = 0; i < argc; i++) nargv[i] = argv[i];
+                nargv[argc] = "--engine"; nargv[argc + 1] = "hook";
+                nargv[argc + 2] = "--bw";  nargv[argc + 3] = "27";
+                nargv[argc + 4] = NULL;
+                fflush(NULL);
+                execv("/proc/self/exe", nargv);
+                fprintf(stderr, "open_ofdm: re-exec for hook fallback failed: %s\n", strerror(errno));
+                free(nargv);
+            }
+            return 1;
+        }
+        return rc;
     }
     return run_live(freq_mhz, band_sel, rf_bw, use_nco, gain_db, show_osd, hook_path);
 }

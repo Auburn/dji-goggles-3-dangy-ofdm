@@ -40,6 +40,11 @@ typedef struct {
     ofdm_aspect_t shown;
 } ofdm_mode_t;
 
+/* A picture cell's byte: its four stream bits, and above them whether its less sure sign / level bit is in doubt */
+#define OFDM_DOUBT_SIGN  0x10
+#define OFDM_DOUBT_LEVEL 0x20
+#define OFDM_DOUBT_ALL   0x30
+
 #define OFDM_TAIL_END    2
 #define OFDM_HEADER_SPAN 55
 #define OFDM_MAX_W       1440

@@ -6,6 +6,7 @@
 #include "ofdm_mode.h"
 
 void ofdm_channel_gain(const float *h2r, const float *h2i, const float *cnt,
+                      const float *pil_r, const float *pil_i, int from_pilots,
                       float dc, ofdm_band_t band, float noise_pw,
                       float *amp, float *ur, float *ui,
                       float *g_re, float *g_im, float *a2);

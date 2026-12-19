@@ -31,6 +31,7 @@ typedef struct {
 } ofdm_status_t;
 
 typedef void (*ofdm_frame_cb_t)(void *ctx, const uint8_t *cells, size_t n_cells, const ofdm_mode_t *mode);
+/* row -1: a picture begins (and one that has had no on_frame is given up) */
 typedef void (*ofdm_row_cb_t)(void *ctx, int row, const uint8_t *row_cells, size_t n_cells, const ofdm_mode_t *mode);
 
 typedef struct ofdm_frontend ofdm_frontend_t;
@@ -62,6 +63,8 @@ void            ofdm_frontend_push_s2_pkt(ofdm_frontend_t *fe, uint32_t sym_idx,
                                          ofdm_frame_cb_t on_frame, void *ctx);
 /* Optional streaming per-row callback fired from the equalizer thread as each macroblock row completes. */
 void            ofdm_frontend_set_row_cb(ofdm_frontend_t *fe, ofdm_row_cb_t on_row, void *ctx);
+/* With each cell whether to doubt it (ofdm_mode.h OFDM_DOUBT_*), for ofdm_blocks.h's hiding. May change at any time. */
+void            ofdm_frontend_set_doubt(ofdm_frontend_t *fe, int on);
 /* The equalizer on a thread of its own (frames are then delivered on it); drain waits until it has caught up. */
 int             ofdm_frontend_start_thread(ofdm_frontend_t *fe);
 void            ofdm_frontend_drain(ofdm_frontend_t *fe);

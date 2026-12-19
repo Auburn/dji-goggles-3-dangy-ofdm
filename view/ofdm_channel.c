@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Comb pilot channel estimation & interpolation (ported from fpvDROID native/dsp/hdz/channel.cpp). */
 #include "ofdm_channel.h"
+#include "ofdm_tables.h"
 #include <math.h>
 #include <string.h>
 #if defined(__aarch64__)
@@ -42,28 +43,40 @@ static void fill_from_neighbours(int n, turn_t t, float *amp, float *ur, float *
     amp[n] = (amp[a] + amp[b]) * 0.5f;
 }
 
-static void unwrap_half(float *ur, float *ui, int anchor, int lo, int hi, turn_t t) {
-    float pr = ur[anchor], pi = ui[anchor], sign = 1.0f;
-    for (int n = anchor - 1; n >= lo; n--) {
-        float d = (ur[n] * pr + ui[n] * pi) * t.r - (ui[n] * pr - ur[n] * pi) * t.i;
-        pr = ur[n]; pi = ui[n];
-        if (d < 0.0f) sign = -sign;
-        ur[n] *= sign;
-        ui[n] *= sign;
+#define PIL_NEIGHBOUR 2.0f   /* what a strong neighbour's agreement counts against a pilot's */
+/* The roots' signs over the whole comb by the most likely path (two states a carrier): a comb carrier agrees with the
+ * one before it turned on by t, as far as both are strong, and with the continual pilots next to it, whose signs are
+ * known and whose mean over the window is coherent. In a notch of the channel, where the phase turns by half a turn
+ * and noise picks the root, the neighbours say little and the pilots beyond it say which: before, every carrier from a
+ * wrong root to the end of its half of the band was turned by 180 degrees. */
+static void unwrap_pilots(const float *amp, float *ur, float *ui, turn_t t, const float *pil_r, const float *pil_i) {
+    float ev[112], mean = 0.0f;
+    memset(ev, 0, sizeof ev);
+    for (int n = 0; n < 112; n++) mean += amp[n];
+    mean = mean * (1.0f / 112.0f) + 1e-30f;
+    const float inv = 1.0f / mean, inv2 = inv * inv;
+    for (int i = 0; i < 24; i++) {
+        const int at = OFDM_PILOTS[i] + 444, n = at >> 3;      /* 0 or 4 of the 8 carriers on from comb n */
+        ev[n] += (ur[n] * pil_r[i] + ui[n] * pil_i[i]) * amp[n] * inv2;
+        if (at & 7) {
+            ev[n + 1] += (ur[n + 1] * pil_r[i] + ui[n + 1] * pil_i[i]) * amp[n + 1] * inv2;
+        }
     }
-    pr = ur[anchor]; pi = ui[anchor]; sign = 1.0f;
-    for (int n = anchor + 1; n <= hi; n++) {
-        float d = (ur[n] * pr + ui[n] * pi) * t.r + (ui[n] * pr - ur[n] * pi) * t.i;
-        pr = ur[n]; pi = ui[n];
-        if (d < 0.0f) sign = -sign;
-        ur[n] *= sign;
-        ui[n] *= sign;
+    uint8_t from[112];          /* bit 0: where + came from (1: from -), bit 1: where - came from */
+    float p = ev[0], m = -ev[0];
+    for (int n = 1; n < 112; n++) {
+        const float w = amp[n] < amp[n - 1] ? amp[n] : amp[n - 1];
+        const float d = PIL_NEIGHBOUR * w * inv * ((ur[n] * ur[n - 1] + ui[n] * ui[n - 1]) * t.r + (ui[n] * ur[n - 1] - ur[n] * ui[n - 1]) * t.i);
+        const float pp = p + d, pm = m - d, mp = p - d, mm = m + d;
+        from[n] = (uint8_t)((pm > pp) | ((mm > mp) << 1));
+        p = (pm > pp ? pm : pp) + ev[n];
+        m = (mm > mp ? mm : mp) - ev[n];
     }
-}
-
-static void unwrap_rot(float *ur, float *ui, turn_t t) {
-    unwrap_half(ur, ui, 32, 0, 55, t);
-    unwrap_half(ur, ui, 80, 56, 111, t);
+    int neg = m > p;
+    for (int n = 111; n >= 0; n--) {
+        if (neg) { ur[n] = -ur[n]; ui[n] = -ui[n]; }
+        if (n) neg = (from[n] >> neg) & 1;
+    }
 }
 
 #if defined(__aarch64__)
@@ -83,9 +96,13 @@ static inline float32x4_t neon_sqrt1(float32x4_t x) {
 #endif
 
 void ofdm_channel_gain(const float *h2r, const float *h2i, const float *cnt,
+                      const float *pil_r, const float *pil_i, int from_pilots,
                       float dc, ofdm_band_t band, float noise_pw,
                       float *amp, float *ur, float *ui,
                       float *g_re, float *g_im, float *a2) {
+    float was_r[112], was_i[112];
+    memcpy(was_r, ur, sizeof was_r);
+    memcpy(was_i, ui, sizeof was_i);
 #if defined(__aarch64__)
     const float32x4_t zero = vdupq_n_f32(0.0f), one = vdupq_n_f32(1.0f), half = vdupq_n_f32(0.5f);
     const uint32x4_t sgn_mask = vdupq_n_u32(0x80000000u);
@@ -125,7 +142,14 @@ void ofdm_channel_gain(const float *h2r, const float *h2i, const float *cnt,
     turn_t turn = mean_turn(ur, ui);
     if (fill >= 0) fill_from_neighbours(fill, turn, amp, ur, ui);
     amp[112] = amp[111];
-    unwrap_rot(ur, ui, turn);
+    if (from_pilots) {
+        unwrap_pilots(amp, ur, ui, turn, pil_r, pil_i);
+    } else {        /* the channel has turned by far less than a quarter since the last gains: the roots next to those */
+        for (int n = 0; n < 112; n++) {
+            const float s = copysignf(1.0f, ur[n] * was_r[n] + ui[n] * was_i[n]);
+            ur[n] *= s; ui[n] *= s;
+        }
+    }
 
     float sum_a = 0.0f;
     for (int n = 16; n < 96; n++) sum_a += amp[n];
