@@ -2,6 +2,10 @@
 
 **Watch HDZero video on DJI Goggles 3, with the goggles' own radio: no extra receiver, no soldering.** It is a mod for [tinkerglass](https://github.com/tinkerglass-org/tinkerglass); in the goggles' menus it is called **OpenOFDM** (`open_ofdm`).
 
+[![Demo video: a flight seen through the goggles](media/demo.jpg)](media/demo.mp4)
+
+*Demo video (click): the goggles' own recording of a flight with a 65 mm whoop, started with a switch of the radio.*
+
 > [!CAUTION]
 > **DISCLAIMER — EXPERIMENTAL SOFTWARE, RECEIVE-ONLY, NO AFFILIATION**
 >
