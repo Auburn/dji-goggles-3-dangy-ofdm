@@ -201,6 +201,8 @@ for f in tables fft; do c++ -std=c++20 -O2 -w -c -I"$FP/dsp/hdz" "$FP/dsp/hdz/$f
 c++ -std=c++20 -O2 -w -Iview -I"$FP/tools" -I"$FP/dsp" -I"$FP" -I"$FP/dsp/hdz" test/test_ofdm_e2e.cpp /tmp/ofdm/*.o -o /tmp/ofdm/e2e && /tmp/ofdm/e2e
 ```
 
+One case is known to fail in this version, so the run ends with `RESULT: FAIL`: `Sparrow2 CP 27.0M IQ66 720p60 -500kHz+bw5` (`bar_ok=9/13`, one colour bar is off by 8 steps where 6 are allowed). Whether it also fails in the original was not checked.
+
 ### Offline Capture & Replay
 
 ```sh
