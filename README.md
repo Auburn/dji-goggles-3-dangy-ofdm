@@ -1,11 +1,13 @@
-# OpenOFDM (`open_ofdm`)
+# dji-g3-hdzero
+
+**Watch HDZero video on DJI Goggles 3, with the goggles' own radio: no extra receiver, no soldering.** It is a mod for [tinkerglass](https://github.com/tinkerglass-org/tinkerglass); in the goggles' menus it is called **OpenOFDM** (`open_ofdm`).
 
 > [!CAUTION]
-> **DISCLAIMER — EXPERIMENTAL SOFTWARE, CLEAN-ROOM RESEARCH & NO AFFILIATION**
+> **DISCLAIMER — EXPERIMENTAL SOFTWARE, RECEIVE-ONLY, NO AFFILIATION**
 >
 > - **Experimental / Work in Progress (Alpha):** This repository contains early, unstable software provided **"as is" without warranty of any kind**. The picture can break up, freeze or disappear at any time: do **not** rely on it for flight. Live 720p60 reception was tried on **one** pair of Goggles 3 with few transmitters.
 > - **Strictly Receive-Only & RAM-Only:** All firmware runs exclusively in volatile RAM with no persistent flash writes, and all transmit paths remain disabled. Exiting the mod or rebooting the goggles restores stock O4 operation. Even so, you are solely responsible for hardware safety and local RF compliance.
-> - **Independent Research — No Affiliation:** This is an independent community research project and is **not affiliated with, endorsed by, or supported by DJI or any commercial FPV video system manufacturer**. All product names and trademarks belong to their respective owners.
+> - **Independent Research — No Affiliation:** This is an independent community research project and is **not affiliated with, endorsed by, or supported by DJI, HDZero, Divimath or any other manufacturer**. The names only say what it works with. All product names and trademarks belong to their respective owners.
 > - **No firmware files of other makers:** the repository contains no firmware files, keys or artwork of DJI or of a video system's maker. Register addresses, register values and tables needed to work with the stock radio were found by studying it. Where the mod works with the stock `l1c.img`, it uses the one already on the user's own goggles, in RAM.
 
 > [!NOTE]
