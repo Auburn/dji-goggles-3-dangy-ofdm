@@ -3,23 +3,53 @@
 > [!CAUTION]
 > **DISCLAIMER — EXPERIMENTAL SOFTWARE, CLEAN-ROOM RESEARCH & NO AFFILIATION**
 >
-> - **Experimental / Work in Progress (Alpha):** This repository contains early, unstable work-in-progress software provided **"as is" without warranty of any kind**. Use entirely at your own risk — do **not** rely on it for flight. While individual Sparrow2 radio/DSP components and synthetic end-to-end pipelines have been tested, **live 5.8 GHz OFDM VTX reception has not yet been validated end-to-end on physical Goggles 3 hardware**.
+> - **Experimental / Work in Progress (Alpha):** This repository contains early, unstable software provided **"as is" without warranty of any kind**. The picture can break up, freeze or disappear at any time: do **not** rely on it for flight. Live 720p60 reception was tried on **one** pair of Goggles 3 with few transmitters.
 > - **Strictly Receive-Only & RAM-Only:** All firmware runs exclusively in volatile RAM with no persistent flash writes, and all transmit paths remain disabled. Exiting the mod or rebooting the goggles restores stock O4 operation. Even so, you are solely responsible for hardware safety and local RF compliance.
 > - **Independent Research — No Affiliation:** This is an independent community research project and is **not affiliated with, endorsed by, or supported by DJI or any commercial FPV video system manufacturer**. All product names and trademarks belong to their respective owners.
-> - **Clean-Room Reverse Engineering — Zero Proprietary Binaries Distributed:** Every source file, Cortex-M7 firmware image (`ap_ofdm.bin`, `cp_ofdm.bin`, `l1c_ofdm.bin`, `radio_hook.bin`, `cp_hook.bin`), CEVA-XC DSP toolchain and bytecode image (`dsp_boot.bin`, `dsp_rpc.bin`), host decoder, and UI graphic in this repository is built from original or open-source clean-room code. **This repository contains and distributes zero proprietary third-party firmware binaries, blobs, cryptographic keys, or artwork.** Where the default runtime path interoperates with the stock `l1c.img`, it loads only the binary already stored on the user's own goggles into volatile RAM; the opt-in WIP `--l1c-lite` (`l1c_ofdm.bin`) driver is an ongoing effort to replace even that runtime dependency.
+> - **No firmware files of other makers:** the repository contains no firmware files, keys or artwork of DJI or of a video system's maker. Register addresses, register values and tables needed to work with the stock radio were found by studying it. Where the mod works with the stock `l1c.img`, it uses the one already on the user's own goggles, in RAM.
 
-OpenOFDM 5.8 GHz digital FPV receiver for **DJI Goggles 3** (`fw 01.00.1600`), built on the **tinkerglass** mod platform using the goggles' onboard **Sparrow2 O4 radio** (no external receiver module).
+> [!NOTE]
+> This is a **modified version** of [earlynerd/tinkerglass-mod-open-ofdm](https://github.com/earlynerd/tinkerglass-mod-open-ofdm), based on its commit `b24f479` and changed in December 2026. See [Changes in this version](#changes-in-this-version).
+
+OpenOFDM 5.8 GHz digital FPV receiver for **DJI Goggles 3** (`fw 01.00.1600`), built on the **tinkerglass** mod platform (v0.4.0) using the goggles' onboard **Sparrow2 O4 radio** (no external receiver module).
 
 ```text
 OpenOFDM VTX ))) Sparrow2 O4 radio (wideband 33 MHz RX LPF + ChFIR bypass + HW DCOC + HW +500 kHz NCO + HW IQMC)
-                 ├─ [Default: Phase C standalone] ap_ofdm.bin + cp_ofdm.bin (or WIP --l1c-lite l1c_ofdm.bin)
+                 ├─ [--engine s2: Phase C standalone] ap_ofdm.bin + cp_ofdm.bin (or WIP --l1c-lite l1c_ofdm.bin)
                  │    + clean-room CEVA-XC DSP (dsp_boot.bin, dsp_rpc.bin)
                  │    └─ 2-ant MRC FFT1024 + tracking + EQ + 16-QAM slicing on Sparrow2
                  │         └─ USB 3.0 (1209:5332, 12.27 MB/s, 480 B/sym) ─► open_ofdm_view (framing + OSD + NV12 IDCT) ─► VIDEO0
-                 └─ [Legacy fallback: --engine hook] radio_hook.bin + cp_hook.bin (IQ66/IQ44 raw stream ─► host OFDM)
+                 └─ [Default: --engine hook] radio_hook.bin + cp_hook.bin (IQ66/IQ44 raw stream ─► host OFDM)
 ```
 
-Status: **alpha / WIP** — host-tested end-to-end against `fpvDROID`'s synthetic OpenOFDM transmitter (`720p60`, `540p90`, `540p60`), with Sparrow2 wideband filter and clean-room CEVA-XC DSP kernels verified on Goggles 3 silicon, but **not yet validated with a live OpenOFDM VTX on physical Goggles 3 hardware**.
+Status: **alpha / WIP**. Live `720p60` from real transmitters works on physical Goggles 3 through the raw-IQ hook (`--engine hook --bw 27`, what `auto` takes). The other modes were only tested against `fpvDROID`'s synthetic transmitter. Phase C (`--engine s2`) does not give a picture yet: AP and DSP take about 4.2 ms for a chunk that lasts 1.25 ms.
+
+## Changes in this version
+
+| Area | What |
+|---|---|
+| Reception | New weights and output level for the 4-antenna combiner (`hook/ap_mrc4.h`); timing that no longer locks tens of samples off after a gap in the signal |
+| Speed | The host decoder keeps up with `720p60` at 27 MS/s (`view/ofdm_frontend.c`, `view/ofdm_blocks.c`) |
+| Latency | Pictures are decoded while they arrive (`view/picstream.h`) and handed to the display ahead of the beam (`view/beam.h`, setting **Early display**) |
+| Picture | 16:9 full screen (`view/upscale.c`, setting **Picture**) |
+| Recording | The goggles' own recorder, by its Record button or a switch of the radio (`record.c`, `view/rec_switch.h`, setting **Record by radio switch**, off by default) |
+| Start | The last channel opens by itself after power-on (setting **Open at power-on**, off by default) |
+
+## Recording with a switch of the radio
+
+The goggles have no receiver for an ELRS backpack, so the switch comes over the video link: Betaflight's OSD element *AUX value* writes the channel's value behind a sign of one's choice, and the mod reads it and does not draw it.
+
+```text
+set osd_aux_channel = 7      # the AUX number of the switch (7 = channel 11)
+set osd_aux_scale = 9        # "&0" off .. "&9" on
+set osd_aux_symbol = 38      # '&'
+set osd_aux_pos = 2145       # OSD profile 1, column 1, row 3: any place where nothing else is drawn
+save
+```
+
+Make a backup (`diff all`) first, and turn on **Record by radio switch** in the mod's settings. It is off by default because the sign comes with the picture: a picture of somebody else could carry it too. A change of the switch starts or stops the recording; when the link is lost or the battery is changed, the recording goes on; leaving OpenOFDM stops it. Betaflight writes the value once a second, so it takes one to two seconds. The file is a normal `DJI_nnnn.MOV` on the SD card, with the OSD in it; its frame rate varies (about 36 fps on average was measured).
+
+If nothing is recorded, look for `record switch on` / `off` in `open_ofdm.log`. If it is not there, the sign does not reach the goggles: something else may be drawn over its place.
 
 ## Architecture & How Reception Works
 
@@ -35,7 +65,9 @@ Based on `Auburn/fpvDROID` and `gilankpam/kepyur`:
 
 ### 2. Sparrow2 Radio Front-End & Demodulation Engines
 
-#### Default: Phase C On-Chip Standalone Receiver (`--engine auto` / `--engine s2`)
+#### Phase C On-Chip Standalone Receiver (`--engine s2`)
+
+Not fast enough for a live picture yet, so `auto` does not take it.
 
 When `ap_ofdm.bin`, `cp_ofdm.bin` (or `l1c_ofdm.bin` with `--l1c-lite`), `dsp_boot.bin`, and `dsp_rpc.bin` are present, `open_ofdm_view` moves the entire OFDM front-end, pilot tracking, and 2-antenna MRC demodulation onto Sparrow2 — leaving the Goggles 3 Cortex-A55 host doing only lightweight frame assembly, Viterbi OSD, and NV12 IDCT:
 
@@ -44,9 +76,9 @@ When `ap_ofdm.bin`, `cp_ofdm.bin` (or `l1c_ofdm.bin` with `--l1c-lite`), `dsp_bo
 - **Zero-copy USB 3.0 SuperSpeed streaming** (`hook/s2/s2_dwc3.h`, `view/s2_radio.c`, `1209:5332`): streams compact `480 B/symbol` `struct s2_ofdm_sym_pkt` chunks (`15,360 B` = 32 symbols = `12.27 MB/s @ 27 MS/s`) directly into `ofdm_frontend_push_s2_pkt()` → `ofdm_decode_frame_nv12()` → `VIDEO0`.
 - **WIP standalone L1C AMT Lite (`--l1c-lite`, `hook/l1c_ofdm.c`, `hook/l1c/*`):** opt-in clean-room Band 4 receive-only AFE/PLL/RFIC/RXDFE driver replacing stock `l1c.img` + `cp.img` entirely (5.8 GHz FEM RX LNA sequencer, Bank 2/9 shared RX bias with TX strictly disabled, 33 MHz analog LPF `cap=0x74`, 44-step Band 4 gain table, exact 27.000 MS/s RXDFE ring). Stock `l1c.img` + `cp_ofdm.bin` remains the default while live OpenOFDM VTX testing is completed.
 
-#### Legacy Fallback: Raw-IQ Hook (`--engine hook` or explicit `--bw`)
+#### Raw-IQ Hook (`--engine hook`, what `auto` takes)
 
-Passing `--engine hook` (or any explicit `--bw 20|27|27cp|30`) falls back to the original `radio_hook.bin` + `cp_hook.bin` raw-IQ streaming path with OFDM demodulation on the Cortex-A55 host:
+`--engine auto`, `--engine hook` or any explicit `--bw 20|27|27cp|30` takes the original `radio_hook.bin` + `cp_hook.bin` raw-IQ streaming path with OFDM demodulation on the Cortex-A55 host:
 
 - **Wideband (`720p60`, `540p90`, `1080p30`):** `hook/hook.c` dynamically unlocks the strictly RX-only wideband path in L1C ITCM (`fw 01.00.1600`, signature-verified with `rc_cal` bounds checks and restored to stock on exit):
   - **Door 1 (RFIC analog baseband LPF):** widens RX-only `bw=5` multiplier (`0x0002127f` → `0x00014000`, `fc ≈ ±16.5 MHz`, ~33 MHz passband, `-0.87 dB` at `±11.72 MHz`).
@@ -86,7 +118,7 @@ Passing `--engine hook` (or any explicit `--bw 20|27|27cp|30`) falls back to the
 | `drop`, `evm` | Dropped frames and error vector magnitude | `evm` below `-14 dB` is clean; `-10 dB` is blocky |
 | `ap_ovr`, `ap_avg` (on stop) | Sparrow2 AP/DSP timing summary | `ap_ovr=0`; `ap_avg` well under symbol budget (`39.1 µs` @ 27 MS/s) |
 
-### Legacy Raw-IQ Hook (`--engine hook`)
+### Raw-IQ Hook (default)
 
 | Field | Meaning | Look for |
 |---|---|---|
@@ -99,7 +131,7 @@ Passing `--engine hook` (or any explicit `--bw 20|27|27cp|30`) falls back to the
 | `locked`, `frames`, `evm`, `shown` | Lock, decoded frames, EVM, displayed frames | `evm` below `-14 dB` is clean |
 
 > [!NOTE]
-> **Host CPU load:** Under the legacy `--engine hook` path, running OFDM tracking, equalization, and picture decode on the goggles' four 1.2 GHz Cortex-A55 cores is tight (~0.2 radio + 0.4 unpack/resample + 0.8 tracker + 0.85 equalizer + 0.85 picture at 540p60; wideband 27 MS/s exceeds comfortable real-time headroom). The default **Phase C (`--engine s2`)** path offloads FFT, tracking, 2-antenna MRC, and 16-QAM slicing onto Sparrow2's AP + CEVA-XC DSP to eliminate this host bottleneck.
+> **Host CPU load:** Under the `--engine hook` path, running OFDM tracking, equalization, and picture decode on the goggles' four 1.2 GHz Cortex-A55 cores is tight. `720p60` fits: in the log `feq` (blocks waiting, 16 = full) should stay at 2-5 and `qdrop` should not grow. **Phase C (`--engine s2`)** is meant to take this load off the host.
 
 ## Build, CLI & Testing
 
@@ -116,13 +148,13 @@ Passing `--engine hook` (or any explicit `--bw 20|27|27cp|30`) falls back to the
 ### Direct `open_ofdm_view` CLI Examples
 
 ```sh
-# Default Phase C standalone receiver (auto-selects s2 when assets are present)
+# Default receiver (raw-IQ hook, native 27 MS/s)
 open_ofdm_view -f 5740 --band wide --gain 12
 
 # Opt-in WIP standalone L1C AMT Lite (no stock l1c.img or cp.img)
 open_ofdm_view -f 5740 --engine s2 --l1c-lite
 
-# Legacy raw-IQ hook fallback (native 27 MS/s IQ66, CP offload, or 20.48 MS/s narrowband)
+# Raw-IQ hook, chosen by hand (native 27 MS/s IQ66, CP offload, or 20.48 MS/s narrowband)
 open_ofdm_view -f 5740 --engine hook --bw 27 --nco 1
 
 # Channel scan / manual stock O4 restore
@@ -184,10 +216,10 @@ open_ofdm_view --replay recording.cs16 --rate 40000000 --band narrow --ppm frame
 
 ## OPENOFDM in Select Aircraft
 
-Like the Analog mod's `ANALOG` row, `aircraft.c` adds an **OPENOFDM** row to the stock Select Aircraft menu (`fw 01.00.1600` only). Selecting it closes the menus and opens this mod's channel list while passing through to existing menu wrappers so stock rows and other mods continue to work. Both mods share the radio; if Analog is active, pressing OPENOFDM only closes the menus. The row currently has no icon and has not yet been tested on physical goggles.
+Like the Analog mod's `ANALOG` row, `aircraft.c` adds an **OPENOFDM** row to the stock Select Aircraft menu (`fw 01.00.1600` only). Selecting it closes the menus and opens this mod's channel list while passing through to existing menu wrappers so stock rows and other mods continue to work. Both mods share the radio; if Analog is active, pressing OPENOFDM only closes the menus. The row currently has no icon.
 
 ## Credits & License
 
 - **OpenOFDM OFDM / DataLink / Block decoder & synthetic TX:** [Auburn/fpvDROID](https://github.com/Auburn/fpvDROID) and [gilankpam/kepyur](https://github.com/gilankpam/kepyur) (`GPL-2.0`).
 - **Tinkerglass mod platform, original Sparrow2 hook & Goggles 3 display:** [earlynerd/tinkerglass-mod-open-ofdm](https://github.com/earlynerd/tinkerglass-mod-open-ofdm), [tinkerglass](https://github.com/tinkerglass-org/tinkerglass) (`mods/analog`), and [OpenDJI](https://github.com/LAP87/OpenDJI).
-- **License:** `AGPL-3.0-or-later` (see `mod.json`).
+- **License:** `AGPL-3.0-or-later` (see `mod.json`, [LICENSE](LICENSE), [NOTICE](NOTICE) and [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES)). The decoder files in `view/ofdm_*` are ported from fpvDROID and kepyur; those projects state `GPL-2.0`.
