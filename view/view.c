@@ -40,6 +40,7 @@
 
 #include "ofdm_blocks.h"
 #include "ofdm_channels.h"
+#include "rec_switch.h"
 #include "ofdm_frontend.h"
 #include "ofdm_hud.h"
 #include "ofdm_iq.h"
@@ -128,6 +129,9 @@ static void keys_stop(void) {
 }
 
 /* ---- Status file for tinkerglass console Home ---- */
+static int g_rec_by_osd;                                  /* the setting: anybody's picture could carry the sign */
+static rec_switch_t g_rec_switch = { -1, -1, 0 };          /* main thread: the pilot's record switch (entry.c reads it) */
+
 static void write_home_status(const char *tone, const char *value, const char *detail,
                               const char *short_word, int level) {
     const char *run_dir = getenv("TG_RUN_DIR");
@@ -136,8 +140,8 @@ static void write_home_status(const char *tone, const char *value, const char *d
     snprintf(path, sizeof path, "%s/status", run_dir);
     tg_status_self(self, sizeof self);
     snprintf(body, sizeof body,
-             "%stone=%s\nvalue=%s\ndetail=%s\nshort=%s\nlevel=%d\npill=signal %s - %d\nhud_battery=%d\n",
-             self, tone, value, detail, short_word, level, tone, level, hud_battery_known());
+             "%stone=%s\nvalue=%s\ndetail=%s\nshort=%s\nlevel=%d\npill=signal %s - %d\nhud_battery=%d\nrecord=%d\n",
+             self, tone, value, detail, short_word, level, tone, level, hud_battery_known(), g_rec_switch.is);
     if (g_later.running) later(LATER_STATUS, path, body);
     else tg_status_store(path, body);
 }
@@ -238,6 +242,7 @@ static void on_hud_settings(const ofdm_settings_t *set) {
     __atomic_store_n(&g_aspect, set->aspect, __ATOMIC_RELAXED);
     __atomic_store_n(&g_early, set->early, __ATOMIC_RELAXED);
     __atomic_store_n(&g_hide, set->hide, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_rec_by_osd, set->rec_switch, __ATOMIC_RELAXED);
     if (old != set->diversity) __atomic_store_n(&g_div_changed, 1, __ATOMIC_RELAXED);
 }
 
@@ -358,7 +363,7 @@ static int draw_osd_rows(uint8_t *y, int stride, int w, int h, const ofdm_osd_t 
         if (y0 + 7 * scale + 1 <= 0 || y0 - 1 >= n) continue;
         for (int c = 0; c < o->cols && c < OFDM_OSD_COLS; c++) {
             const uint16_t v = o->cell[r][c];
-            if (!osd_shows(v)) continue;
+            if (!osd_shows(v) || (c && __atomic_load_n(&g_rec_by_osd, __ATOMIC_RELAXED) && rec_switch_at(o, r, c - 1))) continue;
             if (!y) return 1;
             const char s[2] = { (char)v, 0 };
             hud_text_rim(y, w, n, stride, c * cw + (cw - 5 * scale) / 2, y0, scale, s, 235);
@@ -1132,6 +1137,7 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
     __atomic_store_n(&g_aspect, access(cfg_path, F_OK) == 0 ? set.aspect : 0, __ATOMIC_RELAXED);
     __atomic_store_n(&g_early, access(cfg_path, F_OK) == 0 ? set.early : 1, __ATOMIC_RELAXED);
     __atomic_store_n(&g_hide, set.hide, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_rec_by_osd, set.rec_switch, __ATOMIC_RELAXED);
 
     live_ctx_t lctx = { .freq_mhz = freq_mhz, .band = band };
     pthread_mutex_init(&lctx.screen_mu, NULL);
@@ -1448,6 +1454,11 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
                 radio_stats(&hrst);
                 for (int a = 0; a < 4; a++) __atomic_store_n(&g_hud_ant_pwr[a], hrst.ant_pwr[a], __ATOMIC_RELAXED);
                 hud_update_state(last_peak, cur_gain, ant, ast.locked, ast.mode, ast.evm_db, ch_idx);
+                if (!__atomic_load_n(&g_rec_by_osd, __ATOMIC_RELAXED)) g_rec_switch = (rec_switch_t){ -1, -1, 0 };
+                else if (ast.locked && rec_switch_step(&g_rec_switch, rec_switch_read(ofdm_frontend_osd(fe)), 3)) {
+                    fprintf(stderr, "open_ofdm: record switch %s\n", g_rec_switch.is ? "on" : "off");
+                    last_log = 0;       /* the status file now, not in 2 s */
+                }
             }
             if (!have_ast && ((last_peak >= 1850u && now - last_agc >= 100000u) || now - last_agc >= 150000u)) {
                 ofdm_frontend_status(fe, &ast);
@@ -1610,6 +1621,7 @@ static int run_live_s2(int freq_mhz, int band_sel, int use_nco, int gain_db, int
     __atomic_store_n(&g_aspect, access(cfg_path, F_OK) == 0 ? set.aspect : 0, __ATOMIC_RELAXED);
     __atomic_store_n(&g_early, access(cfg_path, F_OK) == 0 ? set.early : 1, __ATOMIC_RELAXED);
     __atomic_store_n(&g_hide, set.hide, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_rec_by_osd, set.rec_switch, __ATOMIC_RELAXED);
 
     live_ctx_t lctx = { .freq_mhz = freq_mhz, .band = band };
     pthread_mutex_init(&lctx.screen_mu, NULL);

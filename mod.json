@@ -23,12 +23,13 @@
     "shows a configurable reception HUD (top-center strip by default) of active antenna, channel, signal level, mode, link bars, and goggles battery via core.display's overlay card",
     "hides O4 link clutter and connection messages, keeps the goggles awake, and caches O4 background-clip polls while OpenOFDM runs",
     "renders decoded NV12 video frames directly to the goggles' VIDEO0 display plane",
+    "records what the goggles show with their own recorder while OpenOFDM runs, by the Record button or a switch of the pilot's radio (Betaflight's OSD element AUX value)",
     "adds an OPENOFDM row to the stock Select Aircraft menu, which opens the channel list",
     "adds an OpenOFDM channel selector to the tinkerglass console's Apps and a status row on Home"
   ],
   "assets": ["assets/icon.rgba", "assets/dsp_boot.bin", "assets/dsp_rpc.bin"],
   "build": {
-    "preload": { "src": ["entry.c", "clip_poll.c", "stock_ui.c", "aircraft.c"] },
+    "preload": { "src": ["entry.c", "clip_poll.c", "stock_ui.c", "aircraft.c", "record.c"] },
     "bins": {
       "channels": { "src": ["channels.c"], "use": ["ui"] },
       "open_ofdm_view": {
@@ -75,6 +76,13 @@
       "default": false,
       "live": true,
       "help": "Shows a block of the picture that was received badly as it was in the picture before, for up to a tenth of a second, instead of a coloured flash. Costs more computing time than 720p60 leaves: the picture can stutter."
+    },
+    "rec_switch": {
+      "type": "bool",
+      "label": "Record by radio switch",
+      "default": false,
+      "live": true,
+      "help": "Starts and stops the goggles' recorder by the sign &0 .. &9 in the flight controller's OSD (Betaflight: AUX value). The sign comes with the picture: leave it off when you watch other pilots."
     },
     "osd": {
       "type": "bool",

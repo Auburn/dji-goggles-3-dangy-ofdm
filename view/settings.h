@@ -13,6 +13,7 @@ typedef struct {
     int diversity;  /* 1 = Quad (4 antennas), 0 = Single (strongest) */
     int aspect;     /* 0 = 16:9 fullscreen (stretched to 1920x1080), 1 = native 1:1 */
     int early;      /* 1 = pictures go to the display while their last rows are still being written */
+    int rec_switch; /* 1 = the OSD's "&0".."&9" is the pilot's record switch */
     int hide;       /* 1 = badly received blocks are shown as in the picture before */
 } ofdm_settings_t;
 

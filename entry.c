@@ -21,6 +21,7 @@
 #include "clip_poll.h"
 #include "stock_ui.h"
 #include "aircraft.h"
+#include "record.h"
 
 TG_MOD("open_ofdm");
 
@@ -36,7 +37,9 @@ static int view_running(void) {
     return held;
 }
 
-static int read_hud_battery(void) {
+/* The battery the overlay shows; *record: the pilot's switch, -1 not known */
+static int read_hud_battery(int *record) {
+    *record = -1;
     if (!g_status[0]) return 0;
     int fd = open(g_status, O_RDONLY | O_CLOEXEC);
     if (fd < 0) return 0;
@@ -45,7 +48,9 @@ static int read_hud_battery(void) {
     close(fd);
     if (n <= 0) return 0;
     buf[n] = 0;
-    const char *p = strstr(buf, "hud_battery=");
+    const char *p = strstr(buf, "\nrecord=");
+    if (p) *record = atoi(p + 8);
+    p = strstr(buf, "hud_battery=");
     return p ? atoi(p + 12) : 0;
 }
 
@@ -55,6 +60,7 @@ static void *worker(void *arg) {
         void *h = dlopen("libew_gls.so", RTLD_NOW | RTLD_NOLOAD);
         if (!h) h = dlopen("/system/lib64/libew_gls.so", RTLD_NOW | RTLD_NOLOAD);
         if (h) {
+            ofdm_record_start(g_host);
             ofdm_stock_ui_start(g_host);
             break;
         }
@@ -62,8 +68,10 @@ static void *worker(void *arg) {
     }
     for (;;) {
         const int on = view_running();
-        const int batt = on ? read_hud_battery() : 0;
+        int sw = -1;
+        const int batt = on ? read_hud_battery(&sw) : 0;
         ofdm_stock_ui_set(on, batt);
+        ofdm_record_step(on, sw);
         usleep(250 * 1000);
     }
     return NULL;

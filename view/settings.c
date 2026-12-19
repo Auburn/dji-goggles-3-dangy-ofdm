@@ -28,6 +28,7 @@ void ofdm_settings_read(const char *path, ofdm_settings_t *s) {
     s->aspect = 0;      /* 16:9 Fullscreen */
     s->early = 1;
     s->hide = 0;
+    s->rec_switch = 0;
     if (!path || !*path) return;
     FILE *f = fopen(path, "r");
     if (!f) return;
@@ -44,6 +45,7 @@ void ofdm_settings_read(const char *path, ofdm_settings_t *s) {
         else if (!strcmp(line, "diversity")) s->diversity = !strncmp(v, "Single", 6) ? 0 : 1;
         else if (!strcmp(line, "early")) s->early = on_flag(v, 1);
         else if (!strcmp(line, "hide")) s->hide = on_flag(v, 0);
+        else if (!strcmp(line, "rec_switch")) s->rec_switch = on_flag(v, s->rec_switch);
         else if (!strcmp(line, "aspect")) s->aspect = choice(v, ASPECT, 0);
     }
     fclose(f);
