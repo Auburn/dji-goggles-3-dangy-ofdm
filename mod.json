@@ -28,7 +28,7 @@
     "adds an OPENOFDM row to the stock Select Aircraft menu, which opens the channel list",
     "adds an OpenOFDM channel selector to the tinkerglass console's Apps and a status row on Home"
   ],
-  "assets": ["assets/icon.rgba", "assets/dsp_boot.bin", "assets/dsp_rpc.bin", "assets/ap_ofdm.bin", "assets/ap_ofdm4.bin", "assets/cp_ofdm4.bin", "assets/dsp_rpc4.bin", "assets/ap_ofdm4f.bin", "assets/cp_ofdm4f.bin", "assets/cp_ofdm4g.bin"],
+  "assets": ["assets/icon.rgba", "assets/dsp_boot.bin", "assets/dsp_rpc.bin", "assets/ap_ofdm.bin", "assets/ap_ofdm4.bin", "assets/cp_ofdm4.bin", "assets/dsp_rpc4.bin", "assets/ap_ofdm4f.bin", "assets/cp_ofdm4f.bin", "assets/cp_ofdm4g.bin", "assets/ap_ofdm4u.bin", "assets/cp_ofdm4u.bin"],
   "build": {
     "preload": { "src": ["entry.c", "clip_poll.c", "stock_ui.c", "aircraft.c", "record.c", "rec_times.c", "movtime.c"] },
     "bins": {
@@ -46,7 +46,8 @@
       "cp_hook_pair.bin": { "src": "hook/cp_hook_pair.c", "ld": "hook/cp_hook.ld", "max": 6912 },
       "cp_ofdm.bin": { "src": "hook/cp_ofdm.c", "ld": "hook/cp_ofdm.ld", "max": 32768 },
       "l1c_ofdm.bin": { "src": "hook/l1c_ofdm.c", "ld": "hook/l1c_ofdm.ld", "max": 65536 },
-      "l1c_ofdm4.bin": { "src": "ant4/hook/l1c_ofdm.c", "ld": "ant4/hook/l1c_ofdm.ld", "max": 65536 }
+      "l1c_ofdm4.bin": { "src": "ant4/hook/l1c_ofdm.c", "ld": "ant4/hook/l1c_ofdm.ld", "max": 65536 },
+      "l1c_ofdm4u.bin": { "src": "ant4u/hook/l1c_ofdm.c", "ld": "ant4u/hook/l1c_ofdm.ld", "max": 65536 }
     }
   },
   "config": {
@@ -54,9 +55,9 @@
       "type": "enum",
       "label": "Reception engine",
       "default": "E3T",
-      "options": ["E3T", "DSP", "DSP 4 antennas"],
+      "options": ["E3T", "DSP", "DSP 4 antennas", "DSP 4 antennas (upstream)"],
       "live": true,
-      "help": "Where the signal is demodulated. E3T, by yi5: in the goggles' main processor, from raw samples of 4 antennas; the default. DSP, by earlynerd: in the radio chip itself, with 2 antennas. DSP 4 antennas: the same with all 4, wide band only. Both DSP engines are experimental and have flown here only a few times. Takes effect the next time a channel is opened: leave with BACK and open it again. If a DSP engine does not start, a message says so; nothing else is tried in its place. Receiver and DC per radio frame work with E3T only; with DSP, RF Band Auto means Wide, and Open at power-on does nothing."
+      "help": "Where the signal is demodulated. E3T, by yi5: in the goggles' main processor, from raw samples of 4 antennas; the default. DSP, by earlynerd: in the radio chip itself, with 2 antennas. DSP 4 antennas: the same with all 4, wide band only. DSP 4 antennas (upstream): earlynerd's newer version of it, unchanged, with his calibration of the radio at each tune; never flown here, and Weights that follow do nothing with it. The other DSP engines are experimental and have flown here only a few times. Takes effect the next time a channel is opened: leave with BACK and open it again. If a DSP engine does not start, a message says so; nothing else is tried in its place. Receiver and DC per radio frame work with E3T only; with DSP, RF Band Auto means Wide, and Open at power-on does nothing."
     },
     "rx": {
       "type": "enum",

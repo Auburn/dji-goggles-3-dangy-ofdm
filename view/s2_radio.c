@@ -10,6 +10,7 @@
 #include "load.h"
 #include "tg_contract.h"
 #include "../ant4/hook/s2/s2_l1c_amt_lite.h"
+#include "amt_trim.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -384,6 +385,76 @@ static inline int s2_ant_count_from_mode(int ant_mode) {
     return ant_mode ? 2 : 1;
 }
 
+/* "DSP 4 antennas (upstream)": the calibration that earlynerd's view does with his L1C firmware of 1d34efe (ant4u/), as there:
+ * each RFIC's own RC code instead of 16 for both, the goggles' factory gain trims, and the analog DC offset after the
+ * start. Our L1C (ant4/) does not know these commands, so only that engine asks for them. OFDM_NO_RC_CAL,
+ * OFDM_NO_AMT_TRIM and OFDM_NO_DCOC=1 leave a step out, as upstream. Numbers from ant4u/hook/s2/s2_l1c_amt_lite.h. */
+#define S2_U_AMT_RC_BOTH     2u     /* S2_AMT_LITE_MEASURE_RC: port 2 = both RFICs */
+#define S2_U_AMT_SET_RX_TRIM 9u
+#define S2_U_AMT_CAL_DCOC    10u
+static int g_s2_ucal;
+void s2_radio_set_upstream_cal(int on) { g_s2_ucal = on ? 1 : 0; }
+
+static int env_off(const char *name) {
+    const char *v = getenv(name);
+    return v && atoi(v) != 0;
+}
+
+/* Before CONFIGURE. need_rc: the L1C has no calibration yet. 0, or -1 as SET_CALIBRATION failing in the plain path */
+static int s2_ucal_before(int freq_mhz, int need_rc) {
+    struct s2_usb_rsp rsp;
+    if (need_rc) {
+        int rc_ok = 0;
+        if (!env_off("OFDM_NO_RC_CAL")) {
+            if (s2_rpc(g_s2.fd, S2_USB_OP_AMT_LITE, S2_AMT_LITE_MEASURE_RC, S2_U_AMT_RC_BOTH, 0u, 0u, &rsp, NULL, 0u) == 0 &&
+                rsp.status == 0u) {
+                fprintf(stderr, "s2_radio: AMT Lite live RC cal ok (mask=0x%x rc0=%u rc1=%u)\n",
+                        rsp.v1, rsp.v2 & 0xffu, (rsp.v2 >> 8) & 0xffu);
+                rc_ok = 1;
+            } else {
+                fprintf(stderr, "s2_radio: AMT Lite MEASURE_RC(both) failed (st=0x%08x), falling back to rc=16\n", rsp.status);
+            }
+        }
+        if (!rc_ok) {
+            if (s2_rpc(g_s2.fd, S2_USB_OP_AMT_LITE, S2_AMT_LITE_SET_CALIBRATION, 0u, 16u, 0u, &rsp, NULL, 0u) != 0 ||
+                rsp.status != 0u) {
+                fprintf(stderr, "s2_radio: AMT Lite SET_CALIBRATION failed st=0x%08x\n", rsp.status);
+                return -1;
+            }
+        }
+    }
+    if (!env_off("OFDM_NO_AMT_TRIM")) {
+        const char *amt_path = getenv("OFDM_AMT_BIN");
+        if (!amt_path || !amt_path[0]) amt_path = "/cali/sdr/nvram/amt.bin";
+        uint8_t buf[AMT_TRIM_FILE_MIN];
+        size_t got = 0;
+        FILE *f = fopen(amt_path, "rb");
+        if (f) {
+            got = fread(buf, 1, sizeof buf, f);
+            fclose(f);
+        }
+        int8_t trims[4];
+        if (amt_trim_parse(f ? buf : NULL, got, freq_mhz, trims) &&
+            s2_rpc(g_s2.fd, S2_USB_OP_AMT_LITE, S2_U_AMT_SET_RX_TRIM, amt_trim_pack(trims), 0u, 0u, &rsp, NULL, 0u) == 0 &&
+            rsp.status == 0u) {
+            fprintf(stderr, "s2_radio: AMT Lite factory Band 4 trims @ %d MHz: [%+d, %+d, %+d, %+d] steps\n",
+                    freq_mhz, (int)trims[0], (int)trims[1], (int)trims[2], (int)trims[3]);
+        }
+    }
+    return 0;
+}
+
+/* After START: the analog DC offset of the active antennas. Its result is only logged */
+static void s2_ucal_after(uint32_t ant_mask) {
+    if (env_off("OFDM_NO_DCOC")) return;
+    struct s2_usb_rsp d;
+    if (s2_rpc(g_s2.fd, S2_USB_OP_AMT_LITE, S2_U_AMT_CAL_DCOC, ant_mask, 0u, 0u, &d, NULL, 0u) == 0 && d.status == 0u) {
+        fprintf(stderr, "s2_radio: AMT Lite analog DCOC (valid=0x%x) before=[%u,%u,%u,%u] after=[%u,%u,%u,%u]\n", d.v1,
+                (d.v2 >> 0) & 0xffu, (d.v2 >> 8) & 0xffu, (d.v2 >> 16) & 0xffu, (d.v2 >> 24) & 0xffu,
+                (d.v3 >> 0) & 0xffu, (d.v3 >> 8) & 0xffu, (d.v3 >> 16) & 0xffu, (d.v3 >> 24) & 0xffu);
+    }
+}
+
 int s2_radio_tune(int freq_mhz, int band_narrow, int two_ant, int gain_db, int use_nco, int do_iqmc) {
     if (g_s2.fd < 0 || g_s2.streaming) return -1;
     struct s2_usb_rsp rsp;
@@ -399,7 +470,9 @@ int s2_radio_tune(int freq_mhz, int band_narrow, int two_ant, int gain_db, int u
         if (rsp.v0 == S2_AMT_LITE_RUNNING) {
             (void)s2_rpc(g_s2.fd, S2_USB_OP_AMT_LITE, S2_AMT_LITE_STOP, 0u, 0u, 0u, &rsp, NULL, 0u);
         }
-        if (rsp.v3 == 0xffffffffu) {
+        if (g_s2_ucal) {
+            if (s2_ucal_before(freq_mhz, rsp.v3 == 0xffffffffu) < 0) return -1;
+        } else if (rsp.v3 == 0xffffffffu) {
             if (s2_rpc(g_s2.fd, S2_USB_OP_AMT_LITE, S2_AMT_LITE_SET_CALIBRATION, 0u, 16u, 0u, &rsp, NULL, 0u) != 0 ||
                 rsp.status != 0u) {
                 fprintf(stderr, "s2_radio: AMT Lite SET_CALIBRATION failed st=0x%08x\n", rsp.status);
@@ -422,6 +495,7 @@ int s2_radio_tune(int freq_mhz, int band_narrow, int two_ant, int gain_db, int u
             (void)s2_rpc(g_s2.fd, S2_USB_OP_AMT_LITE, S2_AMT_LITE_SET_NCO, 0u, 0u, 0u, &rsp, NULL, 0u);
         }
         usleep(5000);
+        if (g_s2_ucal) s2_ucal_after(ant_mask);
         fprintf(stderr, "s2_radio: AMT Lite tuned %d MHz (lo=%u kHz, nco_step=0x%08x, 27.0 MS/s, %d-ant mask=0x%x, gain=%d dB, nco=%d)\n",
                 freq_mhz, rsp.v1, rsp.v2, n_ants, ant_mask, gain_db, use_nco);
         return 0;

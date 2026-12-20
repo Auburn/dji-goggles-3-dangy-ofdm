@@ -17,7 +17,7 @@ static ofdm_settings_t with(const char *text) {
 }
 
 int main(void) {
-    enum { E3T = OFDM_ENGINE_E3T, DSP = OFDM_ENGINE_DSP, DSP4 = OFDM_ENGINE_DSP4 };
+    enum { E3T = OFDM_ENGINE_E3T, DSP = OFDM_ENGINE_DSP, DSP4 = OFDM_ENGINE_DSP4, DSP4U = OFDM_ENGINE_DSP4U };
     ofdm_settings_t s;
     ofdm_settings_read("there/is/no/such.conf", &s);
     CHECK(!s.read && ofdm_engine_pick(-1, 0, &s) == E3T);
@@ -34,6 +34,10 @@ int main(void) {
     s = with("engine=DSP 4 antennas\n");    CHECK(s.engine == DSP4);
     CHECK(ofdm_engine_pick(-1, 0, &s) == DSP4 && ofdm_engine_pick(DSP, 0, &s) == DSP && ofdm_engine_pick(-1, 1, &s) == E3T);
     s = with("engine=DSP 3 antennas\n");    CHECK(s.engine == E3T);
+    s = with("engine=DSP 4 antennas (upstream)\n"); CHECK(s.engine == DSP4U && !s.follow);
+    CHECK(ofdm_engine_pick(-1, 0, &s) == DSP4U && ofdm_engine_pick(-1, 1, &s) == E3T && ofdm_engine_pick(DSP4, 0, &s) == DSP4);
+    s = with("engine=DSP 4 antennas (upstream\n"); CHECK(s.engine == E3T);
+    s = with("engine=DSP 4 antennas\n");    CHECK(s.engine == DSP4);          /* the old one stays what it was */
     CHECK(!s.follow);                                   /* never by itself */
     s = with("follow=1\nengine=DSP 4 antennas\n"); CHECK(s.follow == 1 && s.engine == DSP4);
     s = with("follow=0\n");                CHECK(s.follow == 0 && s.engine == E3T);

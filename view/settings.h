@@ -5,7 +5,8 @@
 
 #define OFDM_SETTINGS_FILE "open_ofdm.conf"
 
-enum { OFDM_ENGINE_E3T, OFDM_ENGINE_DSP /* 2 antennas */, OFDM_ENGINE_DSP4 /* 4 antennas */ };
+enum { OFDM_ENGINE_E3T, OFDM_ENGINE_DSP /* 2 antennas */, OFDM_ENGINE_DSP4 /* 4 antennas */,
+       OFDM_ENGINE_DSP4U /* 4 antennas, earlynerd's firmware of 1d34efe unchanged (ant4u/) */ };
 
 typedef struct {
     int engine;     /* OFDM_ENGINE_*: where the signal is demodulated; read once, at the start */

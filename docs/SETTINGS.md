@@ -6,7 +6,7 @@ Everything new is off by default. "Flown" means a few flights by one pilot with 
 
 | Setting | Default | What it does | Tested |
 |---|---|---|---|
-| **Reception engine** | `E3T` | `E3T` (by yi5): in the goggles' main processor, 4 antennas. `DSP` (by earlynerd): in the radio chip, 2 antennas. `DSP 4 antennas`: the same with all 4, wide band only. Used the next time a channel is opened | `E3T` flown most, both `DSP` a few times |
+| **Reception engine** | `E3T` | `E3T` (by yi5): in the goggles' main processor, 4 antennas. `DSP` (by earlynerd): in the radio chip, 2 antennas. `DSP 4 antennas`: the same with all 4, wide band only. `DSP 4 antennas (upstream)`: earlynerd's newer firmware of it (commit `1d34efe`, [`ant4u/`](../ant4u/README.md)) unchanged, with his calibration at each tune; *Weights that follow* do nothing with it. Used the next time a channel is opened | `E3T` flown most, both `DSP` a few times, `DSP 4 antennas (upstream)` never |
 | **Weights that follow** | Off | Only `DSP 4 antennas`. The radio chip corrects about every 0.5 ms how it combines the antennas, so that the picture holds in fast motion. Used the next time a channel is opened | One flight indoors, and the bench |
 | **Faster weights that follow** | Off | Only with *Weights that follow*. The radio chip measures how fast the reflections change and looks ahead accordingly, for fast flying. Used the next time a channel is opened | Simulated, **never run on the radio** |
 | **Receiver** | `Flown` | Only `E3T`. `v3`: new gain control and a surer lock. `v4`: also a better channel estimation, and it holds its lock through a fade | `v4` a few flights; `v3` simulated |

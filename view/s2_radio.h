@@ -89,6 +89,9 @@ void s2_radio_drop(void);
 /* Once *stop is set, no call waits longer than S2_STOP_MS for an answer: whoever stops us kills us 3 s later, and the stock
  * firmware has to be on its way back by then. */
 void s2_radio_set_stop(const volatile int *stop);
+/* 1: tune as earlynerd's view of 1d34efe does with his L1C firmware (ant4u/): RC code per RFIC, factory gain trims, analog
+ * DC offset. Only for that firmware; ours does not know the commands. Default 0. */
+void s2_radio_set_upstream_cal(int on);
 
 typedef struct {
     const char *iq_path;
