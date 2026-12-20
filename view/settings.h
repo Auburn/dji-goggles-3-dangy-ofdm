@@ -13,8 +13,13 @@ typedef struct {
     int diversity;  /* 1 = Quad (4 antennas), 0 = Single (strongest) */
     int aspect;     /* 0 = 16:9 fullscreen (stretched to 1920x1080), 1 = native 1:1 */
     int early;      /* 1 = pictures go to the display while their last rows are still being written */
+    int match;      /* 1 = the panel refreshes at the camera's rate (genlock.h) */
+    int direct;     /* 1 = rows are written into the picture that is on the panel */
     int rec_switch; /* 1 = the OSD's "&0".."&9" is the pilot's record switch */
-    int hide;       /* 1 = badly received blocks are shown as in the picture before */
+    int hide;       /* 1 = badly received blocks are drawn softer, from this picture alone */
+    int rx;         /* OFDM_RX_* (ofdm_rx.h): 0 = as flown, 1 = v3, 2 = v4 */
+    int dc_frame;   /* 1 = the DC is taken off each radio frame by its own mean (not with the receiver as flown) */
+    int read;       /* 1 = the file was there; else all of this is defaults */
 } ofdm_settings_t;
 
 void ofdm_settings_read(const char *path, ofdm_settings_t *s);

@@ -33,5 +33,11 @@ int  screen_timing(int *h, int *v);
 #define SCREEN_START_FAST 100
 int  screen_stop(int h, int v);
 int  screen_start(void);
+int  screen_is_ours(void);              /* the panel has, or may have, a timing of ours */
+int  screen_tick(void);                 /* waits for a vertical sync and notes it, for when no pictures are handed over */
+void screen_rhythm(double own);         /* the panel was set to this refresh (us): its rhythm is learnt anew; 0: its own 100 Hz */
+int  screen_own_rate(void);             /* back to the panel's 100 Hz, if it has a timing of ours */
+#define SCREEN_H100 2135                /* what those are */
+#define SCREEN_V100 1112
 void screen_close(void);
 #endif

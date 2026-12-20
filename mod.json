@@ -30,7 +30,7 @@
   ],
   "assets": ["assets/icon.rgba", "assets/dsp_boot.bin", "assets/dsp_rpc.bin"],
   "build": {
-    "preload": { "src": ["entry.c", "clip_poll.c", "stock_ui.c", "aircraft.c", "record.c"] },
+    "preload": { "src": ["entry.c", "clip_poll.c", "stock_ui.c", "aircraft.c", "record.c", "rec_times.c", "movtime.c"] },
     "bins": {
       "channels": { "src": ["channels.c"], "use": ["ui"] },
       "open_ofdm_view": {
@@ -48,6 +48,25 @@
     }
   },
   "config": {
+    "rx": {
+      "type": "enum",
+      "label": "Receiver",
+      "default": "Flown",
+      "options": [
+        "Flown",
+        "v3",
+        "v4"
+      ],
+      "live": true,
+      "help": "Flown is the receiver that flew on 2026-12-19 and is in the main branch. v3 has a new gain control, a surer lock and picture starts found deeper in noise. v4 also has a better channel estimation and holds its lock through a fade. v3 and v4 were not flown yet. A change tunes anew: the picture is gone for a second or two, so change it on the ground."
+    },
+    "dc_frame": {
+      "type": "bool",
+      "label": "DC per radio frame",
+      "default": true,
+      "live": true,
+      "help": "With v3 and v4: takes the receiver's own offset off every radio frame instead of following it slowly. Meant for weak signals. Flown never does it. A change tunes anew, as with Receiver."
+    },
     "at_start": {
       "type": "bool",
       "label": "Open at power-on",
@@ -78,12 +97,26 @@
       "live": true,
       "help": "Hands a picture to the display while its last rows are still being written, timed to be ahead of the panel: up to one refresh (10 ms) less latency. Turn it off if the bottom of the picture tears."
     },
-    "hide": {
+    "match": {
       "type": "bool",
-      "label": "Hide broken blocks",
+      "label": "Panel at camera rate",
       "default": false,
       "live": true,
-      "help": "Shows a block of the picture that was received badly as it was in the picture before, for up to a tenth of a second, instead of a coloured flash. Costs more computing time than 720p60 leaves: the picture can stutter."
+      "help": "Experimental, bench-tested only. After 20 seconds of clear 720p60 picture the panel is set to the camera's 60 Hz, in step with it: about 6 ms less latency (measured) and even motion. The picture goes black for a moment then. Needs Early display and 16:9 Fullscreen. DJI's recorder gets only about 30 pictures a second meanwhile."
+    },
+    "direct": {
+      "type": "bool",
+      "label": "Write into the shown picture",
+      "default": false,
+      "live": true,
+      "help": "Experimental, bench-tested only. Every row goes into the picture that is on the panel as soon as it is decoded. The gain is calculated, not measured: about 5 ms at the panel's own 100 Hz, where fast motion then shows a moving tear line; 1 to 2 ms with Panel at camera rate, without one. Needs Early display and 16:9 Fullscreen."
+    },
+    "hide": {
+      "type": "bool",
+      "label": "Soften broken blocks",
+      "default": false,
+      "live": true,
+      "help": "Draws a block of the picture that was received badly soft and in the colour around it, instead of as a coloured flash. Nothing old is shown: a soft spot means that the link is bad there."
     },
     "rec_switch": {
       "type": "bool",
@@ -91,6 +124,13 @@
       "default": false,
       "live": true,
       "help": "Starts and stops the goggles' recorder by the sign &0 .. &9 in the flight controller's OSD (Betaflight: AUX value). The sign comes with the picture: leave it off when you watch other pilots."
+    },
+    "rec_times": {
+      "type": "bool",
+      "label": "Recordings at true speed",
+      "default": false,
+      "live": true,
+      "help": "Once a recording is over, its file gets frame times that add up to the time it really took: DJI's own make it play 8 to 11 % slow. Only the times are written, never the pictures. Off by default: it changes the finished file on the SD card and has hardly been tested."
     },
     "osd": {
       "type": "bool",

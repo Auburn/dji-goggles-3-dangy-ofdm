@@ -64,6 +64,7 @@ void radio_done(void);
 void radio_stats(radio_stats_t *s);
 void radio_stop(void);                  /* stream off, the O4 search runs again */
 void radio_close(void);                 /* stop, and the stock channels back */
+void radio_drop(void);                  /* stop, without a word to a radio that no longer answers */
 /* Clean-room CEVA-XC DSP offload (available while radio is open & not streaming) */
 int  radio_dsp_load(const char *boot_path, const char *rpc_path, uint32_t *boot_cyc);
 int  radio_dsp_write(uint32_t dmem_off, const void *buf, uint32_t len);

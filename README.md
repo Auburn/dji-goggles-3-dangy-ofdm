@@ -30,6 +30,38 @@ OpenOFDM VTX ))) Sparrow2 O4 radio (wideband 33 MHz RX LPF + ChFIR bypass + HW D
 
 Status: **alpha / WIP**. Live `720p60` from real transmitters works on physical Goggles 3 through the raw-IQ hook (`--engine hook --bw 27`, what `auto` takes). The other modes were only tested against `fpvDROID`'s synthetic transmitter. Phase C (`--engine s2`) does not give a picture yet: AP and DSP take about 4.2 ms for a chunk that lasts 1.25 ms.
 
+## The `testing` branch
+
+> [!WARNING]
+> This branch is newer than `main` and has **not been flown**. Fly with `main`. Everything new that changes the picture is off until you turn it on in the mod's settings.
+
+| Setting | What it does | State |
+|---|---|---|
+| **Receiver**: `Flown`, `v3`, `v4` | `Flown` (default) is the receiver of `main`. `v3` has a new gain control, a surer lock and finds picture starts deeper in noise. `v4` adds a better channel estimation and holds its lock through a fade. | `v4` ran on the bench with a real quad: steady 60 fps, no picture dropped, but with a strong signal. That it does better with a weak or moving one is so far only **simulated**. |
+| **DC per radio frame** | For `v3` and `v4`: takes the receiver's own offset off every radio frame | On with `v3` and `v4`; its gain is simulated |
+| **Panel at camera rate** | Runs the panel at 60 Hz, in step with the camera, instead of 100 Hz | Bench-tested: about 6 ms faster, see below |
+| **Write into the shown picture** | Writes every row into the picture that is on the panel | Ran on the bench together with the one above, where no clear further gain was seen. Alone it was not measured. |
+| **Soften broken blocks** | Draws badly received blocks soft instead of as coloured flashes; takes the place of *Hide broken blocks* | Not tried live |
+| **Recordings at true speed** | Writes the true frame times into a finished recording | Hardly tested; it changes the file on the SD card |
+
+Not settings, but also new: the radio is started again when its data stops or its boot loader does not come up, the band found last is remembered, and pictures are handed to the display about 1 ms later than before (probably the cause of some of the late pictures below).
+
+### Latency on the bench
+
+Goggles 3 only, `720p60`, receiver `v4`, 2026-12-20. A lamp in front of the quad's camera was switched by hand and one lens was filmed at 240 fps; [`tools/latency_spill.py`](tools/README.md) found the times.
+
+| Panel at camera rate | Lamp switched off | Lamp switched on | Flashes (off / on) | Pictures shown late |
+|---|---|---|---|---|
+| Off | 37.8 ms (± 0.8) | 25.5 ms (± 0.9) | 79 / 79 | 1.2 % |
+| **On** | **31.9 ms (± 0.6)** | **19.5 ms (± 0.5)** | 87 / 87 | 0.04 % |
+| Difference | -5.8 ms (± 1.0) | -6.0 ms (± 1.1) | | |
+
+- The ranges are the 95 % range of the mean. One pair of goggles, one quad, one evening.
+- **The difference is the result to look at.** "On" is shorter because the lens is burnt out to white before the picture is complete; compare "off" with "off" only. The table in [How good is it?](#how-good-is-it) used "off".
+- The late pictures are counted by the mod itself (`late` in `open_ofdm.log`), over 14,399 and 8,450 pictures.
+
+**What it costs:** the panel goes black for a moment when it changes its rate, about 20 seconds after a clear picture, and the goggles' recorder gets only about 29 pictures a second instead of 48. **Not tested yet:** what happens when the signal is lost and comes back, and flying with it.
+
 ## Changes in this version
 
 | Area | What |
@@ -243,6 +275,8 @@ c++ -std=c++20 -O2 -w -Iview -I"$FP/tools" -I"$FP/dsp" -I"$FP" -I"$FP/dsp/hdz" t
 
 One case is known to fail in this version, so the run ends with `RESULT: FAIL`: `Sparrow2 CP 27.0M IQ66 720p60 -500kHz+bw5` (`bar_ok=9/13`, one colour bar is off by 8 steps where 6 are allowed). Whether it also fails in the original was not checked.
 
+The rules that need no radio have small tests of their own in `test/` (`agc`, `band_memo`, `genlock`, `rx_select`, `rec_times`, `movtime`, `revive`); the first lines of most say how to build them. `genlock_test.c` simulates the way from the air to the panel.
+
 ### Offline Capture & Replay
 
 ```sh
@@ -258,7 +292,7 @@ open_ofdm_view --replay recording.cs16 --rate 40000000 --band narrow --ppm frame
 
 ### Tools for recordings
 
-[`tools/`](tools/README.md) has three programs for the computer: `dvrfix.py` brings a recording back to a steady 60 fps, `sidebyside.py` puts two recordings of the same flight next to each other, and `latency.py` measures the latency from a phone's slow-motion clip.
+[`tools/`](tools/README.md) has four programs for the computer: `dvrfix.py` brings a recording back to a steady 60 fps, `sidebyside.py` puts two recordings of the same flight next to each other, and `latency.py` and `latency_spill.py` measure the latency from a phone's slow-motion clip.
 
 ## OPENOFDM in Select Aircraft
 

@@ -25,7 +25,13 @@ typedef struct {
     uint8_t *shown, *came;       /* a unit's cells each: as last shown; a kept colour block as it last came */
     float    limit, colour;      /* levels of damage expected: of a luma block with its unit's colour; of a colour block */
     int      units, ucells;      /* of the pictures it remembers */
+    int      soft;               /* 1: ofdm_decode_row_nv12_hide softens badly received blocks and shows nothing old */
+    int32_t *mean;               /* soft: 4 a unit: the means its two luma blocks, Cb, Cr were last shown with */
 } ofdm_hide_t;
+/* soft: a block whose doubted sign bits put its header or its mean in question is drawn from what is least likely wrong:
+ * the median of its own mean and those of the blocks above and left of it, and half of its first three ripples; its
+ * colour likewise, flat. All of it from the picture being received: nothing on the screen is ever older than that.
+ * Doubted level bits are not looked at (ofdm_frontend_set_doubt 2). */
 int  ofdm_hide_init(ofdm_hide_t *h);                            /* < 0: no memory (then pass NULL below) */
 void ofdm_hide_free(ofdm_hide_t *h);
 void ofdm_hide_mode(ofdm_hide_t *h, const ofdm_mode_t *mode);   /* before each picture, by one thread */

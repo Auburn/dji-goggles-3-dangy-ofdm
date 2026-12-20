@@ -123,10 +123,11 @@ int tg_mod_init(const tg_host *h) {
     ofdm_clip_poll_start(h);
     ofdm_aircraft_start(h);
 
-    char band[32] = "", gain[16] = "";
+    char band[32] = "", gain[16] = "", rx[16] = "";
     h->cfg_get(NULL, "band", band, sizeof band);
     h->cfg_get(NULL, "gain", gain, sizeof gain);
-    TG_LOG(h, TG_INFO, "ready (band=%s, gain=%s dB)", band, gain);
+    h->cfg_get(NULL, "rx", rx, sizeof rx);
+    TG_LOG(h, TG_INFO, "ready (receiver %s, band=%s, gain=%s dB)", rx, band, gain);
 
     pthread_t th;
     pthread_attr_t a;
@@ -141,8 +142,9 @@ int tg_mod_init(const tg_host *h) {
 __attribute__((visibility("default")))
 void tg_mod_changed(int what) {
     if (!g_host || !(what & TG_CHANGED_CONFIG)) return;
-    char band[32] = "", gain[16] = "";
+    char band[32] = "", gain[16] = "", rx[16] = "";
     g_host->cfg_get(NULL, "band", band, sizeof band);
     g_host->cfg_get(NULL, "gain", gain, sizeof gain);
-    TG_LOG(g_host, TG_INFO, "config updated (band=%s, gain=%s dB)", band, gain);
+    g_host->cfg_get(NULL, "rx", rx, sizeof rx);
+    TG_LOG(g_host, TG_INFO, "config updated (receiver %s, band=%s, gain=%s dB)", rx, band, gain);
 }

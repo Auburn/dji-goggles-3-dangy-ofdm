@@ -8,27 +8,35 @@
 #define BEAM_PERIOD  10000.0    /* us, the panel's native 100 Hz */
 #define BEAM_LATCH   1500       /* handed over later than this before the sync, it waits for the next one (seen: 1.2 ms) */
 #define BEAM_LAST    9500       /* from the sync until the panel reads the last band of rows */
-#define BEAM_MARGIN  2500       /* for a writer that is held up */
+#define BEAM_MARGIN  1500       /* for a writer that is held up; every us of it is latency. With 2500 one picture in 370 was late */
 #define BEAM_STEADY  20
 
-typedef struct { double at, period; int steady; } beam_t;    /* at: a sync, us */
+#define BEAM_PIXELS  237.6      /* a us */
+
+/* at: a sync, us; own: the refresh we gave the panel (genlock.h), 0: its 100 Hz */
+typedef struct { double at, period, own; int steady; } beam_t;
+
+static inline double beam_nominal(const beam_t *b) { return b->own > 0.0 ? b->own : BEAM_PERIOD; }
+/* From the sync until the panel reads the last band; a slower panel of `row` us a line takes longer */
+static inline double beam_last(double row) { return row > 0.0 ? BEAM_LAST / 8.986 * row : BEAM_LAST; }
 
 /* t: when a picture was let go of, which is at a sync or shortly after */
 static inline void beam_seen(beam_t *b, uint64_t t) {
-    if (b->period < 1.0) { b->period = BEAM_PERIOD; b->at = (double)t; b->steady = 0; return; }
+    if (b->period < 1.0) { b->period = beam_nominal(b); b->at = (double)t; b->steady = 0; return; }
     const double d = (double)t - b->at;
     if (d < 0.5 * b->period) return;
     const double n = (double)(int64_t)(d / b->period + 0.5), err = d - n * b->period;
     if (n > 200.0 || err > 1500.0 || err < -1500.0) {
         if (b->steady > 0 && n <= 200.0) { b->steady -= 5; return; }      /* one late message; several: start again */
-        b->at = (double)t; b->period = BEAM_PERIOD; b->steady = 0;
+        b->at = (double)t; b->period = beam_nominal(b); b->steady = 0;
         return;
     }
     const double k = err < 0.0 ? 0.3 : 0.05;       /* messages come late, never early: lean to the earliest */
     b->at += n * b->period + k * err;
     b->period += (err < 0.0 ? 0.02 : 0.02 * 0.05 / 0.3) * err / n;
-    if (b->period < 0.99 * BEAM_PERIOD) b->period = 0.99 * BEAM_PERIOD;
-    if (b->period > 1.01 * BEAM_PERIOD) b->period = 1.01 * BEAM_PERIOD;
+    const double T = beam_nominal(b);
+    if (b->period < 0.99 * T) b->period = 0.99 * T;
+    if (b->period > 1.01 * T) b->period = 1.01 * T;
     if (b->steady < 1000) b->steady++;
 }
 

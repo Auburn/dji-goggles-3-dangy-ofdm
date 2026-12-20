@@ -366,6 +366,37 @@ static inline void iq_store16_interleaved_f32(ofdm_cf_t *restrict o, int8x16_t v
 }
 #endif
 
+/* The mean of one whole radio frame of IQ66, for this frame itself. The radio cuts every antenna's 8-bit samples off
+ * downwards, which leaves half a step on I and Q; the combiner turns that by its weights, and those are new every frame
+ * or two. At full gain with a weak signal (2 steps rms) this offset is as strong as many carriers and the slow mean of
+ * rs_update_dc (10 ms) does not follow it: it spoilt about six carriers round -19. A frame is long enough for a mean
+ * of its own (21152 samples: what it takes out of the signal is 13 dB under one carrier). */
+#define RS_MEAN_MIN 4096u       /* in a shorter frame (before a pause) the last one's mean does */
+static void rs_frame_mean(ofdm_resampler_t *rs, const uint8_t *src, size_t pairs, float h) {
+    rs->sum_i = rs->sum_q = 0;
+    if (pairs < RS_MEAN_MIN) return;
+    int32_t si = 0, sq = 0;
+    size_t i = 0;
+#if defined(__aarch64__)
+    int32x4_t ai = vdupq_n_s32(0), aq = vdupq_n_s32(0);
+    for (; i + 16 <= pairs; i += 16) {
+        int8x16_t vi, vq;
+        iq_unpack16_s8(src, i, 3, &vi, &vq);
+        ai = vpadalq_s16(ai, vpaddlq_s8(vi));
+        aq = vpadalq_s16(aq, vpaddlq_s8(vq));
+    }
+    si = vaddvq_s32(ai); sq = vaddvq_s32(aq);
+#endif
+    for (; i < pairs; i++) {
+        const uint8_t *p = src + (i >> 1) * 3u;
+        const uint32_t w = ((uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16)) >> ((i & 1u) ? 12 : 0);
+        si += (int8_t)((w & 0x3fu) << 2) >> 2;
+        sq += (int8_t)(((w >> 6) & 0x3fu) << 2) >> 2;
+    }
+    rs->mean_i = (2.0 * si / (double)pairs + 1.0) * (double)h;      /* h: half a step */
+    rs->mean_q = (2.0 * sq / (double)pairs + 1.0) * (double)h;
+}
+
 static size_t rs_process_packed(ofdm_resampler_t *rs, const uint8_t *src, size_t pairs,
                                 unsigned shift, unsigned max_shift, int mode, ofdm_cf_t *out) {
     /* a signed value v at `shift` stands for int16 sample (v + 0.5) << shift. mode: 1=IQ44, 2=IQ88, 3=IQ66 */
@@ -375,6 +406,8 @@ static size_t rs_process_packed(ofdm_resampler_t *rs, const uint8_t *src, size_t
     const float inv = 1.0f / 32768.0f;
     const float k = 2.0f * h * (direct ? inv : 1.0f);
     size_t n_out = 0;
+    const int frame_mean = rs->frame_mean && direct && mode == 3;
+    if (frame_mean) rs_frame_mean(rs, src, pairs, h);
 
     while (pairs > 0) {
         const size_t at = (size_t)(rs->n % OFDM_RS_BLOCK);
@@ -386,7 +419,7 @@ static size_t rs_process_packed(ofdm_resampler_t *rs, const uint8_t *src, size_t
         }
         if (mode == 3 && m < pairs && (m & 1u)) m &= ~1u;
         if (m == 0) m = pairs;
-        rs_update_dc(rs, at);
+        if (!frame_mean) rs_update_dc(rs, at);
         const float mi = (float)rs->mean_i, mq = (float)rs->mean_q;
         int32_t si = 0, sq = 0;
         size_t i = 0;
@@ -526,6 +559,8 @@ OFDM_RS_FP16 static size_t rs_process_packed_f16(ofdm_resampler_t *rs, const uin
     const float inv = OFDM_RING_F16_SCALE / 32768.0f;
     const float16_t k_h = (float16_t)(2.0f * h * inv);
     size_t n_out = 0;
+    const int frame_mean = rs->frame_mean && mode == 3;
+    if (frame_mean) rs_frame_mean(rs, src, pairs, h);
 
     while (pairs > 0) {
         const size_t at = (size_t)(rs->n % OFDM_RS_BLOCK);
@@ -533,7 +568,7 @@ OFDM_RS_FP16 static size_t rs_process_packed_f16(ofdm_resampler_t *rs, const uin
         if (OFDM_RS_BLOCK - at < m) m = OFDM_RS_BLOCK - at;
         if (mode == 3 && m < pairs && (m & 1u)) m &= ~1u;
         if (m == 0) m = pairs;
-        rs_update_dc(rs, at);
+        if (!frame_mean) rs_update_dc(rs, at);
         const float mi = (float)rs->mean_i, mq = (float)rs->mean_q;
         int32_t si = 0, sq = 0;
         size_t i = 0;

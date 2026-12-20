@@ -1,6 +1,6 @@
 # Tools for recordings
 
-Three Python programs for the computer, not for the goggles. They need Python 3.10 or newer, `numpy`, `opencv-python` and `ffmpeg` in the `PATH`:
+Four Python programs for the computer, not for the goggles. They need Python 3.10 or newer, `numpy`, `opencv-python` and `ffmpeg` in the `PATH`:
 
 ```bash
 python3 -m venv venv && venv/bin/pip install numpy opencv-python
@@ -39,6 +39,16 @@ venv/bin/python latency.py phone_a.MOV phone_b.MOV -o result --label-a "Goggles 
 5. Do the same with the other goggles. Change nothing else.
 
 The result is the whole way from the quad's camera to the display. Look at `regions_a.png` before you trust the number; if the wrong places were found, give them with `--room-a` and `--lens-a`. A clip exported as slow motion needs `--capture-fps 240`.
+
+## `latency_spill.py`: the same, when the lamp lights up something beside the lens
+
+```bash
+venv/bin/python latency_spill.py setting_off.MOV setting_on.MOV
+```
+
+For clips in which the lamp is not to be seen itself, only its light on a bed, a table or a wall. It finds that place and the lens by itself, takes the mean of all flashes and compares every clip with the first. Make 50 flashes or more, at uneven times; rest the phone on something and do not move it between the clips. `--fps` is the rate at which the phone took the pictures (default 240), whatever the file says. It needs only `numpy` and `ffmpeg`.
+
+Compare "lamp off" with "lamp off". If it warns that the lamp's light is very weak, film the clip again with more of the lit place in it.
 
 ## Tests
 

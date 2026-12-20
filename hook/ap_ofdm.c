@@ -2718,6 +2718,17 @@ static void handle_usb_cmd(const struct s2_usb_cmd *c)
     }
 }
 
+/* The loader has usually started the CP already. A second kick resets it under the stock L1C, which opens its side of
+ * the IPC once and never again. The magic alone is no proof: the RAM can outlive a reset. */
+static int cp_alive(void)
+{
+    volatile struct s2_cp_mailbox *mb = cp_mbox();
+    if (mb->magic != S2_CP_MAILBOX_MAGIC) return 0;
+    const uint32_t hb = mb->heartbeat;
+    cm7_delay_cycles(4u * 416000u);      /* ~4 ms */
+    return mb->heartbeat != hb;
+}
+
 int main(void)
 {
     g_cp_seq = 1u;
@@ -2729,7 +2740,7 @@ int main(void)
     /* Auto-kick standalone CP if a valid Cortex-M7 vector table is staged at 0x70000000 */
     uint32_t cp_sp = S2_REG32(S2_CP_ITCM_GLOBAL);
     uint32_t cp_pc = S2_REG32(S2_CP_ITCM_GLOBAL + 4u);
-    if ((cp_sp & 0xff000000u) == 0x20000000u && (cp_pc & 1u) != 0u) {
+    if ((cp_sp & 0xff000000u) == 0x20000000u && (cp_pc & 1u) != 0u && !cp_alive()) {
         s2_uart_puts("[ap_usb] kicking CP @ 0x70000000...\n");
         s2_kick_cp_from_reset();
     }

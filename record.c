@@ -5,7 +5,7 @@
  * aircraft: the shortcut bar's Record (stock_ui.c) and the handler of the buttons. While OpenOFDM runs, both lead here,
  * and so does the pilot's switch: Betaflight's OSD element "AUX value" brings it over the video link (view/rec_switch.h).
  * The way to the recorder is the Analog mod's (record.c, MacieGx and others). The panel runs at DJI's own rate here, so
- * its recorder's frame rate stays as it is.
+ * its recorder's frame rate stays as it is; the times in its files are put right afterwards (rec_times.c).
  *
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
@@ -13,7 +13,9 @@
 #define _GNU_SOURCE
 #endif
 #include <dlfcn.h>
+#include <time.h>
 
+#include "rec_times.h"
 #include "record.h"
 #include "stock_ui.h"
 
@@ -33,8 +35,12 @@ static int go(int want, int by)
 {
     const int s = state();
     if (s == STOPPING) return -1;
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
     const int r = want ? R.start(R.get()) : R.stop(R.get());
     if (r == 0) g_ours = want;
+    if (r == 0 && want) ofdm_times_began((int64_t)t.tv_sec * 1000000000 + t.tv_nsec);
+    else if (r == 0) ofdm_times_stopped();
     TG_LOG(H, r ? TG_WARN : TG_INFO, "recording: %s (by %d, was %d): %d", want ? "start" : "stop", by, s, r);
     return r;
 }
@@ -59,6 +65,8 @@ void ofdm_record_step(int on, int sw)
 {
     static int last = -1, rounds, tries;
     if (!R.get) return;
+    const int s = state();
+    ofdm_times_step(H, s == IDLE, s == RECORDING);
     if (!on) {
         last = -1; rounds = 0; tries = 0;
         if (g_ours && ofdm_record_runs()) go(0, BY_SWITCH);

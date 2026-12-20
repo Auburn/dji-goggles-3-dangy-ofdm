@@ -10,6 +10,46 @@
 
 typedef struct { float r, i; } turn_t;
 
+/* The channel between and on the comb carriers: each carrier from the 8 comb carriers around it, the channel's mean
+ * delay taken out of them, by the least squares fit to a channel whose echoes lie within FIT_DELAY of that mean (in
+ * turn a comb carrier: 0.85 is 17 samples, the prefix has 32) and whose estimates carry noise of FIT_NOISE of its power.
+ * Interpolating angle and size apart from one comb carrier to the next, as before, followed every carrier's own noise
+ * and cut the corner where an echo turns the channel through a notch. */
+#define FIT_DELAY 0.85
+#define FIT_NOISE 0.02
+#define FIT_MID   3             /* the comb carrier of the 8 a carrier lies behind, but at the band's ends */
+#define HOLE_COMB 55            /* k = -4: the transmitter sends nothing there */
+#if defined(__aarch64__)
+#define OFDM_FP16 __attribute__((target("fullfp16")))
+static float16_t g_fit[8][8][8];        /* [place of the carrier's comb among the 8][comb][carrier behind it] */
+#else
+static float g_fit[8][8][8];
+#endif
+
+static double fit_corr(double d) { d *= FIT_DELAY; return fabs(d) < 1e-9 ? 1.0 : sin(d) / d; }
+
+void ofdm_channel_init(void) {
+    static int ready;
+    if (ready) return;
+    for (int o = 0; o < 8; o++) for (int p = 0; p < 8; p++) {
+        double a[8][9], sum = 0.0;
+        for (int i = 0; i < 8; i++) {
+            for (int j = 0; j < 8; j++) a[i][j] = fit_corr(i - j) + (i == j ? FIT_NOISE : 0.0);
+            a[i][8] = fit_corr(i - (o + p / 8.0));
+        }
+        for (int i = 0; i < 8; i++) {           /* (positive definite: no pivoting) */
+            for (int j = 8; j >= i; j--) a[i][j] /= a[i][i];
+            for (int r = 0; r < 8; r++) {
+                if (r == i) continue;
+                for (int j = 8; j >= i; j--) a[r][j] -= a[r][i] * a[i][j];
+            }
+        }
+        for (int i = 0; i < 8; i++) sum += a[i][8];
+        for (int i = 0; i < 8; i++) g_fit[o][i][p] = (float)(a[i][8] / sum);
+    }
+    ready = 1;
+}
+
 static int dc_comb(float dc) {
     int n = (int)lroundf((dc + 444.0f) / 8.0f);
     return (n > 0 && n < 111 && fabsf((float)(-444 + 8 * n) - dc) <= 1.5f) ? n : -1;
@@ -27,6 +67,23 @@ static turn_t mean_turn(const float *ur, const float *ui) {
     float c = m > 0.0f ? sr / m : 1.0f;
     float p = (1.0f + c) * 0.5f, q = (1.0f - c) * 0.5f;
     turn_t t = { sqrtf(p > 0.0f ? p : 0.0f), copysignf(sqrtf(q > 0.0f ? q : 0.0f), si) };
+    return t;
+}
+
+/* mean_turn knows the turn but for half a turn, 64 samples of delay: the continual pilots an odd number of comb
+ * carriers apart tell which, averaged over some 80 symbols (a notch between two of them turns their sign too). */
+static turn_t whole_turn(turn_t t, const float *pr, const float *pi, float *sure) {
+    float s = 0.0f, pw = 1e-30f;
+    for (int i = 0; i < 24; i++) pw += pr[i] * pr[i] + pi[i] * pi[i];
+    for (int i = 0; i < 23; i++) {
+        const int gap = OFDM_PILOTS[i + 1] - OFDM_PILOTS[i];
+        if (gap % 16 != 8 || gap > 40) continue;
+        float r = t.r, q = t.i;
+        for (int k = 8; k < gap; k += 8) { const float x = r * t.r - q * t.i; q = r * t.i + q * t.r; r = x; }
+        s += (pr[i + 1] * pr[i] + pi[i + 1] * pi[i]) * r + (pi[i + 1] * pr[i] - pr[i + 1] * pi[i]) * q;
+    }
+    *sure += (s / pw - *sure) * 0.1f;
+    if (*sure < 0.0f) { t.r = -t.r; t.i = -t.i; }
     return t;
 }
 
@@ -95,11 +152,13 @@ static inline float32x4_t neon_sqrt1(float32x4_t x) {
 }
 #endif
 
-void ofdm_channel_gain(const float *h2r, const float *h2i, const float *cnt,
-                      const float *pil_r, const float *pil_i, int from_pilots,
-                      float dc, ofdm_band_t band, float noise_pw,
-                      float *amp, float *ur, float *ui,
-                      float *g_re, float *g_im, float *a2) {
+#if defined(__aarch64__)
+OFDM_FP16
+#endif
+float ofdm_channel_gain(const float *h2r, const float *h2i, const float *cnt,
+                       const float *pil_r, const float *pil_i, int from_pilots, float *sure,
+                       float dc, float noise_pw, float *amp, float *ur, float *ui,
+                       OFDM_GAIN_T *g_re, OFDM_GAIN_T *g_im, float *a2) {
     float was_r[112], was_i[112];
     memcpy(was_r, ur, sizeof was_r);
     memcpy(was_i, ui, sizeof was_i);
@@ -137,9 +196,8 @@ void ofdm_channel_gain(const float *h2r, const float *h2i, const float *cnt,
     }
 #endif
 
-    (void)band;
-    int fill = dc_comb(dc);
-    turn_t turn = mean_turn(ur, ui);
+    const int fill = dc_comb(dc);
+    const turn_t turn = whole_turn(mean_turn(ur, ui), pil_r, pil_i, sure);
     if (fill >= 0) fill_from_neighbours(fill, turn, amp, ur, ui);
     amp[112] = amp[111];
     if (from_pilots) {
@@ -153,102 +211,92 @@ void ofdm_channel_gain(const float *h2r, const float *h2i, const float *cnt,
 
     float sum_a = 0.0f;
     for (int n = 16; n < 96; n++) sum_a += amp[n];
-    const float mean_amp = sum_a / 80.0f;
-    const float reg_min = (0.025f * mean_amp) * (0.025f * mean_amp) + 1e-30f;
-    const float reg_max = (0.15f * mean_amp) * (0.15f * mean_amp) + 1e-30f;
-    float reg = (noise_pw > 0.0f) ? (0.5f * noise_pw) : reg_max;
-    if (reg < reg_min) reg = reg_min;
-    if (reg > reg_max) reg = reg_max;
+    const float inv_mean = 80.0f / (sum_a + 1e-30f);
+    /* The cells are decided point by point, so with a clean signal the carriers are only divided by the channel: the mean
+     * square error's denominator pulls a weak carrier's outer points over the line. In noise it keeps the notches from
+     * spoiling what the symbols are told apart by. */
+    float reg = 0.5f * noise_pw * inv_mean * inv_mean;
+    reg = reg < 1e-3f ? 1e-3f : reg > 0.0225f ? 0.0225f : reg;
 
-    float sr[112], si[112];
-    for (int n = 0; n < 111; n++) {
-        sr[n] = ur[n + 1] * ur[n] + ui[n + 1] * ui[n];
-        si[n] = ui[n + 1] * ur[n] - ur[n + 1] * ui[n];
-    }
-    sr[111] = 1.0f; si[111] = 0.0f;
-#if defined(__aarch64__)
-    for (int k = 0; k < 3; k++) {
-        for (int n = 0; n < 112; n += 4) {
-            const float32x4_t c = vld1q_f32(sr + n);
-            const float32x4_t p = vmaxq_f32(vmulq_f32(vaddq_f32(one, c), half), zero);
-            const float32x4_t q = vmaxq_f32(vmulq_f32(vsubq_f32(one, c), half), zero);
-            vst1q_f32(sr + n, neon_sqrt1(p));
-            const uint32x4_t qsqrt = vreinterpretq_u32_f32(neon_sqrt1(q));
-            const uint32x4_t sisign = vandq_u32(vreinterpretq_u32_f32(vld1q_f32(si + n)), sgn_mask);
-            vst1q_f32(si + n, vreinterpretq_f32_u32(vorrq_u32(vbicq_u32(qsqrt, sgn_mask), sisign)));
-        }
-    }
-
-    const float32x4_t idx4 = { 0.0f, 1.0f, 2.0f, 3.0f }, reg_v = vdupq_n_f32(reg);
+    /* the channel on the comb, its mean delay taken out, at a mean size of 1 */
+    const float late = atan2f(turn.i, turn.r);
+    float tr[113], ti[113], fr[8], fi[8];
+    tr[0] = 1.0f; ti[0] = 0.0f;
     for (int n = 0; n < 112; n++) {
-        const float da = (amp[n + 1] - amp[n]) * 0.125f;
-        const float s1r = sr[n], s1i = -si[n];
-        const float s2r = s1r * s1r - s1i * s1i, s2i = 2.0f * s1r * s1i;
-        const float s3r = s2r * s1r - s2i * s1i, s3i = s2r * s1i + s2i * s1r;
-        const float s4r = s2r * s2r - s2i * s2i, s4i = 2.0f * s2r * s2i;
-        const float u0r = ur[n], u0i = -ui[n];
-        const float32x4_t kr = { 1.0f, s1r, s2r, s3r }, ki = { 0.0f, s1i, s2i, s3i };
-        const float32x4_t pr = vfmsq_n_f32(vmulq_n_f32(kr, u0r), ki, u0i);
-        const float32x4_t pi = vfmaq_n_f32(vmulq_n_f32(kr, u0i), ki, u0r);
-        const float32x4_t qr = vfmsq_n_f32(vmulq_n_f32(pr, s4r), pi, s4i);
-        const float32x4_t qi = vfmaq_n_f32(vmulq_n_f32(pr, s4i), pi, s4r);
-        const float32x4_t a_lo = vfmaq_n_f32(vdupq_n_f32(amp[n]), idx4, da);
-        const float32x4_t a_hi = vfmaq_n_f32(vdupq_n_f32(amp[n] + 4.0f * da), idx4, da);
-        const float32x4_t inv_lo = neon_div1(a_lo, vfmaq_f32(reg_v, a_lo, a_lo));
-        const float32x4_t inv_hi = neon_div1(a_hi, vfmaq_f32(reg_v, a_hi, a_hi));
-        vst1q_f32(&g_re[8 * n],     vmulq_f32(pr, inv_lo));
-        vst1q_f32(&g_re[8 * n + 4], vmulq_f32(qr, inv_hi));
-        vst1q_f32(&g_im[8 * n],     vmulq_f32(pi, inv_lo));
-        vst1q_f32(&g_im[8 * n + 4], vmulq_f32(qi, inv_hi));
+        tr[n + 1] = tr[n] * turn.r - ti[n] * turn.i;
+        ti[n + 1] = tr[n] * turn.i + ti[n] * turn.r;
+    }
+    const float cs = cosf(late * 0.125f), sn = sinf(late * 0.125f);
+    fr[0] = inv_mean; fi[0] = 0.0f;
+    for (int p = 0; p < 7; p++) { fr[p + 1] = fr[p] * cs - fi[p] * sn; fi[p + 1] = fr[p] * sn + fi[p] * cs; }
+    OFDM_GAIN_T hr[112], hi[112];
+#if defined(__aarch64__)
+    const float32x4_t im4 = vdupq_n_f32(inv_mean);
+    for (int n = 0; n < 112; n += 4) {
+        const float32x4_t a = vmulq_f32(vld1q_f32(amp + n), im4), r = vld1q_f32(ur + n), q = vld1q_f32(ui + n);
+        const float32x4_t c = vld1q_f32(tr + n), d = vld1q_f32(ti + n);
+        vst1_f16(hr + n, vcvt_f16_f32(vmulq_f32(a, vfmaq_f32(vmulq_f32(r, c), q, d))));
+        vst1_f16(hi + n, vcvt_f16_f32(vmulq_f32(a, vfmsq_f32(vmulq_f32(q, c), r, d))));
+    }
+#else
+    for (int n = 0; n < 112; n++) {
+        const float a = amp[n] * inv_mean;
+        hr[n] = a * (ur[n] * tr[n] + ui[n] * ti[n]);
+        hi[n] = a * (ui[n] * tr[n] - ur[n] * ti[n]);
+    }
+#endif
+    {
+        const int n = HOLE_COMB;
+        hr[n] = ((hr[n - 1] + hr[n + 1]) * 4.0f - hr[n - 2] - hr[n + 2]) * (1.0f / 6.0f);
+        hi[n] = ((hi[n - 1] + hi[n + 1]) * 4.0f - hi[n - 2] - hi[n + 2]) * (1.0f / 6.0f);
+    }
+
+#if defined(__aarch64__)
+    const float16x8_t frv = vcombine_f16(vcvt_f16_f32(vld1q_f32(fr)), vcvt_f16_f32(vld1q_f32(fr + 4)));
+    const float16x8_t fiv = vcombine_f16(vcvt_f16_f32(vld1q_f32(fi)), vcvt_f16_f32(vld1q_f32(fi + 4)));
+    const float16x8_t flo = vdupq_n_f16((float16_t)reg);
+    const float32x4_t size2 = vdupq_n_f32(1.0f / (inv_mean * inv_mean));
+    for (int n = 0; n < 112; n++) {
+        const int at = n < FIT_MID ? 0 : n > 104 + FIT_MID ? 104 : n - FIT_MID;
+        const float16_t (*const f)[8] = g_fit[n - at];
+        const float16x8_t vr = vld1q_f16(hr + at), vi = vld1q_f16(hi + at);
+        const float16x8_t f0 = vld1q_f16(f[0]), f1 = vld1q_f16(f[1]), f2 = vld1q_f16(f[2]), f3 = vld1q_f16(f[3]);
+        const float16x8_t f4 = vld1q_f16(f[4]), f5 = vld1q_f16(f[5]), f6 = vld1q_f16(f[6]), f7 = vld1q_f16(f[7]);
+        float16x8_t r0 = vmulq_laneq_f16(f0, vr, 0), i0 = vmulq_laneq_f16(f0, vi, 0);
+        float16x8_t r1 = vmulq_laneq_f16(f1, vr, 1), i1 = vmulq_laneq_f16(f1, vi, 1);
+        r0 = vfmaq_laneq_f16(r0, f2, vr, 2); i0 = vfmaq_laneq_f16(i0, f2, vi, 2);
+        r1 = vfmaq_laneq_f16(r1, f3, vr, 3); i1 = vfmaq_laneq_f16(i1, f3, vi, 3);
+        r0 = vfmaq_laneq_f16(r0, f4, vr, 4); i0 = vfmaq_laneq_f16(i0, f4, vi, 4);
+        r1 = vfmaq_laneq_f16(r1, f5, vr, 5); i1 = vfmaq_laneq_f16(i1, f5, vi, 5);
+        r0 = vfmaq_laneq_f16(r0, f6, vr, 6); i0 = vfmaq_laneq_f16(i0, f6, vi, 6);
+        r1 = vfmaq_laneq_f16(r1, f7, vr, 7); i1 = vfmaq_laneq_f16(i1, f7, vi, 7);
+        const float16x8_t r = vaddq_f16(r0, r1), q = vaddq_f16(i0, i1);
+        const float16x8_t m2 = vfmaq_f16(vmulq_f16(r, r), q, q), d = vaddq_f16(m2, flo);
+        float16x8_t iv = vrecpeq_f16(d);
+        iv = vmulq_f16(iv, vrecpsq_f16(d, iv));
+        const float16_t c = (float16_t)tr[n], s = (float16_t)ti[n];
+        const float16x8_t wr = vfmsq_n_f16(vmulq_n_f16(frv, c), fiv, s), wi = vfmaq_n_f16(vmulq_n_f16(frv, s), fiv, c);
+        vst1q_f16(&g_re[8 * n], vmulq_f16(iv, vfmsq_f16(vmulq_f16(r, wr), q, wi)));
+        vst1q_f16(&g_im[8 * n], vnegq_f16(vmulq_f16(iv, vfmaq_f16(vmulq_f16(r, wi), q, wr))));
         if (a2) {
-            vst1q_f32(&a2[8 * n],     vmulq_f32(a_lo, a_lo));
-            vst1q_f32(&a2[8 * n + 4], vmulq_f32(a_hi, a_hi));
+            vst1q_f32(&a2[8 * n],     vmulq_f32(vcvt_f32_f16(vget_low_f16(m2)), size2));
+            vst1q_f32(&a2[8 * n + 4], vmulq_f32(vcvt_f32_f16(vget_high_f16(m2)), size2));
         }
     }
 #else
-    for (int k = 0; k < 3; k++) {
-        for (int n = 0; n < 112; n++) {
-            float c = sr[n];
-            float p = (1.0f + c) * 0.5f, q = (1.0f - c) * 0.5f;
-            sr[n] = sqrtf(p > 0.0f ? p : 0.0f);
-            si[n] = copysignf(sqrtf(q > 0.0f ? q : 0.0f), si[n]);
-        }
-    }
-
-    float lo_r[448], lo_i[448], hi_r[448], hi_i[448];
+    const float size2 = 1.0f / (inv_mean * inv_mean);
     for (int n = 0; n < 112; n++) {
-        float da = (amp[n + 1] - amp[n]) / 8.0f;
-        float s1r = sr[n], s1i = -si[n];
-        float s2r = s1r * s1r - s1i * s1i, s2i = 2.0f * s1r * s1i;
-        float s4r = s2r * s2r - s2i * s2i, s4i = 2.0f * s2r * s2i;
-        float pr = ur[n], pi = -ui[n];
-        for (int i = 0; i < 4; i++) {
-            float qr = pr * s4r - pi * s4i, qi = pr * s4i + pi * s4r;
-            float a0   = amp[n] + da * (float)i;
-            float a4   = amp[n] + da * (float)(i + 4);
-            float inv  = a0 / (a0 * a0 + reg);
-            float inv4 = a4 / (a4 * a4 + reg);
-            lo_r[4 * n + i] = pr * inv;  lo_i[4 * n + i] = pi * inv;
-            hi_r[4 * n + i] = qr * inv4; hi_i[4 * n + i] = qi * inv4;
-            float t = pr * s1r - pi * s1i;
-            pi = pr * s1i + pi * s1r;
-            pr = t;
-        }
-    }
-    for (int n = 0; n < 112; n++) {
-        memcpy(&g_re[8 * n], &lo_r[4 * n], 4 * sizeof(float));
-        memcpy(&g_re[8 * n + 4], &hi_r[4 * n], 4 * sizeof(float));
-        memcpy(&g_im[8 * n], &lo_i[4 * n], 4 * sizeof(float));
-        memcpy(&g_im[8 * n + 4], &hi_i[4 * n], 4 * sizeof(float));
-    }
-    if (a2) {
-        for (int n = 0; n < 112; n++) {
-            float da = (amp[n + 1] - amp[n]) / 8.0f;
-            for (int i = 0; i < 8; i++) {
-                float a = amp[n] + da * (float)i;
-                a2[8 * n + i] = a * a;
-            }
+        const int at = n < FIT_MID ? 0 : n > 104 + FIT_MID ? 104 : n - FIT_MID;
+        for (int p = 0; p < 8; p++) {
+            float r = 0.0f, q = 0.0f;
+            for (int i = 0; i < 8; i++) { r += g_fit[n - at][i][p] * hr[at + i]; q += g_fit[n - at][i][p] * hi[at + i]; }
+            const float m2 = r * r + q * q, iv = 1.0f / (m2 + reg);
+            const float wr = fr[p] * tr[n] - fi[p] * ti[n], wi = fr[p] * ti[n] + fi[p] * tr[n];
+            g_re[8 * n + p] = iv * (r * wr - q * wi);
+            g_im[8 * n + p] = -iv * (r * wi + q * wr);
+            if (a2) a2[8 * n + p] = m2 * size2;
         }
     }
 #endif
+    return late * (float)(-OFDM_N / (8.0 * 2.0 * 3.14159265358979323846));
 }

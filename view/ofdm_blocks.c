@@ -23,15 +23,6 @@ static inline uint64_t bits_from(bits128_t b, int p) {
     return p < 128 ? (uint64_t)((b.x << p) >> 64) : 0ULL;
 }
 
-static inline int bits_at(bits128_t b, int i) {
-    return (int)(bits_from(b, i) >> 63);
-}
-
-static inline int bits_num(bits128_t b, int a, int w) {
-    if (w <= 0) return 0;
-    return (int)((bits_from(b, a) >> 1) >> (63 - w));
-}
-
 static inline uint64_t halve64(uint64_t t) {
     t = (t | (t >> 6))  & 0x000f000f000f000fULL;
     t = (t | (t >> 12)) & 0x000000ff000000ffULL;
@@ -79,11 +70,15 @@ static inline int32_t dec_val(int neg, int32_t mag, int32_t step, zero_t z) {
     return neg ? -v : v;
 }
 
+static inline int win_at(uint64_t g, int o) { return (int)((g << o) >> 63); }
+static inline int win_num(uint64_t g, int o, int w) { return w <= 0 ? 0 : (int)(((g << o) >> 1) >> (63 - w)); }
+
 static inline int dec_head(bits128_t x, int s, ofdm_lw_t lw, int32_t mean_step, int32_t step, zero_t z, int32_t *out) {
     zero_t znone = { 0, 0 };
-    out[0] = dec_val(bits_at(x, s), bits_num(x, s + 4, lw.L), mean_step, znone);
+    const uint64_t g = bits_from(x, s);
+    out[0] = dec_val(win_at(g, 0), win_num(g, 4, lw.L), mean_step, znone);
     for (int k = 0; k < 3; k++) {
-        out[1 + k] = dec_val(bits_at(x, s + 1 + k), bits_num(x, s + 4 + lw.L + k * lw.w, lw.w), step, z);
+        out[1 + k] = dec_val(win_at(g, 1 + k), win_num(g, 4 + lw.L + k * lw.w, lw.w), step, z);
     }
     return s + 4 + lw.L + 3 * lw.w;
 }
@@ -94,13 +89,19 @@ static inline int dec_group(bits128_t x, int p, int32_t *out, int cnt, int a, in
         return p;
     }
     uint64_t g = bits_from(x, p);
-    for (int k = 0, at = cnt; k < cnt; k++) {
-        int w = (k < cnt / 2) ? a : b;
-        int32_t mag = (w > 0) ? (int32_t)(((g << at) >> 1) >> (63 - w)) : 0;
+    const int h = cnt / 2;
+    uint64_t m = g << cnt;
+    for (int k = 0; k < h; k++) {
+        const int32_t mag = a > 0 ? (int32_t)((m >> 1) >> (63 - a)) : 0;
         out[k] = dec_val((int)((g >> (63 - k)) & 1ULL), mag, step, z);
-        at += w;
+        m <<= a;
     }
-    return p + cnt + (cnt / 2) * (a + b);
+    for (int k = h; k < cnt; k++) {
+        const int32_t mag = b > 0 ? (int32_t)((m >> 1) >> (63 - b)) : 0;
+        out[k] = dec_val((int)((g >> (63 - k)) & 1ULL), mag, step, z);
+        m <<= b;
+    }
+    return p + cnt + h * (a + b);
 }
 
 #define LOW_1    256
@@ -115,10 +116,11 @@ static int dec_luma(bits128_t x, int32_t out[32]) {
     zero_t z1 = { LOW_1 * 3 / 2, LOW_1 * 2 };
     zero_t z  = { LOW * 3 / 2, LOW * 2 };
     zero_t z0 = { 0, 0 };
-    int w4 = bits_num(x, 6, 3), w12 = bits_num(x, 13, 3), w16 = bits_num(x, 16, 3), w24 = bits_num(x, 19, 2);
-    ofdm_ab_t w8 = OFDM_CFIELD[bits_num(x, 9, 4)];
+    const uint64_t g = bits_from(x, 0);
+    int w4 = win_num(g, 6, 3), w12 = win_num(g, 13, 3), w16 = win_num(g, 16, 3), w24 = win_num(g, 19, 2);
+    ofdm_ab_t w8 = OFDM_CFIELD[win_num(g, 9, 4)];
     const int max_k = w24 ? 32 : w16 ? 24 : w12 ? 16 : (w8.a + w8.b) ? 12 : w4 ? 8 : 4;
-    int p = dec_head(x, 21, OFDM_LUMA_TAB[bits_num(x, 0, 6)], OFDM_DC_STEP * 8, LOW_1 << 2, z1, out);
+    int p = dec_head(x, 21, OFDM_LUMA_TAB[win_num(g, 0, 6)], OFDM_DC_STEP * 8, LOW_1 << 2, z1, out);
     if (max_k > 4)  p = dec_group(x, p, out + 4,  4, w4, w4,   LOW << 2,  z);
     if (max_k > 8)  p = dec_group(x, p, out + 8,  4, w8.a, w8.b, step_8(p), z);
     if (max_k > 12) p = dec_group(x, p, out + 12, 4, w12, w12, step_8(p), z);
@@ -131,7 +133,8 @@ static int dec_chroma(bits128_t x, int32_t out[16]) {
     zero_t cz1 = { CLOW * 3 / 2, CLOW * 2 };
     zero_t cz4 = { CLOW / 2, CLOW };
     zero_t z0  = { 0, 0 };
-    int code = bits_num(x, 0, 5), w4 = bits_num(x, 5, 3), w8 = bits_num(x, 8, 2);
+    const uint64_t g = bits_from(x, 0);
+    int code = win_num(g, 0, 5), w4 = win_num(g, 5, 3), w8 = win_num(g, 8, 2);
     int colour = (code != 0);
     const int max_k = w8 ? 16 : (w4 ? 8 : 4);
     ofdm_lw_t lw_zero = { 0, 0 };
@@ -721,6 +724,68 @@ static void __attribute__((noinline)) unit_keep(const ofdm_hide_t *h, size_t n, 
     }
 }
 
+/* ---- Softening (ofdm_hide_t soft) ----
+ * What a cell's doubted pair of sign bits costs the block on average, in levels: LUMA_HEADER / CHROMA_HEADER and the mean's
+ * sign and first size bits, at a chance of 0.2. The sign bits lead every block's stream, so the header and the mean are in
+ * them; the level bits carry the fine detail and are left as they came. Cells past 19 (the shortest luma block): 0. */
+static const uint8_t SOFT_LUMA[24] = { 26, 19, 16, 27, 9, 6, 16, 5, 4, 1, 20, 4, 10, 6, 2, 2, 2, 2, 1, 0, 0, 0, 0, 0 };
+static const uint8_t SOFT_CHROMA[8] = { 19, 7, 7, 2, 0, 10, 2, 6 };
+#define SOFT_LUMA_LIMIT   16
+#define SOFT_CHROMA_LIMIT 4
+
+static inline int soft_luma(const uint8_t *b) {
+    const uint8x16_t s = vdupq_n_u8(OFDM_DOUBT_SIGN);
+    return vaddlvq_u8(vandq_u8(vtstq_u8(vld1q_u8(b), s), vld1q_u8(SOFT_LUMA)))
+         + vaddlv_u8(vand_u8(vtst_u8(vld1_u8(b + 16), vget_low_u8(s)), vld1_u8(SOFT_LUMA + 16)));
+}
+static inline int soft_chroma(const uint8_t *b) {
+    return vaddlv_u8(vand_u8(vtst_u8(vld1_u8(b), vdup_n_u8(OFDM_DOUBT_SIGN)), vld1_u8(SOFT_CHROMA)));
+}
+static inline int32_t median3(int32_t a, int32_t b, int32_t c) {
+    const int32_t lo = a < b ? a : b, hi = a < b ? b : a;
+    return c < lo ? lo : c > hi ? hi : c;
+}
+/* a luma block's mean and first three ripples, as dec_luma_neon */
+static inline void dec_luma_head(bits128_t x, int32_t out[4]) {
+    const ofdm_lw_t lw = OFDM_LUMA_TAB[(uint32_t)(x.x >> 122)];
+    const uint64_t hd = bits_from(x, 21);
+    const int32_t dm = (int32_t)(((hd << 4) >> 1) >> (63 - lw.L)) * (OFDM_DC_STEP * 8);
+    const int32x4_t v = kern4((uint32_t)((hd << 1) >> 32), (uint32_t)((hd << (4 + lw.L)) >> 32), &SHW[lw.w], LOW_1 << 2, LOW_1 * 3 / 2, LOW_1 * 2);
+    vst1q_s32(out, vextq_s32(vdupq_n_s32((int64_t)hd < 0 ? -dm : dm), v, 3));
+}
+
+static void __attribute__((noinline)) unit_soften(const ofdm_hide_t *h, int row, int u, const uint8_t *unit, int lc, int cc, unit_coef_t *q) {
+    int32_t *const at = h->mean + 4 * ((size_t)row * (size_t)h->units + (size_t)u);
+    const int32_t *const up = row ? at - 4 * h->units : NULL, *const left = u ? at - 4 : NULL;
+    const int s0 = soft_luma(unit), s1 = soft_luma(unit + lc), bad = (s0 > SOFT_LUMA_LIMIT) | (s1 > SOFT_LUMA_LIMIT);
+    for (int j = 0; j < 2; j++) {
+        int32_t *const v = q->l[j];
+        const bits128_t x = block_bits(unit + lc * j, lc);
+        if ((j ? s1 : s0) > SOFT_LUMA_LIMIT) {
+            dec_luma_head(x, v);
+            const int32_t a = up ? up[j] : v[0], b = j ? at[0] : left ? left[1] : a;
+            v[0] = median3(v[0], a, b);
+            for (int k = 1; k < 4; k++) v[k] /= 2;
+            q->ml[j] = 4;
+        } else {
+            q->ml[j] = dec_luma_neon(x, v);
+        }
+        at[j] = v[0];
+    }
+    for (int j = 0; j < 2; j++) {
+        int32_t *const v = q->c[j];
+        const uint8_t *const b = unit + 2 * lc + cc * j;
+        q->mc[j] = dec_chroma_neon(block_bits(b, cc), v);
+        if (bad || soft_chroma(b) > SOFT_CHROMA_LIMIT) {
+            const int32_t a = up ? up[2 + j] : 0, l = left ? left[2 + j] : a;
+            v[0] = median3(v[0], a, l);
+            v[1] = v[2] = v[3] = 0;
+            q->mc[j] = 4;
+        }
+        at[2 + j] = v[0];
+    }
+}
+
 OFDM_FP16 void ofdm_decode_row_nv12_hide(const ofdm_mode_t *mode, const uint8_t *row_cells, size_t n_cells, int row, int to,
                                         uint8_t *y_dst, uint8_t *uv_dst, int stride, const ofdm_hide_t *hide) {
     if (!g_dct_ready) ofdm_blocks_init();
@@ -753,7 +818,13 @@ OFDM_FP16 void ofdm_decode_row_nv12_hide(const ofdm_mode_t *mode, const uint8_t 
         const size_t nu = (size_t)row * (size_t)mode->units + (size_t)u;
         uint8x8_t cb_rows[4], cr_rows[4];
         int kept = 0;
-        if (hide) {
+        int32_t *const mean = hide && hide->soft ? hide->mean + 4 * nu : NULL;
+        if (mean) {
+            if (unit != pad && unit_doubts(unit, ucells)) {
+                unit_soften(hide, row, u, unit, lc, cc, &q);
+                kept = 1;
+            }
+        } else if (hide) {
             uint8_t *const was = hide->shown + nu * (size_t)ucells, *const age = hide->age + 4 * nu;
             if (unit == pad) {                              /* (some of) it never came: as it was, however long that was ago */
                 if (age[0] != HIDE_NOTHING) unit = was;
@@ -775,11 +846,14 @@ OFDM_FP16 void ofdm_decode_row_nv12_hide(const ofdm_mode_t *mode, const uint8_t 
         } else {
         for (int j = 0; j < 2; j++) {
             const int mk = dec_luma_neon(block_bits(unit + lc * j, lc), coef);
+            if (mean) mean[j] = coef[0];
             idct_8x8_u8_f16(coef, mk, dd, drow, y_row + (size_t)u * 16u + (size_t)j * 8u, stride);
         }
         const int mk_cb = dec_chroma_neon(block_bits(unit + 2 * lc, cc), coef);
+        if (mean) mean[2] = coef[0];
         idct_8x4_u8_f16(coef, mk_cb, dc, cvh, cb_rows);
         const int mk_cr = dec_chroma_neon(block_bits(unit + 2 * lc + cc, cc), coef);
+        if (mean) mean[3] = coef[0];
         idct_8x4_u8_f16(coef, mk_cr, dc, cvh, cr_rows);
         }
         for (int i = 0; i < 4; i++) {
@@ -814,9 +888,10 @@ void ofdm_decode_row_nv12(const ofdm_mode_t *mode, const uint8_t *row_cells, siz
 int ofdm_hide_init(ofdm_hide_t *h) {
     const size_t units = (size_t)OFDM_MAX_ROWS * (OFDM_MAX_W / 16), cells = units * 66u;
     memset(h, 0, sizeof *h);
-    h->mem = (uint8_t *)calloc(1, units * 4u + 2u * cells + 64u);
+    h->mem = (uint8_t *)calloc(1, units * (4u + 4u * sizeof(int32_t)) + 2u * cells + 64u);
     if (!h->mem) return -1;
-    h->age = h->mem;
+    h->mean = (int32_t *)h->mem;
+    h->age = h->mem + units * 4u * sizeof(int32_t);
     h->shown = h->age + units * 4u;
     h->came = h->shown + cells;
     h->limit = 64.0f;

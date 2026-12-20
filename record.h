@@ -1,4 +1,3 @@
-/* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* record — DJI's own recorder while OpenOFDM runs: the Record button, and the pilot's switch on the radio (record.c). */
 #ifndef OFDM_RECORD_H
 #define OFDM_RECORD_H

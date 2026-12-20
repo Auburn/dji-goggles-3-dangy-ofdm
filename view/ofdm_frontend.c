@@ -36,17 +36,40 @@
 #define LOOK_LINE    0.49
 #define SEARCH_SYMS  64
 #define HOLD_SYMS    512
-#define BACK_SAMPLES 8
+/* A lock that has brought pictures is held for so long without a signal (2 s): the clock measured on a recorded Air65
+ * was steady to 3 samples a second and the prefix has 32, so when the signal is back the picture goes on where the
+ * transmitter's is, with no search and no wait for the next header. */
+#define COAST_SYMS   51200
+#define COAST_FRAMES 3
+#define COAST_MOVE   64      /* samples: a window this little off after a gap is put right with the frame's count kept */
+#define HERE_AMP     0.15f   /* pilots under so much of their running mean: the signal is gone, whatever they agree on */
+#define BACK_SAMPLES 8      /* into the prefix from where the channel's mean delay is kept */
 #define NO_FRAME_SYM 12800u
 #define FLY_MAX      30
+#define STUCK_SURE   1.5f    /* the pilots' place stands out of the other three by so much, or it has no vote */
 #define UNREAD_LIM   8
+#define AWAY_SYMS    8       /* symbols in a row without the pilots: no rows are handed on until they are back */
+#define BACK_SYMS    4       /* agreeing symbols in a row that say the signal is back (one alone noise has now and then) */
 #define UNREAD_EVERY 64
 #define MOVES_UNREAD 3u
-/* In symbols: new gains (a channel that turns 50 times a second is off by a tenth of a turn within 2 ms, so gains up to
- * 47 symbols old, as 32 had it, cost more than the noise did); the roots' signs anew from the pilots; the carriers'
- * weights in the measures (the last two with new gains only). */
-#define GAIN_EVERY   8       /* 4 gains little more and costs the equalizer 2 us of its 39 a symbol */
+/* In symbols: new gains, each for the GAIN_EVERY symbols in the middle of the AVG_SYMS they are taken from; the roots' signs
+ * anew from the pilots; the carriers' weights in the measures (the last two with new gains only).
+ * Measured 2026-12-19 on a recorded Air65 through a simulated channel (PSNR against the clean picture): 32 symbols, with
+ * the gains used up to 8 symbols after their middle, lost 2 to 4 dB to 16 in their middle once echoes turn 100 to 500 times
+ * a second, as they do in flight. The noise of the shorter mean is what ofdm_channel.c's fit over the carriers takes out. */
+#ifndef GAIN_EVERY
+#define GAIN_EVERY   8
+#endif
+#ifndef AVG_SYMS
+#define AVG_SYMS     16      /* a multiple of GAIN_EVERY and 4 */
+#endif
 #define SIGN_EVERY   8
+/* The samples a symbol is taken from follow the pilots from one symbol to the next, so over a flight's changing echoes
+ * their place wandered off (10 samples a second and more) until the next symbol came in, and after a gap it could stay
+ * wrong. The equalizer sees the channel's delay: its place is drawn back by HOME_K of what it is off a symbol, at most
+ * HOME_MAX / 16 samples (PREF_ALPHA), too slow for the gains to notice. */
+#define HOME_K       0.008
+#define HOME_MAX     0.04
 #define WEIGH_EVERY  32
 #define MOVE_MAX     6.0
 #define PREF_ALPHA   (1.0f / 16.0f)
@@ -78,6 +101,7 @@ typedef struct {
     int      n_cell[4];
 #if defined(__aarch64__)
     uint16_t scale_m[OFDM_EQ_NB];
+    uint16_t seq_sg[2][OFDM_EQ_NB];    /* SEQ_NEG as sign bits */
     uint16_t cell_base[4][64];
     uint8_t  cell_wide[4][64];
     uint8_t  cell_idx[4][64][16];
@@ -86,6 +110,38 @@ typedef struct {
 } layout_t;
 
 static layout_t g_lay;
+
+/* ---- The symbols without cells, by what is in them ----
+ * Measured 2026-12-19 on a recorded Air65 (720p60, 71 frames): a frame's symbol 3 and its symbols 4 to 16, 0 and 1, and
+ * the few without cells inside the picture, carry two fixed sequences of signs on the real axis, the same in all four
+ * pilot phases on the carriers that carry data in each of them: SEQ_FILL in all of them, SEQ_SYNC in symbol 3 alone.
+ * A correlation adds up over some 700 carriers, so such a symbol is told far deeper in noise than by the shape of its
+ * points, which failed first in a fade: a header missed cost its picture, a symbol misjudged inside the picture
+ * shifted every cell after it.
+ * With a transmitter that sends other sequences nothing changes: they count only once a header has been seen whose
+ * SEQ_SYNC and the SEQ_FILLs after it all match (fe->seq_left), and for SEQ_KEEP symbols after the last such one. */
+#ifndef FE_SEQ
+#define FE_SEQ       1           /* 0: the decoder as it was; so does OFDM_SEQ=0 in the environment */
+#endif
+#define SEQ_MATCH    0.045f      /* of the squared correlation: 0.93 to 0.97 for a clean one, 1 / 700 for any other symbol */
+/* A frame begun on schedule, its header not seen, was given up when more than half its symbols were worse than BAD_SYM
+ * (-18 dB): with a weak signal that is every one of them, so each header missed cost its picture. With the sequences
+ * known a header is missed only in a deep fade, and the frame is given up at this instead (-10.7 dB, or pilots that do
+ * not agree): what a window off its place gives (-9 dB), not what noise does (-11.2 dB at an SNR of 8 dB). */
+#define BAD_SEQ      0.085f
+#define SEQ_AXES     (-0.5f)     /* a symbol whose points lie clearly off the axes (a clean picture symbol: -0.87) is not asked */
+#define SEQ_KEEP     80000       /* symbols (3 s) */
+enum { SEQ_FILL = 0, SEQ_SYNC = 1 };
+static const uint32_t SEQ_NEG[2][(OFDM_EQ_NB + 31) / 32] = {   /* carrier -444 + i: bit i set: -1 */
+    { 0x7faf0a14u, 0x9363d294u, 0x2b073e69u, 0x1162841du, 0x1b3372a0u, 0x11260c0du, 0xd3b373a3u,
+      0xeddae0c0u, 0x69d7cbd7u, 0x1b77dab4u, 0x076ac187u, 0x64c8d0a0u, 0x84090303u, 0xdd1beec9u,
+      0x956b870eu, 0x54ec9c69u, 0x844d8b03u, 0x975fefdau, 0x79976bc3u, 0xee98241du, 0x72e0b177u,
+      0xf9f2e59au, 0x163861d7u, 0x7debe689u, 0x59e78f1eu, 0xe8906087u, 0x0d0a1377u, 0x0055ea84u },
+    { 0x18102264u, 0xf9fbdd99u, 0x8d20e978u, 0x040a9d12u, 0x872effc7u, 0xa54ab7c7u, 0x78d3bfd7u,
+      0x91bb562cu, 0x0cb9db1cu, 0xf37edf16u, 0x44a95838u, 0xeb7efd72u, 0xbd5285a1u, 0x1a7c140au,
+      0xb95818b3u, 0xe160ebddu, 0x1c12af74u, 0x99b3441au, 0x9db9f958u, 0x951a9f16u, 0x7ec7264eu,
+      0xd1a3c72eu, 0x95b9db3cu, 0x6ce1428fu, 0xf3e7cf36u, 0xd5a95a3cu, 0x128624ebu, 0x00abf548u }
+};
 static int      g_lay_ready = 0;
 
 static void layout_init(void) {
@@ -125,6 +181,9 @@ static void layout_init(void) {
 #if defined(__aarch64__)
     for (int j = 0; j < OFDM_EQ_NB; j++)
         g_lay.scale_m[j] = g_lay.scale[B0 + j] ? 0xffffu : 0u;
+    for (int q = 0; q < 2; q++)
+        for (int j = 0; j < OFDM_EQ_NB; j++)
+            g_lay.seq_sg[q][j] = (SEQ_NEG[q][j >> 5] >> (j & 31)) & 1u ? 0x8000u : 0u;
 #endif
     for (int ph = 0; ph < 4; ph++) {
         for (int j = OFDM_N - 1; j >= 0; j--) {
@@ -860,6 +919,7 @@ typedef struct {
     float scale[2];
     float err;
     shares_t shares;
+    float seq[2];     /* squared correlation with SEQ_FILL, SEQ_SYNC */
     float t_own;      /* the inner points' bound by the symbol's own power (fe_own_share) */
 } equalized_t;
 
@@ -881,6 +941,9 @@ struct ofdm_frontend {
     uint64_t   ny, acq_from;
 
     int        locked, conj, acq_d;
+    int        coast;                       /* this lock has brought pictures: COAST_SYMS */
+    int        gone, good_run;              /* symbols since the signal was there for certain; agreeing ones in a row */
+    uint64_t   lock_frames;
     float      acq_cp, acq_hole, acq_pil;
     double     sym_t, drift, cfo, nco_phase, nco_at, last_c, last_w;
     int        have_ref, bad;
@@ -914,6 +977,9 @@ struct ofdm_frontend {
     uint64_t   last_frame_sym, seen_frames;
 
     sym_kinds_t kinds;
+    int         seq_on;                          /* FE_SEQ */
+    int         seq_left, seq_run, seq_not;               /* SEQ_KEEP; SEQ_FILLs in a row up to this symbol */
+    uint64_t    sync_at;                         /* 1 + the last symbol that was SEQ_SYNC; 0: none since the reset */
     int         special_run;
     int         gain_ok, in_frame, have_start, rhythm, have_odd, frame_sched;
     uint64_t    frame_start, odd_start;
@@ -921,15 +987,18 @@ struct ofdm_frontend {
     pic_start_t picture;
     unsigned    cycle;
     int         fly, frame_syms, frame_bad, frame_noise;
+    int         away;                        /* symbols in a row up to this one whose pilots did not agree */
     uint64_t    told_packets;
 
-    float       g_amp[113], g_ur[112], g_ui[112], g_re[896], g_im[896], g_a2[896];
+    float       g_amp[113], g_ur[112], g_ui[112], g_a2[896];
+    float       turn_sure;                  /* ofdm_channel_gain's */
+    int32_t     late_q8;                    /* its delay in 1/256 samples, for the tracker */
     float       eq_scale_w[OFDM_EQ_NB], eq_data_w[OFDM_EQ_NB], eq_n_scale, eq_n_all;
 #if defined(__aarch64__)
-    float16_t   g_re_h[896], g_im_h[896];
     float16_t   eq_r[OFDM_N], eq_i[OFDM_N];
     uint16_t    eq_scale_m[OFDM_EQ_NB], eq_data_m[OFDM_EQ_NB];
 #endif
+    OFDM_GAIN_T  g_re[896], g_im[896];
     OFDM_DOUBT_T eq_worse[OFDM_EQ_NB + 7];   /* each carrier's noise against its symbol's, from the channel (fe_doubts) */
     int         doubt;                       /* ofdm_frontend_set_doubt */
     float       doubt_ev;                    /* the noise the doubts go by */
@@ -1008,7 +1077,10 @@ static void fe_eq_reset(ofdm_frontend_t *fe, int is_lock, int is_moved, uint32_t
     if (!is_lock && fe->in_frame) fe->dropped++;
     fe->in_frame = 0;
     fe->rows_emitted = 0;
+    fe->away = 0;
     fe->special_run = 0;
+    fe->seq_run = 0;
+    fe->sync_at = 0;
     fe->unread = 0;
     fe->have_start = fe->have_odd = fe->rhythm = 0;
     fe->cycle = (1u << vm_mode(&fe->vtx_mode)->long_every) - 1u;
@@ -1018,6 +1090,8 @@ static void fe_eq_reset(ofdm_frontend_t *fe, int is_lock, int is_moved, uint32_t
     fe->vtx_mode.said = NULL;
     fe->vtx_mode.agreed = 0;
     fe->gain_ok = 0;
+    fe->turn_sure = 0.0f;
+    __atomic_store_n(&fe->late_q8, 0, __ATOMIC_RELAXED);
     fe->eq_sym_in = 0;
     memset(fe->ph_votes, 0, sizeof fe->ph_votes);
     memset(fe->h2_sum_r, 0, sizeof fe->h2_sum_r);
@@ -1304,10 +1378,16 @@ static void ps_add(prefix_sums_t *ps, const prefix_sums_t *next) {
 
 /* ofdm.cp_start's search: the place from which the CP places agree best; false when under `line` of the power */
 static int ps_search(const prefix_sums_t *ps, double line, int *best_i, double *best_wr, double *best_wi, float *out_ratio) {
-    const double power = ps->power / ((double)ps->syms * OFDM_T);
     double wr = 0.0, wi = 0.0, bwr = 0.0, bwi = 0.0, bmag2 = -1.0;
     int bi = 0;
-    for (int m = 0; m < OFDM_CP; m++) { wr += ps->re[m]; wi += ps->im[m]; }
+    /* What every place has alike is no prefix but a tone: the receiver's own (its DC, moved by the 500 kHz of the NCO),
+     * all there is at a low level. It passed for a prefix (0.5 to 0.95 in the log of 2026-12-19), and the search
+     * behind this one, run on it every time, was too slow for the goggles: they lost a radio frame in six, and with
+     * them the signal's place when it was back. So it is taken off, from the sums and from the power. */
+    double tr = 0.0, ti = 0.0;
+    for (int m = 0; m < OFDM_T; m++) { tr += ps->re[m]; ti += ps->im[m]; }
+    const double ar = tr / OFDM_T, ai = ti / OFDM_T;
+    for (int m = 0; m < OFDM_CP; m++) { wr += ps->re[m] - ar; wi += ps->im[m] - ai; }
     for (int i = 0; i < OFDM_T; i++) {
         double m2 = wr * wr + wi * wi;
         if (m2 > bmag2) { bmag2 = m2; bwr = wr; bwi = wi; bi = i; }
@@ -1315,8 +1395,14 @@ static int ps_search(const prefix_sums_t *ps, double line, int *best_i, double *
         wr += (double)ps->re[j] - (double)ps->re[i];
         wi += (double)ps->im[j] - (double)ps->im[i];
     }
+    /* the mean again without the prefix found, which is part of it */
+    const double pr = bwr + OFDM_CP * ar, pi = bwi + OFDM_CP * ai;
+    const double or = (tr - pr) / (OFDM_T - OFDM_CP), oi = (ti - pi) / (OFDM_T - OFDM_CP);
+    bwr = pr - OFDM_CP * or; bwi = pi - OFDM_CP * oi;
     *best_i = bi; *best_wr = bwr; *best_wi = bwi;
-    double ratio = sqrt(bmag2) / ((double)OFDM_CP * (double)ps->syms * power + 1e-30);
+    double power = (ps->power / OFDM_T - sqrt(or * or + oi * oi)) / (double)ps->syms;
+    if (power < 1e-3 * ps->power / ((double)ps->syms * OFDM_T)) power = 1e-3 * ps->power / ((double)ps->syms * OFDM_T);
+    double ratio = sqrt(bwr * bwr + bwi * bwi) / ((double)OFDM_CP * (double)ps->syms * power + 1e-30);
     if (out_ratio) *out_ratio = (float)ratio;
     return ratio >= line;
 }
@@ -1383,7 +1469,7 @@ static double fe_fft_symbol(ofdm_frontend_t *fe, double start) {
     turn_c((const float *)x, fe->cr, fe->ci, fe->fr, fe->fi, OFDM_N, fe->conj);
     ofdm_fft1024(fe->fr, fe->fi, fe->tr, fe->ti);
 #endif
-    return 2.0 * M_PI * (frac - BACK_SAMPLES) / OFDM_N;
+    return 2.0 * M_PI * (frac + BACK_SAMPLES) / OFDM_N;
 }
 
 #if defined(__aarch64__)
@@ -1403,7 +1489,7 @@ static double fe_fft_symbol_track(ofdm_frontend_t *fe, double start, float16_t *
     }
     turn_c_ramp_f16(x, fe->fr_h, fe->fi_h, OFDM_N, fe->conj, -fe->nco_phase, -2.0 * M_PI * fe->cfo / fe->fs);
     ofdm_fft1024_h_f16(fe->fr_h, fe->fi_h, tr_out, ti_out);
-    return 2.0 * M_PI * (frac - BACK_SAMPLES) / OFDM_N;
+    return 2.0 * M_PI * (frac + BACK_SAMPLES) / OFDM_N;
 }
 #else
 static double fe_fft_symbol_track(ofdm_frontend_t *fe, double start, float *tr_out, float *ti_out) {
@@ -1413,6 +1499,42 @@ static double fe_fft_symbol_track(ofdm_frontend_t *fe, double start, float *tr_o
     return wph;
 }
 #endif
+
+/* Search integer bin offset d in [-36..+36] for BOTH normal (c=0) and mirrored/conjugated (c=1)
+ * spectrum using both the asymmetric DC hole and the 24 asymmetric continual pilots' symbol-to-symbol
+ * coherence (PDF Section 6). Wide range covers Sparrow2's +500 kHz X.5 MHz LO grid (d ~ -19 at 27M, -30 at 17M) plus CFO.
+ * It runs every 3.9 ms while a signal is there that does not lock, when the tracker is behind as it is (12 % of the
+ * blocks dropped, logs of 2026-12-19). So each bin's coherence is worked out once, and the occupied carriers, all of
+ * -444..444 but the hole and its middle, are the band's running sum less those 12. */
+static void acq_offset(const double *pow_bins, const double *coh_r, const double *coh_i,
+                       int *out_d, int *out_conj, double *out_hr, double *out_pil) {
+    enum { EDGE = OFDM_EQ_NB / 2, REACH = 36 };
+    double coh[OFDM_N], run[OFDM_N + 1], best_score = -1e300;
+    run[0] = 0.0;
+    for (int n = 0; n < OFDM_N; n++) {
+        coh[n] = sqrt(coh_r[n] * coh_r[n] + coh_i[n] * coh_i[n]) / (pow_bins[n] + 1e-30);
+        run[n + 1] = run[n] + pow_bins[(n + OFDM_N / 2) & (OFDM_N - 1)];        /* from the lowest frequency up */
+    }
+    for (int c = 0; c < 2; c++) {
+        for (int d = -REACH; d <= REACH; d++) {
+            const int mid = c ? d - 1 : d + 1;                                  /* where carrier 0 lands */
+            const int lo = mid - EDGE + OFDM_N / 2, hi = mid + EDGE + OFDM_N / 2;       /* 31 .. 993: inside run[] */
+            double h = 0.0, pc = 0.0;
+            for (int i = 0; i < g_lay.n_hole; i++)
+                h += pow_bins[(c ? mid - g_lay.hole[i] : mid + g_lay.hole[i]) & (OFDM_N - 1)];
+            double o = run[hi + 1] - run[lo] - h - pow_bins[mid & (OFDM_N - 1)];
+            for (int i = 0; i < 24; i++)
+                pc += coh[(c ? mid - OFDM_PILOTS[i] : mid + OFDM_PILOTS[i]) & (OFDM_N - 1)];
+            o /= g_lay.n_occupied;
+            h /= g_lay.n_hole;
+            pc /= 24.0;
+            const double hr = h / (o + 1e-30), score = pc + 0.5 * (1.0 - hr);
+            if (score > best_score) {
+                best_score = score; *out_d = d; *out_conj = c; *out_hr = hr; *out_pil = pc;
+            }
+        }
+    }
+}
 
 static int fe_acquire(ofdm_frontend_t *fe) {
     uint64_t need = (uint64_t)ACQ_SYMS * OFDM_T + OFDM_N + OFDM_CP;
@@ -1456,40 +1578,15 @@ static int fe_acquire(ofdm_frontend_t *fe) {
     fe->cfo = cfo_before;
     fe->conj = conj_before;
 
-    /* Search integer bin offset d in [-36..+36] for BOTH normal (c=0) and mirrored/conjugated (c=1)
-     * spectrum using both the asymmetric DC hole and the 24 asymmetric continual pilots' symbol-to-symbol
-     * coherence (PDF Section 6). Wide range covers Sparrow2's +500 kHz X.5 MHz LO grid (d ~ -19 at 27M, -30 at 17M) plus CFO. */
     int best_d = 0, best_conj = 0;
-    double best_score = -1e300, best_hr = 1.0, best_pil = 0.0;
-    for (int c = 0; c < 2; c++) {
-        for (int d = -36; d <= 36; d++) {
-            double o = 0.0, h = 0.0, pc = 0.0;
-            for (int i = 0; i < g_lay.n_occupied; i++) {
-                int idx = c ? (-(g_lay.occupied[i] + 1) + d) : (g_lay.occupied[i] + 1 + d);
-                o += fe->pow_bins[idx & (OFDM_N - 1)];
-            }
-            for (int i = 0; i < g_lay.n_hole; i++) {
-                int idx = c ? (-(g_lay.hole[i] + 1) + d) : (g_lay.hole[i] + 1 + d);
-                h += fe->pow_bins[idx & (OFDM_N - 1)];
-            }
-            for (int i = 0; i < 24; i++) {
-                int idx = (c ? (-(OFDM_PILOTS[i] + 1) + d) : (OFDM_PILOTS[i] + 1 + d)) & (OFDM_N - 1);
-                pc += hypot(coh_r[idx], coh_i[idx]) / (fe->pow_bins[idx] + 1e-30);
-            }
-            o /= g_lay.n_occupied;
-            h /= g_lay.n_hole;
-            pc /= 24.0;
-            double hr = h / (o + 1e-30);
-            double score = pc + 0.5 * (1.0 - hr);
-            if (score > best_score) {
-                best_score = score; best_d = d; best_conj = c; best_hr = hr; best_pil = pc;
-            }
-        }
-    }
+    double best_hr = 1.0, best_pil = 0.0;
+    acq_offset(fe->pow_bins, coh_r, coh_i, &best_d, &best_conj, &best_hr, &best_pil);
     fe->acq_hole = (float)best_hr;
     fe->acq_pil  = (float)best_pil;
     fe->acq_d    = best_d;
-    if (!(best_hr < 0.25 || (best_pil >= 0.45 && best_hr < 0.45))) {
+    /* The pilots decide: true locks of the flights of 2026-12-19 had 0.64 and more, false ones (mirrored, d -20 or -36,
+     * the hole often good enough) 0.46 and less, and a false one held noise on the display for up to 10 s. */
+    if (best_pil < 0.55) {
         fe->acq_from += (uint64_t)(ACQ_SYMS / 2) * OFDM_T;
         return 0;
     }
@@ -1501,6 +1598,8 @@ static int fe_acquire(ofdm_frontend_t *fe) {
     fe->nco_at = (double)a;
     fe->nco_phase = 0.0;
     fe_fresh_symbols(fe);
+    fe->coast = fe->gone = fe->good_run = 0;
+    fe->lock_frames = fe->seen_frames;
     fe->noise = -1.0f;
     fe->lock_moves = fe->moves;
     eq_reset(fe, 1, 0, 0);
@@ -1554,7 +1653,7 @@ OFDM_FP16 static float eq_pass1_f16(const float16_t *restrict br, const float16_
 OFDM_FP16 static void eq_pass2_f16(const float16_t *restrict eq_r, const float16_t *restrict eq_i,
                                   const uint16_t *restrict data_m,
                                   int j0, int j1, float k, int calc_err, uint8_t *restrict qc,
-                                  const float16_t *restrict worse, float doubt,
+                                  const float16_t *restrict worse, float doubt, int levels,
                                   float *out_inner, float *out_axes, float *out_err) {
     const float16x8_t K = vdupq_n_f16((float16_t)k), P = vdupq_n_f16((float16_t)0.67f);
     const float16x8_t N = vdupq_n_f16((float16_t)-0.67f), Z = vdupq_n_f16((float16_t)0.0f);
@@ -1569,7 +1668,7 @@ OFDM_FP16 static void eq_pass2_f16(const float16_t *restrict eq_r, const float16
 #define EQ_DOUBT(C, AR, AI, LV, AT, PP, T) do { if (doubt > 0.0f) { \
         const float16x8_t t_ = vmulq_f16(vld1q_f16(worse + (AT) - B0), (T)); \
         (C) = vorrq_u16((C), vandq_u16(vcltq_f16((LV), t_), DS)); \
-        (C) = vorrq_u16((C), vandq_u16(vcltq_f16(vminq_f16(vabdq_f16((AR), (PP)), vabdq_f16((AI), (PP))), vaddq_f16(t_, t_)), DL)); } } while (0)
+        if (levels) (C) = vorrq_u16((C), vandq_u16(vcltq_f16(vminq_f16(vabdq_f16((AR), (PP)), vabdq_f16((AI), (PP))), vaddq_f16(t_, t_)), DL)); } } while (0)
     if (calc_err) {
         const float16x8_t T = vdupq_n_f16((float16_t)doubt);
         for (; j + 16 <= j1; j += 16) {
@@ -1695,7 +1794,7 @@ OFDM_FP16 static void eq_pass2_f16(const float16_t *restrict eq_r, const float16
                   | (((im <= -0.67f) | (im > 0.67f)) << 3));
         if (doubt > 0.0f) {
             const float tj = doubt * (float)worse[j - B0], lr = fabsf(ar - 0.67f), li = fabsf(ai - 0.67f);
-            qc[j] |= (uint8_t)((lo_v < tj ? OFDM_DOUBT_SIGN : 0) | ((lr < li ? lr : li) < 2.0f * tj ? OFDM_DOUBT_LEVEL : 0));
+            qc[j] |= (uint8_t)((lo_v < tj ? OFDM_DOUBT_SIGN : 0) | (levels && (lr < li ? lr : li) < 2.0f * tj ? OFDM_DOUBT_LEVEL : 0));
         }
     }
     *out_inner += innerf; *out_axes += axesf;
@@ -1771,17 +1870,66 @@ static void fe_doubts(ofdm_frontend_t *fe, const equalized_t *e) {
 }
 #endif
 
+/* The squared correlations of the symbol in eq_r/eq_i (fe->eq), whose mean power is pw, with the two sequences, each
+ * from 0 to 1; whatever the symbol's phase is taken for. From every other 64 carriers: half the time for 3 of some 25 dB */
+#if defined(__aarch64__)
+OFDM_FP16 static void fe_seq(const ofdm_frontend_t *fe, float pw, float out[2]) {
+    float32x4_t s[4] = { vdupq_n_f32(0.0f), vdupq_n_f32(0.0f), vdupq_n_f32(0.0f), vdupq_n_f32(0.0f) };
+    const uint16_t *const zr = (const uint16_t *)&fe->eq_r[B0], *const zi = (const uint16_t *)&fe->eq_i[B0];
+    for (int jb = 0; jb + 8 <= OFDM_EQ_NB; jb += 128) {
+        const int je = jb + 64;
+        float16x8_t a0 = vdupq_n_f16((float16_t)0.0f), a1 = a0, a2 = a0, a3 = a0;
+        for (int j = jb; j + 8 <= je; j += 8) {
+            const uint16x8_t m = vld1q_u16(&fe->eq_data_m[j]), g0 = vld1q_u16(&g_lay.seq_sg[0][j]), g1 = vld1q_u16(&g_lay.seq_sg[1][j]);
+            const uint16x8_t r = vandq_u16(vld1q_u16(zr + j), m), q = vandq_u16(vld1q_u16(zi + j), m);
+            a0 = vaddq_f16(a0, vreinterpretq_f16_u16(veorq_u16(r, g0)));
+            a1 = vaddq_f16(a1, vreinterpretq_f16_u16(veorq_u16(q, g0)));
+            a2 = vaddq_f16(a2, vreinterpretq_f16_u16(veorq_u16(r, g1)));
+            a3 = vaddq_f16(a3, vreinterpretq_f16_u16(veorq_u16(q, g1)));
+        }
+        s[0] = vaddq_f32(s[0], vaddq_f32(vcvt_f32_f16(vget_low_f16(a0)), vcvt_f32_f16(vget_high_f16(a0))));
+        s[1] = vaddq_f32(s[1], vaddq_f32(vcvt_f32_f16(vget_low_f16(a1)), vcvt_f32_f16(vget_high_f16(a1))));
+        s[2] = vaddq_f32(s[2], vaddq_f32(vcvt_f32_f16(vget_low_f16(a2)), vcvt_f32_f16(vget_high_f16(a2))));
+        s[3] = vaddq_f32(s[3], vaddq_f32(vcvt_f32_f16(vget_low_f16(a3)), vcvt_f32_f16(vget_high_f16(a3))));
+    }
+    const float n = 0.5f * fe->eq_n_all, k = 1.0f / (n * n * pw + 1e-30f);
+    for (int q = 0; q < 2; q++) {
+        const float r = vaddvq_f32(s[2 * q]), i = vaddvq_f32(s[2 * q + 1]);
+        out[q] = (r * r + i * i) * k;
+    }
+}
+#else
+static void fe_seq(const ofdm_frontend_t *fe, float pw, float out[2]) {
+    for (int q = 0; q < 2; q++) {
+        float r = 0.0f, i = 0.0f;
+        for (int j = 0; j < OFDM_EQ_NB; j++) {
+            if (j & 64) continue;
+            const float w = (SEQ_NEG[q][j >> 5] >> (j & 31)) & 1u ? -fe->eq_data_w[j] : fe->eq_data_w[j];
+            r += w * fe->eq[B0 + j].re; i += w * fe->eq[B0 + j].im;
+        }
+        out[q] = (r * r + i * i) / (0.25f * fe->eq_n_all * fe->eq_n_all * pw + 1e-30f);
+    }
+}
+#endif
+
+/* (with few carriers left beside the notches chance alone comes higher: never over once in e^18 symbols) */
+static inline int seq_match(const ofdm_frontend_t *fe, float v) {
+    return v >= SEQ_MATCH && v * fe->eq_n_all >= 36.0f;
+}
+
 static equalized_t fe_equalize_symbol(ofdm_frontend_t *fe, uint64_t s, const eq_in_t *then,
                                       const float *h2r, const float *h2i, const float *cnt, float dc, int calc_err) {
     /* the doubts follow the channel's notches, so they need the carriers' weights more often */
-    const int weigh = !fe->gain_ok || (s % (fe->doubt ? GAIN_EVERY : WEIGH_EVERY) == 0), fresh = weigh || (s % GAIN_EVERY == 0);
+    const uint64_t came = s + (uint64_t)fe->look + 1u;      /* (symbols in the sums: whole blocks of the pilots' when fresh) */
+    const int weigh = !fe->gain_ok || (came % (fe->doubt == 1 ? 8 : WEIGH_EVERY) == 0), fresh = weigh || (came % GAIN_EVERY == 0);
     fe->gain_ok = 1;
     if (fresh) {
         float pr[24], pi[24];
         const float inv_n = 1.0f / (float)(fe->eq_sym_in < (uint64_t)fe->avg ? fe->eq_sym_in : (uint64_t)fe->avg);     /* (only its size is off within a block) */
         for (int i = 0; i < 24; i++) { pr[i] = fe->pil_sum_r[i] * inv_n; pi[i] = fe->pil_sum_i[i] * inv_n; }
-        ofdm_channel_gain(h2r, h2i, cnt, pr, pi, weigh || s % SIGN_EVERY == 0, dc, fe->band, fe->noise,
-                         fe->g_amp, fe->g_ur, fe->g_ui, fe->g_re, fe->g_im, weigh ? fe->g_a2 : NULL);
+        const float late = ofdm_channel_gain(h2r, h2i, cnt, pr, pi, weigh || came % SIGN_EVERY == 0, &fe->turn_sure, dc, fe->noise,
+                                             fe->g_amp, fe->g_ur, fe->g_ui, fe->g_re, fe->g_im, weigh ? fe->g_a2 : NULL);
+        __atomic_store_n(&fe->late_q8, (int32_t)(late * 256.0f), __ATOMIC_RELAXED);
         float p = 0.0f;
         for (int n = 0; n < 112; n++) p += fe->g_amp[n] * fe->g_amp[n];
         p /= 112.0f;
@@ -1827,16 +1975,6 @@ static equalized_t fe_equalize_symbol(ofdm_frontend_t *fe, uint64_t s, const eq_
         fe->eq_n_all   = na;
         for (int i = 0; i < 24; i++) fe->pil_w[i] = fe->g_a2[g_lay.pil[i] - B0] * (float)OFDM_PILOT_SIGNS[i];
         }
-        for (j = 0; j + 8 <= OFDM_EQ_NB; j += 8) {
-            vst1q_f16(&fe->g_re_h[j], vcombine_f16(vcvt_f16_f32(vld1q_f32(&fe->g_re[j])),
-                                                   vcvt_f16_f32(vld1q_f32(&fe->g_re[j + 4]))));
-            vst1q_f16(&fe->g_im_h[j], vcombine_f16(vcvt_f16_f32(vld1q_f32(&fe->g_im[j])),
-                                                   vcvt_f16_f32(vld1q_f32(&fe->g_im[j + 4]))));
-        }
-        for (; j < OFDM_EQ_NB; j++) {
-            fe->g_re_h[j] = (float16_t)fe->g_re[j];
-            fe->g_im_h[j] = (float16_t)fe->g_im[j];
-        }
 #else
         if (weigh) {
         float ns = 0.0f, na = 0.0f;
@@ -1867,7 +2005,7 @@ static equalized_t fe_equalize_symbol(ofdm_frontend_t *fe, uint64_t s, const eq_
 
     float pw = 0.0f;
 #if defined(__aarch64__)
-    pw = eq_pass1_f16(then->br, then->bi, fe->g_re_h, fe->g_im_h, fe->eq_scale_m, &fe->eq_r[B0], &fe->eq_i[B0]);
+    pw = eq_pass1_f16(then->br, then->bi, fe->g_re, fe->g_im, fe->eq_scale_m, &fe->eq_r[B0], &fe->eq_i[B0]);
 #else
     const float *x = (const float *)then->band;
     float *o = (float *)&fe->eq[B0];
@@ -1881,14 +2019,17 @@ static equalized_t fe_equalize_symbol(ofdm_frontend_t *fe, uint64_t s, const eq_
     }
 #endif
 
-    int dl_n = (-12 + 444) / 8;
-    float inv_dl = 1.0f / (fe->g_amp[dl_n] + 1e-30f);
-    float hr = fe->g_ur[dl_n] * inv_dl, hi = -fe->g_ui[dl_n] * inv_dl;
+    /* the data link's carriers, each weighed by its channel's power (against the slow mean): its Viterbi decoder then
+     * goes by the symbols and carriers that came in well and takes a notch's noise for what it is worth */
     ofdm_cf_t dl[3];
     for (int i = 0; i < 3; i++) {
-        ofdm_cf_t v = in_band_at(then, BIN(-9 - i) - B0);
-        dl[i].re = v.re * hr - v.im * hi;
-        dl[i].im = v.re * hi + v.im * hr;
+        const int at = BIN(-9 - i) - B0;
+        const ofdm_cf_t v = in_band_at(then, at);
+        const float hr = (float)fe->g_re[at], hi = (float)fe->g_im[at];
+        float w = 1.0f / ((hr * hr + hi * hi) * fe->signal + 1e-6f);
+        if (w > 8.0f) w = 8.0f;
+        dl[i].re = (v.re * hr - v.im * hi) * w;
+        dl[i].im = (v.re * hi + v.im * hr) * w;
     }
 
     pw /= fe->eq_n_scale;
@@ -1923,7 +2064,7 @@ static equalized_t fe_equalize_symbol(ofdm_frontend_t *fe, uint64_t s, const eq_
         float k = sc[half];
         int j0 = half ? MID_BIN : B0, j1 = half ? END_BIN : MID_BIN;
 #if defined(__aarch64__)
-        eq_pass2_f16(fe->eq_r, fe->eq_i, fe->eq_data_m, j0, j1, k, calc_err, fe->eq_qcode, fe->eq_worse, doubt, &innerf, &axesf, &err);
+        eq_pass2_f16(fe->eq_r, fe->eq_i, fe->eq_data_m, j0, j1, k, calc_err, fe->eq_qcode, fe->eq_worse, doubt, fe->doubt != 2, &innerf, &axesf, &err);
 #else
         (void)calc_err;
         const float *z = (const float *)fe->eq;
@@ -1948,7 +2089,8 @@ static equalized_t fe_equalize_symbol(ofdm_frontend_t *fe, uint64_t s, const eq_
         const float ev = err / (nf + 1e-30f);
         fe->doubt_ev = ev > 0.02f ? ev * (1.0f + 11.0f * (ev - 0.02f)) : ev;
     }
-    equalized_t res = { { sc[0], sc[1] }, err, { innerf / nf, 2.0f * axesf / nf - 1.0f }, t_own };
+    equalized_t res = { { sc[0], sc[1] }, err, { innerf / nf, 2.0f * axesf / nf - 1.0f }, { 0.0f, 0.0f }, t_own };
+    if (fe->seq_on && res.shares.axes > SEQ_AXES) fe_seq(fe, pw, res.seq);
     return res;
 }
 
@@ -2044,8 +2186,10 @@ static void fe_take_cells(ofdm_frontend_t *fe, int ph) {
  * symbol: coloured noise from there down. */
 static int fe_takes(ofdm_frontend_t *fe, uint64_t s, int k, int ph, const equalized_t *e, place_t at) {
     /* (Guessing which symbol carries no cells from its loudness and points worked on a simulated transmitter and broke
-     * every picture of a real one.) */
+     * every picture of a real one: an Air65's, recorded 2026-12-19.) */
     (void)k; (void)ph;
+    /* (points clearly on the axes are no cells either, whatever their signs: the sequences are known from one transmitter) */
+    if (fe->seq_left > 0) return !seq_match(fe, e->seq[SEQ_FILL]) && e->shares.axes <= 0.7f;
     return sk_picture_cells(&fe->kinds, s, e->shares, at, fe_own_share, &(own_arg_t){ fe, e });
 }
 
@@ -2054,8 +2198,12 @@ static void fe_start_frame(ofdm_frontend_t *fe, uint64_t s, int picture) {
     const ofdm_mode_t *m = vm_mode(&fe->vtx_mode);
     int le = m->long_every, cyc = ofdm_mode_cycle(m);
     uint64_t start = s >= 15 ? s - 15 : 0;
+    int seen = (fe->special_run == 13 && s >= 15), sync = 0;
+    if (fe->seq_left > 0) {       /* 12 symbols after the sync, however many of those were read */
+        sync = s >= 15 && fe->sync_at == s - 11u;
+        seen = sync;
+    }
     uint64_t gap = fe->have_start ? start - fe->frame_start : 0;
-    int seen = (fe->special_run == 13 && s >= 15);
     int long_hdr = (fe->vtx_mode.said == m && m->picture_from > MR_SHORT_TO);
     uint64_t own_span = long_hdr ? (uint64_t)(m->frame - (m->picture_from - 16)) : (uint64_t)OFDM_HEADER_SPAN;
     if (seen && fe->have_start && gap < own_span) {
@@ -2064,7 +2212,7 @@ static void fe_start_frame(ofdm_frontend_t *fe, uint64_t s, int picture) {
     }
     int fits = whole_frames_band(gap, fe->band);
     int moved = 0;
-    if (seen && fe->rhythm && !fits && gap < 64ULL * (uint64_t)cyc) {
+    if (seen && !sync && fe->rhythm && !fits && gap < 64ULL * (uint64_t)cyc) {
         if (late_header(m, gap)) {
             seen = 0;
         } else {
@@ -2089,7 +2237,7 @@ static void fe_start_frame(ofdm_frontend_t *fe, uint64_t s, int picture) {
     }
     fe->have_odd = 0;
     if (!due) fe->rhythm = fits || moved;
-    fe->fly = due ? fe->fly + 1 : 0;
+    fe->fly = !due ? 0 : fe->away >= AWAY_SYMS ? fe->fly : fe->fly + 1;     /* (the tracker limits a fade) */
     fe->frame_sched = due;
     fe->frame_syms = fe->frame_bad = fe->frame_noise = 0;
     fe->picture.run = 0;
@@ -2148,7 +2296,12 @@ static void fe_equalize_in(ofdm_frontend_t *fe, uint64_t slot) {
             fe->h2_cnt[n]--;
         }
     }
-    const int ask = (sym_in < 64u || sym_in % 32u == 0u);
+    /* a gap of nearly whole symbols leaves the window in place but the pilots' place in the cycle wrong: the votes took
+     * 1100 symbols (2.6 pictures, all garbage) to change. While the points cannot be read, every third symbol votes, and
+     * the votes are forgotten in a few. */
+    const int stuck = fe->seq_on && fe->unread >= UNREAD_LIM;
+    const int ask = (sym_in < 64u || sym_in % 32u == 0u || (stuck && sym_in % 3u == 0u));
+    float next = 0.0f;
     int meas = 0;
     float best = -1.0f;
     for (int b = 0; ask && b < 4; b++) {
@@ -2158,11 +2311,11 @@ static void fe_equalize_in(ofdm_frontend_t *fe, uint64_t slot) {
             pw[n] = v.re * v.re + v.im * v.im;
         }
         const float med = select_kth(pw, 28, 13) + select_kth(pw, 28, 14);
-        if (med > best) { best = med; meas = b; }
+        if (med > best) { next = best; best = med; meas = b; } else if (med > next) next = med;
     }
     const int off = (int)(((uint64_t)meas + sym_in) % 4u);
-    if (in->good && ask)
-        for (int o = 0; o < 4; o++) fe->ph_votes[o] = fe->ph_votes[o] * 0.98f + (o == off ? 1.0f : 0.0f);
+    if (in->good && ask && (!stuck || best > STUCK_SURE * next))        /* (in a fade they say nothing) */
+        for (int o = 0; o < 4; o++) fe->ph_votes[o] = fe->ph_votes[o] * (stuck ? 0.75f : 0.98f) + (o == off ? 1.0f : 0.0f);
     int best_off = 0;
     for (int o = 1; o < 4; o++) if (fe->ph_votes[o] > fe->ph_votes[best_off]) best_off = o;
     const int ph_cur = (((best_off - (int)(sym_in % 4u)) % 4) + 4) % 4;
@@ -2226,7 +2379,7 @@ static void fe_equalize_in(ofdm_frontend_t *fe, uint64_t slot) {
 #endif
     }
 
-    if (!fe->gain_ok || (s % GAIN_EVERY == 0)) {
+    if (!fe->gain_ok || ((sym_in + 1u) % GAIN_EVERY == 0)) {
         memcpy(fe->eq_h2r, fe->h2_sum_r, sizeof fe->eq_h2r);
         memcpy(fe->eq_h2i, fe->h2_sum_i, sizeof fe->eq_h2i);
         for (int n = 0; n < OFDM_EQ_NC; n++) fe->eq_cnt[n] = (float)fe->h2_cnt[n];
@@ -2243,7 +2396,19 @@ static void fe_equalize_in(ofdm_frontend_t *fe, uint64_t slot) {
         if (fe->read_run == UNREAD_LIM) { __atomic_store_n(&fe->moves_read, fe->eq_move, __ATOMIC_RELAXED); fe->eq_move = 0; }
     }
 
+    fe->away = then->good ? 0 : fe->away + 1;
     int picture = sk_picture(&fe->kinds, s, e.shares);
+    if (fe->seq_on) {
+        const int fill = seq_match(fe, e.seq[SEQ_FILL]), sync = seq_match(fe, e.seq[SEQ_SYNC]);
+        fe->seq_run = fill ? fe->seq_run + 1 : 0;
+        if (sync) fe->sync_at = s + 1u;
+        if (fe->seq_run == 12 && fe->sync_at == s - 11u) fe->seq_left = SEQ_KEEP;
+        else if (fe->seq_left > 0) fe->seq_left--;
+        /* symbols of the header's kind beyond doubt that are neither: another transmitter */
+        fe->seq_not = (e.shares.axes > 0.7f && !fill && !sync) ? fe->seq_not + 1 : 0;
+        if (fe->seq_not >= 4) fe->seq_left = 0;
+        if (fe->seq_left > 0) picture = !(fill || sync);
+    }
     if (picture && calc_err) {
         double err = (double)e.err / (double)fe->eq_n_all;
         const double div = all_err ? 256.0 : 64.0;
@@ -2260,7 +2425,7 @@ static void fe_equalize_in(ofdm_frontend_t *fe, uint64_t slot) {
     if (fe->in_frame && s >= fe->frame_start + (uint64_t)m->picture_from) {
         int noise = e.shares.inner > SK_NOISE;
         fe->frame_syms++;
-        if (fe->frame_sched && e.err > BAD_SYM * fe->eq_n_all) fe->frame_bad++;
+        if (fe->frame_sched && ((fe->seq_left > 0 && !then->good) || e.err > (fe->seq_left > 0 ? BAD_SEQ : BAD_SYM) * fe->eq_n_all)) fe->frame_bad++;
         if (noise) fe->frame_noise++;
         ps_symbol(&fe->picture, (int)(s - fe->frame_start), picture, sk_quiet(&fe->kinds));
         place_t at = (fe->picture.run < 3) ? PLACE_BEFORE
@@ -2272,7 +2437,7 @@ static void fe_equalize_in(ofdm_frontend_t *fe, uint64_t slot) {
             fe_take_cells(fe, ph);
         }
 
-        if (fe->on_row && !is_undecoded_mode(&fe->dl.osd)) {
+        if (fe->on_row && !is_undecoded_mode(&fe->dl.osd) && !(fe->frame_sched && fe->away >= AWAY_SYMS)) {
             const size_t rc = ofdm_mode_row_cells(m);
             while (fe->rows_emitted < m->rows && fe->n_cells >= (size_t)(fe->rows_emitted + 1) * rc) {
                 fe->on_row(fe->row_ctx, fe->rows_emitted, fe->cells + (size_t)fe->rows_emitted * rc, rc, m);
@@ -2335,7 +2500,7 @@ static void fe_pilot_turn(const float *restrict zr, const float *restrict zi, co
 }
 
 static float fe_pilot_fit(const float *restrict vr, const float *restrict vi, const float *restrict pr,
-                          const float *restrict pi, float wph, double *c_out, double *g_out) {
+                          const float *restrict pi, float wph, double *c_out, double *g_out, float *amp) {
     const float *restrict k = g_lay.pil_k;
     float xr[24], xi[24], zr[24], zi[24], m[24], yr[24], yi[24];
     float s0r = 0.0f, s0i = 0.0f, w = 0.0f, wk = 0.0f, wkk = 0.0f;
@@ -2383,7 +2548,12 @@ static float fe_pilot_fit(const float *restrict vr, const float *restrict vi, co
     g += (qk * w - si * wk) * inv;
     *c_out = (double)wrap_fast(c);
     *g_out = (double)g;
-    return sqrtf(sr * sr + si * si) / (w + 1e-30f);
+    /* and the symbol's strength in terms of the mean's, from what agrees with it */
+    float pp = 0.0f;
+    for (int i = 0; i < 24; i++) pp += pr[i] * pr[i] + pi[i] * pi[i];
+    const float a = sqrtf(sr * sr + si * si);
+    *amp = a / (pp + 1e-30f);
+    return a / (w + 1e-30f);
 }
 
 static void fe_track(ofdm_frontend_t *fe) {
@@ -2419,14 +2589,20 @@ static void fe_track(ofdm_frontend_t *fe) {
             fe->have_ref = 1;
         }
         double c, g;
-        const float coherence = fe_pilot_fit(vr, vi, fe->pref_r, fe->pref_i, (float)wph, &c, &g);
+        float amp;
+        const float coherence = fe_pilot_fit(vr, vi, fe->pref_r, fe->pref_i, (float)wph, &c, &g, &amp);
 
         /* a symbol does not move by more than a few samples from one to the next: after a gap in the samples the pilots
          * can agree with a window far off (seen: 29 samples late for good, 7 dB worse), and the prefix must be asked */
-        int good = (coherence >= 0.5f && fabs(g) * OFDM_N / (2.0 * M_PI) < MOVE_MAX), was_good = (fe->bad == 0);
+        int good = (coherence >= 0.5f && amp >= HERE_AMP && fabs(g) * OFDM_N / (2.0 * M_PI) < MOVE_MAX), was_good = (fe->bad == 0);
         fe->bad = good ? 0 : fe->bad + 1;
+        fe->good_run = good ? fe->good_run + 1 : 0;
+        fe->gone = fe->good_run >= BACK_SYMS ? 0 : fe->gone + 1;
+        /* in a fade noise that agrees for a symbol must not move the loops: it took the window 30 samples off in 50 ms */
+        if (fe->coast && fe->gone) good = 0;
+        const int absent = fe->coast ? fe->gone : fe->bad;
         uint32_t asks = __atomic_load_n(&fe->prefix_asks, __ATOMIC_RELAXED);
-        int pilots_ask = (fe->bad >= 8 && fe->bad % 64 == 8);
+        int pilots_ask = (absent >= 8 && absent % 64 == 8);
         int eq_asks = (asks != fe->asks_seen && fe->sym_in >= 8);
         fe->asks_seen = asks;
         if (pilots_ask || eq_asks) {
@@ -2434,7 +2610,15 @@ static void fe_track(ofdm_frontend_t *fe) {
             uint64_t base = fe->sym_t >= 8.0 * OFDM_T ? (uint64_t)fe->sym_t - 8u * OFDM_T : 0u;
             if (fe_cp_start(fe, base, 8, &at, &bwr, &bwi, NULL)) {
                 int move = (at <= OFDM_T / 2) ? at : (at - OFDM_T);
-                if (abs(move) > (pilots_ask ? 8 : OFDM_CP)) {
+                const int lim = absent > 8 ? 8 : 20;
+                if (pilots_ask && fe->coast && abs(move) > lim && abs(move) <= COAST_MOVE) {
+                    fe->sym_t += (double)move;
+                    fe->have_ref = 0;
+                    continue;
+                }
+                /* at first only what is more than an echo's delay: in a short fade of the direct path the prefix lies where the
+                 * echoes do, and the move cost the picture. Symbols that did come in off stay bad and ask again. */
+                if (abs(move) > (pilots_ask ? lim : OFDM_CP)) {
                     const uint32_t mr = __atomic_load_n(&fe->moves_read, __ATOMIC_RELAXED);
                     uint32_t ref_m = fe->lock_moves > mr ? fe->lock_moves : mr;
                     if (fe->moves - ref_m < MOVES_UNREAD) {
@@ -2449,10 +2633,13 @@ static void fe_track(ofdm_frontend_t *fe) {
                 if (pilots_ask) fe->have_ref = 0;
             }
         }
-        if (fe->bad >= HOLD_SYMS) { fe_unlock(fe); break; }
+        if (fe->coast ? fe->gone >= COAST_SYMS : fe->bad >= HOLD_SYMS) { fe_unlock(fe); break; }
 
-        const double B = wph - g;
-        const double A = -wph * (OFDM_N / 2) - c - g * CARRIER(0);
+        /* the symbols are turned as if they came a little off, the reference follows them and the loop it */
+        double home = -HOME_K / 256.0 * (double)__atomic_load_n(&fe->late_q8, __ATOMIC_RELAXED);
+        home = (home > HOME_MAX ? HOME_MAX : home < -HOME_MAX ? -HOME_MAX : home) * (2.0 * M_PI / OFDM_N);
+        const double B = wph - g - home;
+        const double A = -wph * (OFDM_N / 2) - c - (g + home) * CARRIER(0);
         if (good) {
 #if defined(__aarch64__)
             const float32x4_t alpha = vdupq_n_f32(PREF_ALPHA);
@@ -2504,7 +2691,9 @@ static void fe_track(ofdm_frontend_t *fe) {
         if (frames != fe->seen_frames) {
             fe->seen_frames = frames;
             fe->last_frame_sym = out ? out - 1u : 0u;
+            if (frames - fe->lock_frames >= COAST_FRAMES) fe->coast = 1;
         }
+        if (fe->coast && fe->gone) fe->last_frame_sym++;      /* (the wait for a picture stands still meanwhile) */
         if (out > fe->last_frame_sym + NO_FRAME_SYM) {
             fe_unlock(fe);
             break;
@@ -2515,6 +2704,7 @@ static void fe_track(ofdm_frontend_t *fe) {
 ofdm_frontend_t *ofdm_frontend_create(uint32_t in_hz, double offset_hz, int avg_cycles, ofdm_band_t band) {
     layout_init();
     ofdm_fft_init();
+    ofdm_channel_init();
     void *mem = NULL;
     if (posix_memalign(&mem, 64, sizeof(ofdm_frontend_t)) != 0 || !mem) return NULL;
     ofdm_frontend_t *fe = (ofdm_frontend_t *)mem;
@@ -2527,9 +2717,14 @@ ofdm_frontend_t *ofdm_frontend_create(uint32_t in_hz, double offset_hz, int avg_
     fe->fs = (double)ofdm_band_msps(band) * 1e6;
     fe->sp = fe->fs / OFDM_N;
     fe->offset_hz = offset_hz;
-    fe->avg = 4 * (avg_cycles < 1 ? 1 : avg_cycles);
-    fe->look = fe->avg / 2 - 1;
+    fe->avg = 4 * avg_cycles < AVG_SYMS ? GAIN_EVERY * ((4 * avg_cycles + GAIN_EVERY - 1) / GAIN_EVERY) : AVG_SYMS;
+    if (fe->avg < GAIN_EVERY) fe->avg = GAIN_EVERY;
+    fe->look = (fe->avg + GAIN_EVERY) / 2 - 1;
     fe->evm_acc = -1.0;
+    {
+        const char *const e = getenv("OFDM_SEQ");
+        fe->seq_on = FE_SEQ && !(e && e[0] == '0');
+    }
     fe->kept.at = PS_NONE;
 
     if (ofdm_resampler_init(&fe->rs, in_hz, offset_hz, band) < 0) { free(fe); return NULL; }
@@ -2807,7 +3002,7 @@ void ofdm_frontend_set_doubt(ofdm_frontend_t *fe, int on) {
 }
 
 void ofdm_frontend_status(const ofdm_frontend_t *fe, ofdm_status_t *out) {
-    out->locked     = fe->locked;
+    out->locked     = fe->locked && (fe->coast ? fe->gone : fe->bad) < HOLD_SYMS;
     out->conj       = fe->conj;
     out->acq_d      = fe->acq_d;
     out->acq_cp     = fe->acq_cp;
