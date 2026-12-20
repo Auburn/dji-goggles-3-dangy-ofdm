@@ -41,6 +41,9 @@ This is a modified version of tinkerglass-mod-open-ofdm by earlynerd
 (https://github.com/earlynerd/tinkerglass-mod-open-ofdm), changed in December 2026: see "Changes in this
 version" in README.md and the git history.
 
+The E3T demodulator was written by yi5 / 0x796935 (https://github.com/0x796935). Most of the work that runs
+directly on the Sparrow2 radio chip is by earlynerd (https://github.com/earlynerd).
+
 Licensed under the GNU Affero General Public License v3.0 or later. See LICENSE.
 
 Not affiliated with, authorized, or endorsed by DJI or any commercial FPV video system manufacturer.
