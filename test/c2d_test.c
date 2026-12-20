@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* The 2D unit (view/c2d.c) and the picture in strips (view/picstream.h) with a library of our own in DJI's place: the same
  * picture as the processor's, with OSD; one that fails, does not answer, or is not there, at any strip: the processor goes on.
- *   cc -O2 -std=gnu11 -Iview -Igen -o t test/c2d_test.c view/ofdm_blocks.c view/ofdm_tables.c view/upscale.c -lm -lpthread */
+ *   cc -O2 -std=gnu11 -Iview -Igen -o t test/c2d_test.c view/ofdm_blocks.c view/ofdm_tables.c view/upscale.c view/ofdm_conceal.c -lm -lpthread */
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
