@@ -25,6 +25,7 @@
 #define cp_follow_shift   s2_cp_follow2_shift
 #define cp_follow_weights s2_cp_follow2_weights
 #define cp_follow_bank(t, seq, ...) s2_cp_follow2_bank((t), (seq), __VA_ARGS__)
+/* S2_CP_FOLLOW_EVERY2: weights from every 2nd bank instead of every 3rd ("Weights every 8 symbols") */
 #else
 #include "s2/s2_cp_follow.h"
 #define cp_follow_state   s2_cp_follow
@@ -81,6 +82,12 @@ static uint32_t             g_follow_head;      /* jobs put in */
 static uint32_t             g_follow_tail;      /* jobs taken out */
 static int32_t              g_follow_shift;     /* samples the FFT window moved since the last job */
 static uint32_t             g_follow_pub_seq;   /* request seen last when weights were published */
+#ifdef S2_CP_FOLLOW_EVERY2
+static uint32_t             g_follow_ready;     /* weights wait until a W_BUF is free */
+static uint32_t             g_follow_built_seq; /* bank of the newest weights */
+static int32_t              g_follow_bake_acc;  /* where the window was at that bank */
+static uint32_t             g_follow_cyc;       /* what they took so far */
+#endif
 
 /* CP-owned IPC ch 20 (L1C -> CP) descriptor & 1024 B ring in CP local DTCM (0x200xxxxx) */
 static struct s2_ipc_desc g_ch20_desc __attribute__((aligned(8)));
@@ -803,6 +810,10 @@ static void cp_mrc_poll_ingest(void *ctx)
         g_follow_tail       = g_follow_head;
         g_follow_shift      = 0;
         g_follow_pub_seq    = seq;
+#ifdef S2_CP_FOLLOW_EVERY2
+        g_follow_ready      = 0u;
+        g_follow_built_seq  = seq;
+#endif
     }
     /* While following, the shift waits with its bank (cp_follow_put), and the full build's history, which takes 0.3 ms
      * to turn, is not in use. Weights under way stay good: they are published with the place their bank was taken at. */
@@ -854,8 +865,50 @@ static void cp_mrc_poll_ingest(void *ctx)
     cm7_dsb();
 }
 
+#ifdef S2_CP_FOLLOW_EVERY2
+/*
+ * The other W_BUF is free once the AP has taken the last weights and the DSP has finished the bank that still read the
+ * ones before: two requests after they were published. Only writing has to wait for that, so the weights are worked out
+ * before, and there is time for new ones from every 2nd bank. If the CP falls behind, a bank is passed over.
+ */
+static void cp_follow_publish(void)
+{
+    if (!g_follow_ready || g_mrc_last_seq - g_follow_pub_seq < 2u) return;
+    const uint32_t t0        = cm7_cycles();
+    const uint32_t next_slot = (g_mrc_ctrl.w_gen == 0u) ? 0u : (g_mrc_ctrl.w_slot ^ 1u);
+    const uint32_t w_addr    = S2_DEM_SRAM_WBUF(next_slot);
+    g_mrc_abort_build       = 0u;
+    g_mrc_ctrl.active_build = 1u;
+    s2_cp_follow2_write(&g_follow, &g_mrc_eng, (int16_t *)(uintptr_t)w_addr, cp_mrc_poll_ingest, (void *)0);
+    g_mrc_ctrl.active_build = 0u;
+    g_follow_ready          = 0u;
+    if (g_mrc_abort_build) return;
+    cm7_dcache_clean_range(w_addr, 4u * 4096u);
+
+    g_mrc_ctrl.w_slot      = next_slot;
+    g_mrc_ctrl.w_g_baked   = g_mrc_eng.g_baked;
+    g_mrc_ctrl.w_bake_acc  = g_follow_bake_acc;
+    g_mrc_ctrl.w_sc_ratio  = g_mrc_eng.last_w_ratio;
+    g_mrc_ctrl.w_mean_last = g_mrc_eng.w_mean_last;
+    g_mrc_ctrl.w_agree_coh = g_mrc_eng.agree_coh;
+    g_mrc_ctrl.w_used_mask = g_mrc_eng.used_mask;
+    for (uint32_t a = 0u; a < S2_CP_MRC_MAX_ANTS; a++) g_mrc_ctrl.w_share[a] = g_mrc_eng.share[a];
+    const uint32_t cyc = g_follow_cyc + (cm7_cycles() - t0);
+    g_mrc_ctrl.last_build_cyc = cyc;
+    if (cyc > g_mrc_ctrl.max_build_cyc) g_mrc_ctrl.max_build_cyc = cyc;
+    g_mrc_ctrl.build_cnt      = g_mrc_ctrl.build_cnt + 1u;
+    g_follow_pub_seq          = g_mrc_last_seq;
+    cm7_dsb();
+    g_mrc_ctrl.w_gen          = g_mrc_ctrl.w_gen + 1u;
+    cm7_dsb();
+}
+#endif
+
 static void cp_follow_service(void)
 {
+#ifdef S2_CP_FOLLOW_EVERY2
+    cp_follow_publish();
+#endif
     while (g_follow_tail != g_follow_head) {
         struct cp_follow_job *j    = &g_follow_job[g_follow_tail & 1u];
         const uint32_t t0          = cm7_cycles();
@@ -877,6 +930,22 @@ static void cp_follow_service(void)
         for (uint32_t f = 0u; f < j->n_syms; f++) good += j->good[f] ? 1u : 0u;
         g_follow_tail = tail + 1u;
 
+#ifdef S2_CP_FOLLOW_EVERY2
+        cp_follow_publish();                                   /* those before come first */
+        if (!g_follow.on || good < 2u || g_follow_tail != g_follow_head || g_follow_ready ||
+            seq - g_follow_built_seq < 2u) return;             /* one bank a call: main() has to come round */
+        g_mrc_abort_build = 0u;
+        cp_follow_weights(&g_follow, &g_mrc_eng, avg_g, clip_mask, noise, (int16_t *)0, cp_mrc_poll_ingest, (void *)0);
+        if (g_mrc_abort_build) return;
+        g_follow_cyc       = cm7_cycles() - t0;
+        g_follow_bake_acc  = bake_acc;
+        g_follow_built_seq = seq;
+        g_follow_ready     = 1u;
+        cp_follow_publish();
+        return;
+    }
+}
+#else
         /*
          * The other W_BUF is free once the AP has taken the last weights and the DSP has finished the bank that still
          * read the ones before: two requests after they were published. Not from a bank that is already outdated.
@@ -911,6 +980,7 @@ static void cp_follow_service(void)
         cm7_dsb();
     }
 }
+#endif
 
 static void cp_mrc_service(void)
 {
