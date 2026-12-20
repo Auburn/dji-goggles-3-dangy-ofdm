@@ -77,6 +77,7 @@
 #include "ofdm_tables.h"
 #include "settings.h"
 #include "scan_pick.h"
+#include "dsp_watch.h"
 #include "../hook/dsp_offload.h"
 
 static volatile int g_stop = 0;
@@ -2498,6 +2499,11 @@ static int run_live_dsp(int freq_mhz, int band_sel, int use_nco, int gain_db, in
             static rl_t rl;                 /* stays empty with an image that says nothing (rxlog.h) */
             memset(&rl, 0, sizeof rl);
             int rl_odd = 0;
+            /* dsp_watch.h: our 4-antenna images only, not upstream's; OFDM_WATCHDOG=0 turns it off */
+            const char *wd_env = getenv("OFDM_WATCHDOG");
+            const int wd_on = ant_mode == 4 && !files->upstream && !(wd_env && wd_env[0] == '0');
+            dsp_watch_t wd;
+            dw_start(&wd, now_us());
 
             while (!g_stop) {
                 int delta = __atomic_exchange_n(&g_ch_delta, 0, __ATOMIC_RELAXED);
@@ -2547,10 +2553,17 @@ static int run_live_dsp(int freq_mhz, int band_sel, int use_nco, int gain_db, in
                     double err;
                     const int bad = ofdm_dsp_last(fe, &err);
                     rl_symbol(&rl, pkts[i].sym_idx, pkts[i].flags & S2_OFDM_SYM_FLAG_LOCK_RESET, bad, err);
+                    dw_sym(&wd, pkts[i].band_pwr, pkts[i].flags & S2_OFDM_SYM_FLAG_GOOD, err);
                 }
                 s2_radio_done();
 
                 const uint64_t now = now_us();
+                if (wd_on && dw_tick(&wd, now)) {
+                    fprintf(stderr, "open_ofdm: watchdog reacquire: strong band (%.1f dB) but %.0f %% of the symbols worse than -13 dB "
+                            "for %.2f s, starting the stream anew\n", wd.last_pwr_db, wd.last_bad, DW_SLICES * DW_SLICE_US * 1e-6);
+                    div_restart = 1;
+                    break;
+                }
                 uint32_t level = (last_bpwr > 1.0f) ? (uint32_t)sqrtf(last_bpwr) : 0u;    /* not the E3T engine's scale */
                 if (level > 2048u) level = 2048u;
                 ofdm_status_t st;
