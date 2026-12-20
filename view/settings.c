@@ -25,6 +25,8 @@ static const char *const CELLS[] = { "Off", "Both", "Lossless only", NULL };
 static const char *const C2D[] = { "Off", "4 strips", "9 strips", "15 strips", NULL };
 static const int C2D_STRIPS[] = { 0, 4, 9, 15 };
 static const char *const ASPECT[] = { "16:9 Fullscreen", "Native (1:1)", "Camera shape", NULL };
+static const char *const WEIGHTS[] = { "Off", "On", "Faster", "On + corrected", "Faster + corrected", "Steadier", "Steadier + corrected", NULL };
+static const char *const BROKEN[] = { "Show", "Soften", "Hide", "Soften + hide", NULL };
 
 void ofdm_settings_read(const char *path, ofdm_settings_t *s) {
     s->engine = OFDM_ENGINE_E3T;
@@ -63,6 +65,7 @@ void ofdm_settings_read(const char *path, ofdm_settings_t *s) {
     if (!f) return;
     s->read = 1;
     char line[128];
+    int weights = -1, broken = -1;
     while (fgets(line, sizeof line, f)) {
         line[strcspn(line, "\r\n")] = 0;
         char *v = strchr(line, '=');
@@ -98,8 +101,21 @@ void ofdm_settings_read(const char *path, ofdm_settings_t *s) {
         else if (!strcmp(line, "steady")) s->steady = on_flag(v, 0);
         else if (!strcmp(line, "follow_fix")) s->follow_fix = on_flag(v, 0);
         else if (!strcmp(line, "aspect")) s->aspect = choice(v, ASPECT, 0);
+        else if (!strcmp(line, "weights")) weights = choice(v, WEIGHTS, 0);
+        else if (!strcmp(line, "broken")) broken = choice(v, BROKEN, 0);
     }
     fclose(f);
+    /* The menu's two choices stand for the switches of before, which a file of before still sets */
+    if (weights >= 0) {
+        s->follow = weights >= 1 && weights <= 4;
+        s->follow_fast = weights == 2 || weights == 4;
+        s->follow_fix = weights == 3 || weights == 4 || weights == 6;
+        s->steady = weights >= 5;
+    }
+    if (broken >= 0) {
+        s->hide = broken == 1 || broken == 3;
+        s->conceal = broken >= 2;
+    }
 }
 
 int ofdm_engine_pick(int cli, int raw_bw, const ofdm_settings_t *s) {

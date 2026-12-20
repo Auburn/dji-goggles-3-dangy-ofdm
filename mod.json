@@ -71,40 +71,20 @@
       "live": true,
       "help": "Flown is the receiver with the most flights, the one of the first version. v3 has a new gain control, a surer lock and picture starts found deeper in noise. v4 also has a better channel estimation and holds its lock through a fade. v4 has flown only a few times, v3 not yet. A change tunes anew: the picture is gone for a second or two, so change it on the ground."
     },
-    "follow": {
-      "type": "bool",
+    "weights": {
+      "type": "enum",
       "label": "Weights that follow (DSP 4 antennas)",
-      "default": false,
+      "default": "Off",
+      "options": ["Off", "On", "Faster", "On + corrected", "Faster + corrected", "Steadier", "Steadier + corrected"],
       "live": true,
-      "help": "Experimental, flown once. Only with DSP 4 antennas: the radio chip keeps correcting how it combines the antennas, meant for fast motion. Loads a changed version of the firmware into the radio's RAM; off: the original one, unchanged. Takes effect the next time a channel is opened: leave with BACK and open it again."
-    },
-    "follow_fast": {
-      "type": "bool",
-      "label": "Faster weights that follow",
-      "default": false,
-      "live": true,
-      "help": "Experimental, only simulated, never run on the radio. Only with DSP 4 antennas and Weights that follow: the radio chip measures how fast the reflections change and looks ahead accordingly. Meant for fast flying. Takes effect the next time a channel is opened: leave with BACK and open it again."
+      "help": "Only DSP 4 antennas. Off: the original radio firmware, unchanged. On (flown a few times): the radio chip keeps correcting how it combines the antennas, meant for fast motion. Faster (flown once): it also measures how fast the reflections change and looks ahead accordingly. Corrected (simulated only): each 0.16 ms is corrected once more by its own pilots after combining; costs the radio chip more time, and if that runs out it goes back to the weights without following. Steadier (simulated only): every symbol waits 0.47 ms on the radio chip for weights of its own time instead of guessing ahead; adds 0.47 ms of latency. Loads a changed firmware into the radio's RAM. Takes effect the next time a channel is opened: leave with BACK and open it again."
     },
     "rx_log": {
       "type": "bool",
       "label": "Extra reception log",
       "default": false,
       "live": true,
-      "help": "Never run on the radio. Only with DSP 4 antennas and Weights that follow or Steadier picture in motion: the radio chip also tells its gain, levels, antenna shares and weights, and the log gets a line about them every 2 seconds and one for every burst of bad symbols (20 a minute at most). For finding out why the picture broke up; it changes nothing in the reception. Takes effect the next time a channel is opened: leave with BACK and open it again."
-    },
-    "steady": {
-      "type": "bool",
-      "label": "Steadier picture in motion",
-      "default": false,
-      "live": true,
-      "help": "Experimental, only simulated, never run on the radio. Only with DSP 4 antennas. Follows like Weights that follow, also when that is off, and in place of Faster weights that follow. The radio chip holds every symbol back for 0.47 ms, until it knows how to combine the antennas for it, instead of guessing ahead. Adds 0.47 ms of latency. Takes effect the next time a channel is opened: leave with BACK and open it again."
-    },
-    "follow_fix": {
-      "type": "bool",
-      "label": "Correct after combining",
-      "default": false,
-      "live": true,
-      "help": "Experimental, only simulated, never run on the radio. Only with DSP 4 antennas and Weights that follow or Steadier picture in motion: each 0.16 ms is corrected once more by its own pilots after the antennas are combined. Meant for fast flying, best together with Faster weights that follow. Costs the radio chip more time; if that runs out, it goes back to the weights without following. Takes effect the next time a channel is opened: leave with BACK and open it again."
+      "help": "Never run on the radio. Only with DSP 4 antennas and Weights that follow on: the radio chip also tells its gain, levels, antenna shares and weights, and the log gets a line about them every 2 seconds and one for every burst of bad symbols (20 a minute at most). For finding out why the picture broke up; it changes nothing in the reception. Takes effect the next time a channel is opened: leave with BACK and open it again."
     },
     "dc_frame": {
       "type": "bool",
@@ -207,19 +187,13 @@
       "live": true,
       "help": "Not flown yet. Writes SIGNAL LOST on the last picture when nothing new came for 0.3 seconds, as a picture that stands still can pass for a live one. Afterwards the first picture is shown only once it is whole: with a very weak signal that can take longer than without this setting."
     },
-    "hide": {
-      "type": "bool",
-      "label": "Soften broken blocks",
-      "default": false,
+    "broken": {
+      "type": "enum",
+      "label": "Broken blocks",
+      "default": "Show",
+      "options": ["Show", "Soften", "Hide", "Soften + hide"],
       "live": true,
-      "help": "Draws a block of the picture that was received badly soft and in the colour around it, instead of as a coloured flash. Receiver v4 first tries to repair it; the DSP engines know only which symbols came in badly, not which blocks, so there it helps against short bursts of interference (simulated only). Nothing old is shown, but thin things such as wires and branches can vanish in a soft spot: the link is bad there."
-    },
-    "conceal": {
-      "type": "bool",
-      "label": "Hide broken blocks",
-      "default": false,
-      "live": true,
-      "help": "Not flown yet. Replaces single white, black or coloured blocks that stand out of the picture: with the same place of the picture before where that fits, else with a smooth patch between the neighbours. Only where the reception was uncertain and the block fits none of its neighbours; a block is never more than 2 pictures old. No added latency. For all engines, also together with Soften broken blocks. When the signal is really gone most of the picture stays broken: land or turn back as without it."
+      "help": "Show: as received. Soften: a block that was received badly is drawn soft and in the colour around it instead of as a coloured flash; nothing old is shown, but thin things such as wires and branches can vanish in a soft spot. Hide (not flown yet): single white, black or coloured blocks that stand out are replaced by the same place of the picture before (never more than 2 pictures old) or by a smooth patch between the neighbours; only where reception was uncertain. Both can be used together. When the signal is really gone most of the picture stays broken: land or turn back as without them."
     },
     "rec_switch": {
       "type": "bool",

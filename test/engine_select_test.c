@@ -65,6 +65,15 @@ int main(void) {
         { "steady=1\nrx_log=1\n", "ap_ofdm4sl2.bin", "cp_ofdm4s2.bin" },
         { "steady=1\nfollow_fix=1\n", "ap_ofdm4sh2.bin", "cp_ofdm4s2.bin" },
         { "steady=1\nfollow_fix=1\nrx_log=1\n", "ap_ofdm4shl2.bin", "cp_ofdm4s2.bin" },
+        /* the menu's choice, which wins over the switches of before */
+        { "weights=Off\nfollow=1\n", NULL, NULL },
+        { "weights=On\n", "ap_ofdm4f2.bin", "cp_ofdm4f2.bin" },
+        { "weights=Faster\n", "ap_ofdm4f2.bin", "cp_ofdm4g2.bin" },
+        { "weights=On + corrected\n", "ap_ofdm4h2.bin", "cp_ofdm4f2.bin" },
+        { "weights=Faster + corrected\nrx_log=1\n", "ap_ofdm4hl2.bin", "cp_ofdm4g2.bin" },
+        { "follow=1\nweights=Steadier\n", "ap_ofdm4s2.bin", "cp_ofdm4s2.bin" },
+        { "weights=Steadier + corrected\n", "ap_ofdm4sh2.bin", "cp_ofdm4s2.bin" },
+        { "weights=nonsense\n", NULL, NULL },
     };
     for (unsigned i = 0; i < sizeof k_img / sizeof k_img[0]; i++) {
         const char *ap = "x", *cp = "x";
@@ -73,6 +82,11 @@ int main(void) {
         if (!k_img[i].ap) { CHECK(!fol && !ap && !cp); continue; }
         CHECK(fol && ap && cp && !strcmp(ap, k_img[i].ap) && !strcmp(cp, k_img[i].cp));
     }
+    s = with("broken=Show\nhide=1\nconceal=1\n"); CHECK(!s.hide && !s.conceal);
+    s = with("broken=Soften\n");          CHECK(s.hide && !s.conceal);
+    s = with("broken=Hide\n");            CHECK(!s.hide && s.conceal);
+    s = with("broken=Soften + hide\n");   CHECK(s.hide && s.conceal);
+    s = with("hide=1\n");                 CHECK(s.hide && !s.conceal);   /* a file of before */
     s = with("engine=E3T\n");
     CHECK(ofdm_engine_pick(-1, 0, &s) == E3T && ofdm_engine_pick(DSP, 0, &s) == DSP);
     printf(fails ? "%d FAILED\n" : "engine_select: ok\n", fails);
