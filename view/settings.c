@@ -41,6 +41,7 @@ void ofdm_settings_read(const char *path, ofdm_settings_t *s) {
     s->match_first = 0;
     s->lost = 0;
     s->hide = 0;
+    s->conceal = 0;
     s->rec_switch = 0;
     s->cells = 0;
     s->rx = 0;          /* Flown (as mod.json: a setting never changed is not in the file) */
@@ -74,6 +75,7 @@ void ofdm_settings_read(const char *path, ofdm_settings_t *s) {
         else if (!strcmp(line, "match_first")) s->match_first = on_flag(v, 0);
         else if (!strcmp(line, "lost")) s->lost = on_flag(v, 0);
         else if (!strcmp(line, "hide")) s->hide = on_flag(v, 0);
+        else if (!strcmp(line, "conceal")) s->conceal = on_flag(v, 0);
         else if (!strcmp(line, "rec_switch")) s->rec_switch = on_flag(v, s->rec_switch);
         else if (!strcmp(line, "engine")) s->engine = choice(v, ENGINE, OFDM_ENGINE_E3T);
         else if (!strcmp(line, "cells")) s->cells = choice(v, CELLS, 0);

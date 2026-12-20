@@ -13,6 +13,7 @@ static int fails;
 static uint8_t sent[PICS][334800];
 static int came[PICS], wrong[PICS], rows_wrong[PICS], cells[PICS], extra;
 static long doubted;
+static int marked;                              /* the upper bits of all that are doubted */
 static uint32_t rnd = 1;
 static uint32_t rn(void) { rnd ^= rnd << 13; rnd ^= rnd >> 17; rnd ^= rnd << 5; return rnd; }
 
@@ -26,7 +27,7 @@ static void on_frame(void *ctx, const uint8_t *c, size_t n, const ofdm_mode_t *m
     }
     if (least > 200 || came[best]) { extra++; return; }
     came[best] = 1;
-    for (size_t i = 0; i < n; i++) doubted += c[i] > 15;
+    for (size_t i = 0; i < n; i++) { doubted += c[i] > 15; marked |= c[i] & 0xf0; }
     cells[best] = (int)n;
     for (int r = 0; r < 90; r++) {
         int e = 0;
@@ -51,7 +52,7 @@ static ofdm_dsp_count_t run(what_t w) {
     setenv("OFDM_SEQ", w.old ? "0" : "1", 1);
     ofdm_frontend_t *fe = ofdm_dsp_create(OFDM_BAND_WIDE);
     ofdm_dsp_set_doubt(fe, w.doubt);
-    doubted = 0;
+    doubted = marked = 0;
     uint32_t idx = 0;
     int ph = 0, at = 0, tail = -1;              /* at: cells sent of this picture; tail: of the one before, sent as symbol 2 */
     for (int p = 0; p < PICS; p++) {
@@ -117,6 +118,10 @@ int main(void) {
     CHECK(c.saved_pics == 1 && c.kept == 24 && !doubted);
     run((what_t){ .loud = 24, .doubt = 1 });    /* marked are just these */
     CHECK(doubted >= 22 * 823 && doubted <= 24 * 824 && rows_wrong[AT] <= 7);
+    run((what_t){ .loud = 24, .doubt = 4 });    /* with how badly: as noise, and doubted as before */
+    CHECK(doubted >= 22 * 823 && doubted <= 24 * 824 && rows_wrong[AT] <= 7 && marked == (7 << OFDM_SYMBOL_SHIFT | OFDM_DOUBT_SIGN));
+    run((what_t){ .skip = 4, .doubt = 4 });     /* cells that never came are noise too, but nothing to draw soft */
+    CHECK(doubted >= 3 * 823 && marked == 7 << OFDM_SYMBOL_SHIFT);
     c = run((what_t){ .loud = 80 });
     CHECK(!others() && came[AT] && cells[AT] == 334800);    /* (one without cells was among these 80: not told, the rest is one off) */
 

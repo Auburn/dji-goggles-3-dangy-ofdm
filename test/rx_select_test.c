@@ -48,7 +48,8 @@ int main(void) {
     s = with("osd=1\n");                        CHECK(s.rx == 0 && s.dc_frame == 1 && s.read);
     s = with("rx=Flown\ndc_frame=0\n");         CHECK(s.rx == 0 && s.dc_frame == 0);
     s = with("osd=0\nrx=v3\n");                 CHECK(s.rx == 1 && s.dc_frame == 1 && s.osd == 0);
-    s = with("rx=v4\r\ndc_frame=0\r\nhide=1\n"); CHECK(s.rx == 2 && s.dc_frame == 0 && s.hide == 1);
+    s = with("rx=v4\r\ndc_frame=0\r\nhide=1\n"); CHECK(s.rx == 2 && s.dc_frame == 0 && s.hide == 1 && s.conceal == 0);
+    s = with("conceal=1\n");                    CHECK(s.conceal == 1 && s.hide == 0);
     CHECK(s.ant_fast == 0);
     s = with("rx=v4\nant_fast=1\n");             CHECK(s.rx == 2 && s.ant_fast == 1);
     s = with("rx=something\n");                 CHECK(s.rx == 0);
