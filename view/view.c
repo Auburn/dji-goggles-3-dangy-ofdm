@@ -230,6 +230,7 @@ static int      g_lost = 0;        /* tell the pilot that the signal is lost (wa
 static int      g_ground = -1;     /* the craft's OSD: 1 disarmed, 0 not (any more), -1 it never said (genlock.h) */
 static int      g_cells = 0;       /* the lossless recording may run (cells_rec.h) */
 static int      g_hide = 0;        /* draw blocks received badly softer (ofdm_blocks.h soft) */
+static int      g_conceal = 0;     /* replace single broken blocks (ofdm_conceal.h) */
 static int      g_div_changed = 0;
 /* The receiver (ofdm_rx.h): OFDM_RX_* | RX_DC | RX_ANT_FAST | RX_LOOK_SHORT. Wanted by the settings; run_live changes over to it with a new tune */
 #define RX_DC 4
@@ -243,7 +244,12 @@ static int      g_rx_want = OFDM_RX_FLOWN;
 static const ofdm_rx_t *g_rx = &OFDM_RX[OFDM_RX_V4];    /* the one whose frontend runs: changed only while none does */
 static int rx_grades(void) { return g_rx == &OFDM_RX[OFDM_RX_V4]; }     /* its doubts are graded: blocks are mended */
 /* what the receiver is to tell about each cell (ofdm_frontend_set_doubt) */
-static int doubt_mode(void) { return !__atomic_load_n(&g_hide, __ATOMIC_RELAXED) ? 0 : rx_grades() ? 3 : 2; }
+static int doubt_mode(void) {
+    const int conceal = __atomic_load_n(&g_conceal, __ATOMIC_RELAXED);
+    if (!conceal && !__atomic_load_n(&g_hide, __ATOMIC_RELAXED)) return 0;
+    return rx_grades() ? 3 : conceal && g_rx == &OFDM_RX_DSP ? 4 : 2;
+}
+static int conceal_marks(void) { return rx_grades() ? OFDM_CONCEAL_GRADED : g_rx == &OFDM_RX_DSP ? OFDM_CONCEAL_SYMBOLS : OFDM_CONCEAL_SIGNS; }
 static int      g_rx_shown = -1;   /* what run_live runs; -1: nothing to show */
 static uint64_t g_rx_until;        /* us: the HUD has it in place of the mode until then */
 
@@ -347,6 +353,7 @@ static void on_hud_settings(const ofdm_settings_t *set) {
     __atomic_store_n(&g_direct, set->direct, __ATOMIC_RELAXED);
     __atomic_store_n(&g_lost, set->lost, __ATOMIC_RELAXED);
     __atomic_store_n(&g_hide, set->hide, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_conceal, set->conceal, __ATOMIC_RELAXED);
     __atomic_store_n(&g_rec_by_osd, set->rec_switch, __ATOMIC_RELAXED);
     __atomic_store_n(&g_cells, set->cells, __ATOMIC_RELAXED);
     if (old != set->diversity) __atomic_store_n(&g_div_changed, 1, __ATOMIC_RELAXED);
@@ -503,6 +510,7 @@ typedef struct {
     uint32_t      n_row, us_row, us_row_max;                   /* a row of cells here -> drawn */
     uint32_t      n_came, us_came, us_shown, us_shown_max;     /* the USB block that a picture begins with came in -> the picture's
                                                                 * beginning was found, -> that sync: with both engines the same */
+    uint32_t      hidden, coloured, hid_was, col_was;          /* ofdm_conceal_t's, and as last logged */
     uint32_t      turn, looked, odd;                           /* on_live_row: pictures; luma blocks looked at, coded impossibly */
 } pic_worker_t;
 
@@ -833,6 +841,8 @@ static void *pic_worker_fn(void *arg) {
     ofdm_hide_t hide;
     const int can_hide = ofdm_hide_init(&hide) == 0;
     hide.soft = 1;
+    ofdm_conceal_t conceal;
+    const int can_conceal = ofdm_conceal_init(&conceal) == 0;
 
     pthread_t panel_th;
     pthread_mutex_lock(&G.mu);
@@ -917,6 +927,8 @@ static void *pic_worker_fn(void *arg) {
             job.hide = can_hide && __atomic_load_n(&g_hide, __ATOMIC_RELAXED) ? &hide : NULL;
             hide.graded = rx_grades();
             if (!job.hide) hide.units = 0;                  /* turned on again: nothing remembered from before */
+            job.conceal = can_conceal && __atomic_load_n(&g_conceal, __ATOMIC_RELAXED) ? &conceal : NULL;
+            job.marks = conceal_marks();
             if (cur && (bands || !fill)) {
                 ok = pic_job_run(&job, s, cur->y, cur->uv, cur->stride, fill);
                 cpu = __atomic_load_n(&job.cpu_us, __ATOMIC_RELAXED);
@@ -957,6 +969,8 @@ static void *pic_worker_fn(void *arg) {
             w->us_tail += tail;
             w->us_push += (uint32_t)(t - t_drawn);
             w->us_cpu += cpu;
+            w->hidden = conceal.hidden;
+            w->coloured = conceal.coloured;
             if (tail > w->us_tail_max) w->us_tail_max = tail;
             pthread_mutex_unlock(&w->mu);
             po.osd = s->osd;
@@ -977,6 +991,7 @@ static void *pic_worker_fn(void *arg) {
     }
     pic_job_stop(&job);
     ofdm_hide_free(&hide);
+    ofdm_conceal_free(&conceal);
     free(sc_y);
     free(sc_uv);
     free(hid.y);
@@ -1040,6 +1055,12 @@ static void link_line(pic_worker_t *w, const link_evm_t *now, link_evm_t *was, c
     const size_t at = strlen(out);
     if (n) snprintf(out + at, size - at, " odd=%.2f%%", 100.0 * odd / n);
     else snprintf(out + at, size - at, " odd=-");
+    if (!__atomic_load_n(&g_conceal, __ATOMIC_RELAXED)) return;
+    pthread_mutex_lock(&w->mu);
+    const uint32_t hid = w->hidden - w->hid_was, col = w->coloured - w->col_was;
+    w->hid_was = w->hidden; w->col_was = w->coloured;
+    pthread_mutex_unlock(&w->mu);
+    snprintf(out + strlen(out), size - strlen(out), " hid=%u/%u", hid, col);      /* blocks replaced: luma / colour */
 }
 
 static void on_live_frame(void *vctx, const uint8_t *cells, size_t n_cells, const ofdm_mode_t *mode) {
@@ -1661,6 +1682,7 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
     __atomic_store_n(&g_aspect, access(cfg_path, F_OK) == 0 ? set.aspect : 0, __ATOMIC_RELAXED);
     __atomic_store_n(&g_early, access(cfg_path, F_OK) == 0 ? set.early : 1, __ATOMIC_RELAXED);
     __atomic_store_n(&g_hide, set.hide, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_conceal, set.conceal, __ATOMIC_RELAXED);
     __atomic_store_n(&g_rec_by_osd, set.rec_switch, __ATOMIC_RELAXED);
     __atomic_store_n(&g_cells, set.cells, __ATOMIC_RELAXED);
     __atomic_store_n(&g_rx_want, rx_wanted(&set), __ATOMIC_RELAXED);

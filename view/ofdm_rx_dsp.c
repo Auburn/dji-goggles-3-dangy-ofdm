@@ -487,10 +487,11 @@ static void fe_gap(ofdm_frontend_t *fe, uint32_t n, int ph) {
     const uint64_t s0 = fe->eq_sym_in, from = fe->frame_start + (uint64_t)fe->picture.from;
     if (!fe->in_frame || fe->seq_left <= 0 || s0 < from || s0 + n >= fe->frame_start + (uint64_t)m->frame) return;
     const size_t max = ofdm_mode_stream(m);
+    const int symbols = __atomic_load_n(&fe->doubt, __ATOMIC_RELAXED) == 4;
     for (uint32_t i = 0; i < n; i++) {
         size_t c = (size_t)g_lay.n_cell[(ph + (int)(n - i)) & 3];
         if (c > max - fe->n_cells) c = max - fe->n_cells;
-        memset(fe->cells + fe->n_cells, 0, c);
+        memset(fe->cells + fe->n_cells, symbols ? 7 << OFDM_SYMBOL_SHIFT : 0, c);      /* (empty is as bad as can be) */
         fe->n_cells += c;
         fe->filled++;
     }
@@ -512,6 +513,19 @@ static int fe_phase(ofdm_frontend_t *fe, int ph, int good, uint32_t gap) {
     fe->count.ph_turns++;
     fe->ph_next = (ph + 3) & 3;
     return ph;
+}
+
+/* what the cells of a symbol are marked with (ofdm_dsp_set_doubt) */
+static uint8_t fe_marks(int mode, double err) {
+    static const float DB[7] = OFDM_SYMBOL_DB;
+    static float from[7];                                  /* only ever by the one thread that pushes symbols */
+    if (!mode) return 0;
+    int at = 0;
+    if (mode == 4) {
+        if (from[6] == 0.0f) for (int i = 0; i < 7; i++) from[i] = powf(10.0f, 0.1f * DB[i]);
+        while (at < 7 && err > (double)from[at]) at++;
+    }
+    return (uint8_t)(at << OFDM_SYMBOL_SHIFT | (err > (double)DOUBT_EVM ? OFDM_DOUBT_SIGN : 0));
 }
 
 static void fe_take_cells(ofdm_frontend_t *fe, int ph, uint8_t doubt) {
@@ -817,7 +831,7 @@ void ofdm_dsp_push(ofdm_frontend_t *fe, uint32_t sym_idx, uint8_t ph, uint8_t fl
                            : (s + 2 < fe->frame_start + (uint64_t)m->frame) ? PLACE_INSIDE : PLACE_END;
         if (s >= fe->frame_start + (uint64_t)fe->picture.from &&
             fe_takes(fe, s, sh, at_p, fill)) {
-            fe_take_cells(fe, cell_ph, __atomic_load_n(&fe->doubt, __ATOMIC_RELAXED) && err > DOUBT_EVM ? OFDM_DOUBT_SIGN : 0);
+            fe_take_cells(fe, cell_ph, fe_marks(__atomic_load_n(&fe->doubt, __ATOMIC_RELAXED), err));
         }
 
         if (fe->on_row && !is_undecoded_mode(&fe->dl.osd)) {

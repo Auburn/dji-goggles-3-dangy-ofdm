@@ -14,6 +14,11 @@ void ofdm_blocks_init(void);
  * which every value's top bit is 0 has a wrong bit somewhere. About one in five blocks that are visibly broken gives itself
  * away like that, whatever the receiver; of a clean picture up to 0.3 % do, by what it shows. */
 unsigned ofdm_row_odd(const ofdm_mode_t *mode, const uint8_t *row_cells, size_t n_cells);
+int ofdm_luma_odd(const ofdm_mode_t *mode, const uint8_t *block);      /* one luma block's cells: 1 if it is such a one */
+/* The harm in levels to be expected from the doubted sign bits of a luma or a chroma block: graded 0: OFDM_DOUBT_SIGN,
+ * 1: OFDM_GRADE_* (ofdm_mode.h). Header and mean are in the sign bits. Only on arm64; elsewhere 0. Reads 8 cells at least. */
+float ofdm_luma_harm(const uint8_t *block, int graded);
+float ofdm_chroma_harm(const uint8_t *block, int graded);
 
 /* Decode a single macroblock row (8 lines) into an NV12 buffer (row_cells starts at row * row_cells_stride). */
 void ofdm_decode_row_nv12(const ofdm_mode_t *mode, const uint8_t *row_cells, size_t n_cells,

@@ -48,6 +48,10 @@ typedef struct {
  * is doubted: 0 not (a log-likelihood ratio of 4 or more), 1, 2 (under 2), 3 (under 0.8). Nothing about the level bits. */
 #define OFDM_GRADE_I     4
 #define OFDM_GRADE_Q     6
+/* or, of the DSP engine (ofdm_dsp_set_doubt 4): the same three bits for all cells of a symbol, 0 received well to 7 as good as
+ * noise (OFDM_SYMBOL_DB), with OFDM_DOUBT_SIGN below them as without. */
+#define OFDM_SYMBOL_SHIFT 5
+#define OFDM_SYMBOL_DB    { -20.0f, -18.5f, -17.0f, -15.5f, -14.0f, -12.0f, -9.0f }   /* the error from which on it is 1 .. 7 */
 
 #define OFDM_TAIL_END    2
 #define OFDM_HEADER_SPAN 55

@@ -184,6 +184,13 @@
       "live": true,
       "help": "Draws a block of the picture that was received badly soft and in the colour around it, instead of as a coloured flash. Receiver v4 first tries to repair it; the DSP engines know only which symbols came in badly, not which blocks, so there it helps against short bursts of interference (simulated only). Nothing old is shown, but thin things such as wires and branches can vanish in a soft spot: the link is bad there."
     },
+    "conceal": {
+      "type": "bool",
+      "label": "Hide broken blocks",
+      "default": false,
+      "live": true,
+      "help": "Not flown yet. Replaces single white, black or coloured blocks that stand out of the picture: with the same place of the picture before where that fits, else with a smooth patch between the neighbours. Only where the reception was uncertain and the block fits none of its neighbours; a block is never more than 2 pictures old. No added latency. For all engines, also together with Soften broken blocks. When the signal is really gone most of the picture stays broken: land or turn back as without it."
+    },
     "rec_switch": {
       "type": "bool",
       "label": "Record by radio switch",

@@ -18,6 +18,7 @@
 #include <sys/syscall.h>
 #endif
 #include "ofdm_blocks.h"
+#include "ofdm_conceal.h"
 #include "ofdm_datalink.h"
 #include "ofdm_mode.h"
 #include "upscale.h"
@@ -196,6 +197,8 @@ typedef struct {
     void          (*row_done)(void *ctx, int row);      /* after each row, in order; only without a helper */
     void           *row_ctx;
     ofdm_hide_t    *hide;                       /* what is hidden with what was shown before; NULL: nothing */
+    ofdm_conceal_t *conceal;                    /* replaces single broken blocks; NULL: not */
+    int             marks;                      /* with conceal: what the cells are marked with, OFDM_CONCEAL_* */
     pic_slot_t     *s;
     uint8_t        *y, *uv;
     int             stride, fill;               /* fill: the width to stretch to, 0: as it is */
@@ -240,13 +243,22 @@ static inline void pic_job_rows(pic_job_t *j, int helper) {
             if (left < rc) nc = left;
         }
         if (!j->fill) {
-            ofdm_decode_row_nv12_hide(m, s->cells + at, nc, r, r, j->y, j->uv, j->stride, j->hide);
-            if (j->over) j->over(j->over_ctx, j->y + (size_t)(r * 8) * (size_t)j->stride, j->stride, r * 8, 8);
+            uint8_t *const py = j->y + (size_t)(r * 8) * (size_t)j->stride, *const puv = j->uv + (size_t)(r * 4) * (size_t)j->stride;
+            if (!j->conceal) {
+                ofdm_decode_row_nv12_hide(m, s->cells + at, nc, r, r, j->y, j->uv, j->stride, j->hide);
+            } else {                                        /* it reads what was drawn: not from the slow screen */
+                ofdm_decode_row_nv12_hide(m, s->cells + at, nc, r, 0, by, buv, BAND_STRIDE, j->hide);
+                ofdm_conceal_row(j->conceal, s->cells + at, nc, r, by, buv, BAND_STRIDE);
+                for (int i = 0; i < 8; i++) memcpy(py + (size_t)i * (size_t)j->stride, by + i * BAND_STRIDE, (size_t)m->w);
+                for (int i = 0; i < 4; i++) memcpy(puv + (size_t)i * (size_t)j->stride, buv + i * BAND_STRIDE, (size_t)m->w);
+            }
+            if (j->over) j->over(j->over_ctx, py, j->stride, r * 8, 8);
             if (j->row_done && !j->have_helper) j->row_done(j->row_ctx, r);
             continue;
         }
         const int lh = band_lines(m), dw = j->fill;
         ofdm_decode_row_nv12_hide(m, s->cells + at, nc, r, 0, by, buv, BAND_STRIDE, j->hide);
+        if (j->conceal) ofdm_conceal_row(j->conceal, s->cells + at, nc, r, by, buv, BAND_STRIDE);
         uint8_t *dy = j->y + (size_t)(r * lh) * (size_t)j->stride, *duv = j->uv + (size_t)(r * lh / 2) * (size_t)j->stride;
         if (lh <= 16 && j->over && j->over(j->over_ctx, NULL, 0, r * lh, lh)) {
             nv12_upscale_planes(by, BAND_STRIDE, m->w, 8, oy, 1920, dw, lh, NULL, NULL);
@@ -308,6 +320,7 @@ static inline int pic_job_run(pic_job_t *j, pic_slot_t *s, uint8_t *y, uint8_t *
     pthread_mutex_lock(&j->mu);
     while (j->busy) pthread_cond_wait(&j->done, &j->mu);     /* woke up late for the last one */
     if (j->hide) ofdm_hide_mode(j->hide, s->mode);
+    if (j->conceal) ofdm_conceal_begin(j->conceal, s->mode, j->marks, s->t_begin);
     j->s = s; j->y = y; j->uv = uv; j->stride = stride; j->fill = fill;
     __atomic_store_n(&j->next, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&j->dead, 0, __ATOMIC_RELAXED);

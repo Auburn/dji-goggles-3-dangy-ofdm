@@ -168,6 +168,10 @@ unsigned ofdm_row_odd(const ofdm_mode_t *mode, const uint8_t *row_cells, size_t 
     return odd;
 }
 
+int ofdm_luma_odd(const ofdm_mode_t *mode, const uint8_t *block) {
+    return mode->unit.luma == 22 && luma_odd(block_bits(block, 22));
+}
+
 static int dec_chroma(bits128_t x, int32_t out[16]) {
     zero_t cz1 = { CLOW * 3 / 2, CLOW * 2 };
     zero_t cz4 = { CLOW / 2, CLOW };
@@ -814,10 +818,10 @@ static float dmg_chroma(bits128_t x, bits128_t d, const int32_t *v) {
 #define HIDE_RUIN_FRAMES 6
 #define HIDE_NOTHING 255
 
-static inline uint8_t unit_doubts(const uint8_t *u, int n) {
+static inline uint8_t unit_doubts(const uint8_t *u, int n, uint8_t of) {
     uint8x16_t o = vld1q_u8(u + n - 16);
     for (int c = 0; c + 16 <= n; c += 16) o = vorrq_u8(o, vld1q_u8(u + c));
-    return vmaxvq_u8(o) & 0xf0u;                            /* (the largest has a doubt if any has) */
+    return vmaxvq_u8(vandq_u8(o, vdupq_n_u8(of)));
 }
 /* Whether a block's doubts can add up to a limit: one in its first cells (header and mean), or a sign. Size bits of the
  * other values alone come to a few levels, and most doubted blocks have no more than one or two of those. */
@@ -1108,6 +1112,12 @@ static inline float soft_graded(const uint8_t *b) {
     const uint16x8_t s = vmlal_u8(vmull_u8(vget_low_u8(g), vld1_u8(SOFT_LUMA)), vget_high_u8(g), vld1_u8(SOFT_LUMA + 8));
     return (float)vaddvq_u16(vmlal_u8(s, h, vld1_u8(SOFT_LUMA + 16))) * 0.2f;
 }
+float ofdm_luma_harm(const uint8_t *block, int graded) { return graded ? soft_graded(block) : (float)soft_luma(block); }
+float ofdm_chroma_harm(const uint8_t *block, int graded) {
+    static const uint8_t OFTEN[16] = { 0, 2, 5, 10, 2, 4, 7, 12, 5, 7, 10, 15, 10, 12, 15, 20 };       /* of 25, as in soft_graded */
+    if (!graded) return (float)soft_chroma(block);
+    return (float)vaddvq_u16(vmull_u8(vqtbl1_u8(vld1q_u8(OFTEN), vshr_n_u8(vld1_u8(block), 4)), vld1_u8(SOFT_CHROMA))) * 0.2f;
+}
 /* Draws a luma block with doubted cells into px (16 bytes a line); returns its mean. up, lt: those above and left of it. */
 OFDM_FP16 static int32_t __attribute__((noinline)) mend_luma(const uint8_t *b, int lc, luma_at_t *a, const int32_t *up, const int32_t *lt, uint8_t *px) {
     int32_t v[32], w[32], head[4];
@@ -1257,7 +1267,7 @@ OFDM_FP16 static void decode_row_mend(const ofdm_mode_t *mode, const uint8_t *ro
         spare += (int)M_SPARE;
         if (spare > (int)M_SAVED) spare = (int)M_SAVED;
         if (hurry) spare = 0;
-        if (whole && unit_doubts(unit, ucells)) {
+        if (whole && unit_doubts(unit, ucells, 0xf0)) {
             for (int j = 0; j < 2; j++) {
                 luma_at_t a = { .dd = dd, .drow = drow, .first = first, .spare = spare,
                                 .above = above ? line - 16 * mode->units + 16 * u + 8 * j : NULL, .left = j ? px + 7 : u ? was + 15 : NULL };
@@ -1323,7 +1333,7 @@ OFDM_FP16 void ofdm_decode_row_nv12_hide(const ofdm_mode_t *mode, const uint8_t 
         int kept = 0;
         int32_t *const mean = hide && hide->soft ? hide->mean + 4 * nu : NULL;
         if (mean) {
-            if (unit != pad && unit_doubts(unit, ucells)) {
+            if (unit != pad && unit_doubts(unit, ucells, OFDM_DOUBT_SIGN)) {     /* (the rest may be OFDM_SYMBOL_*) */
                 unit_soften(hide, row, u, unit, lc, cc, &q);
                 kept = 1;
             }
@@ -1331,7 +1341,7 @@ OFDM_FP16 void ofdm_decode_row_nv12_hide(const ofdm_mode_t *mode, const uint8_t 
             uint8_t *const was = hide->shown + nu * (size_t)ucells, *const age = hide->age + 4 * nu;
             if (unit == pad) {                              /* (some of) it never came: as it was, however long that was ago */
                 if (age[0] != HIDE_NOTHING) unit = was;
-            } else if (unit_doubts(unit, ucells) && age[0] != HIDE_NOTHING) {
+            } else if (unit_doubts(unit, ucells, OFDM_DOUBT_ALL) && age[0] != HIDE_NOTHING) {
                 const uint8_t *from = unit;
                 if (u + 2 > mode->units) { memcpy(pad, unit, (size_t)ucells); from = pad; }   /* nothing to read on into */
                 unit_keep(hide, nu, from, lc, cc, &q);
@@ -1397,6 +1407,8 @@ void ofdm_decode_row_nv12(const ofdm_mode_t *mode, const uint8_t *row_cells, siz
 }
 #else
 /* other hosts (tests): nothing is hidden */
+float ofdm_luma_harm(const uint8_t *block, int graded) { (void)block; (void)graded; return 0.0f; }
+float ofdm_chroma_harm(const uint8_t *block, int graded) { (void)block; (void)graded; return 0.0f; }
 void ofdm_decode_row_nv12_hide(const ofdm_mode_t *mode, const uint8_t *row_cells, size_t n_cells, int row, int to,
                               uint8_t *y_dst, uint8_t *uv_dst, int stride, const ofdm_hide_t *hide) {
     (void)hide; (void)row;

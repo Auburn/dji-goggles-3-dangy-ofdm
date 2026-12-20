@@ -28,6 +28,7 @@ Everything new is off by default. "Flown" means a few flights by one pilot with 
 | **Write into the shown picture** | Off | Writes every row straight into the picture on the panel | Bench only, no clear gain |
 | **Picture** | 16:9 | Full screen, 1:1, or the camera's own shape | 16:9 flown |
 | **Soften broken blocks** | Off | Draws broken blocks soft instead of as coloured flashes; with `DSP` only where whole symbols were received badly. Wires and branches can vanish in a soft spot | Not tried live |
+| **Hide broken blocks** | Off | Replaces single white, black or coloured blocks by the same place of the picture before, or by a smooth patch between their neighbours. Only where the reception was uncertain and the block does not fit its surroundings; nothing is more than 2 pictures old | Simulated with flight pictures |
 | **Signal lost warning** | Off | Writes `SIGNAL LOST` on a picture that stands still | Not tried live |
 | **Warnings** | Off | Weak signal, battery, no recording | Not tried live |
 | **OSD characters** | Letters only | Adds Betaflight's symbols, or uses its whole font | Not tried live |

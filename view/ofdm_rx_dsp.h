@@ -14,7 +14,8 @@ void              ofdm_dsp_push(ofdm_frontend_t *fe, uint32_t sym_idx, uint8_t p
 void              ofdm_dsp_set_row_cb(ofdm_frontend_t *fe, ofdm_row_cb_t on_row, void *ctx);
 void              ofdm_dsp_came(ofdm_frontend_t *fe, uint64_t t_us);      /* ofdm_frontend_came */
 uint64_t          ofdm_dsp_row_came(const ofdm_frontend_t *fe);
-/* != 0: the cells of a symbol received badly are marked OFDM_DOUBT_SIGN, for drawing them soft (ofdm_blocks.h soft) */
+/* != 0: the cells of a symbol received badly are marked OFDM_DOUBT_SIGN, for drawing them soft (ofdm_blocks.h soft);
+ * 4: and all with how badly, OFDM_SYMBOL_* (ofdm_mode.h), for hiding broken blocks (ofdm_conceal.h) */
 void              ofdm_dsp_set_doubt(ofdm_frontend_t *fe, int on);
 void              ofdm_dsp_status(const ofdm_frontend_t *fe, ofdm_status_t *out);
 const ofdm_osd_t *ofdm_dsp_osd(const ofdm_frontend_t *fe);
