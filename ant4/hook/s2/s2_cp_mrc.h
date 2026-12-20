@@ -43,7 +43,11 @@ extern "C" {
  *   WBUF[0..1] @ 0x73318000 / 0x7331C000              (2 x 16 KiB  = 32,768 B) */
 #define S2_DEM_GPRE_SLOTS       3u
 #define S2_DEM_SRAM_GPRE(b)     (0x73310000u + ((b) * 0x00002600u)) /* 9,728 B/slot (4x4x608 B) */
+#ifdef S2_AP_REFINE
+#define S2_DEM_SRAM_GPST(b)     (0x73317200u + ((b) * 0x00000600u)) /* 1,536 B/bank (4x384 B) */
+#else
 #define S2_DEM_SRAM_GPST(b)     (0x73317200u + ((b) * 0x00000500u)) /* 1,280 B/bank (4x320 B) */
+#endif
 #define S2_DEM_SRAM_WBUF(slot)  (0x73318000u + ((slot) * 0x00004000u)) /* 16 KiB/slot */
 #define S2_DEM_GPRE_ANT_OFF     0x00000260u /* 608 B per antenna (152 bins >= 148, 32B aligned) */
 

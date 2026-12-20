@@ -82,6 +82,24 @@ additional work for the DSP. After a start or a restart the first 12 packets are
 The setting is **Steadier picture in motion** (off by default). Without the defines all images are the same byte for byte.
 Only simulated, never run on the radio; whether that part of the DSP memory is as quick as the rest is not known.
 
+### Correct after combining
+
+`../assets/ap_ofdm4h2.bin` is the AP image with `-DS2_AP_REFINE=1` (target `ap-refine`, writes to `follow/ap_ofdm_refine.bin`), built with the window step fix; `follow/ap_ofdm_refine.bin` and `../assets/ap_ofdm4h.bin` as committed are from before it. The weights
+are three to five banks old when they are used. After combining, each bank of four symbols is measured by its own 24 continual and
+28 scattered pilots a symbol, a size and phase for every 32 carriers (`hook/s2/s2_ofdm_refine.h`), and the DSP turns it back before
+it slices. What noise alone would give is not used, so standing still nothing is lost. DSP and CP images are unchanged; the added
+work is commands the DSP already knows (GATHER, CMUL_CONJ). It is on only while the weights follow, so running out of time turns
+both off. Only simulated, never run on the radio. Cost, counted and not measured on the radio: 52 us of DSP time a chunk and some
+4000 instructions of the AP a bank. Tests: `../test/refine_test.c`, `../test/refine_dsp_test.py`.
+
+### Together
+
+Each of these may be combined with the others, and the viewer loads the pair that belongs to them (`ofdm_dsp4_images` in
+`../view/settings.c`). The AP images are all built from `hook/ap_ofdm.c`; `ap_ofdm4` + `f` (follow), `h` (corrected after
+combining) or `s` (waiting, with `sh` both), `l` for the extra log, and `2` for the window step fix. Targets: `ap`, `ap-log`,
+`ap-refine`, `ap-refine-log`, `ap-steady`, `ap-steady-log`, `ap-steady-refine`, `ap-steady-refine-log`. With waiting the CP
+image is always `cp_ofdm4s2.bin` (`cp-steady`); otherwise `cp_ofdm4f2.bin` or, faster, `cp_ofdm4g2.bin`.
+
 ## Keeping it apart
 
 The files are kept apart from `../hook`, `../dsp` and `../assets`, which the 2-antenna firmware is built from, so that each can be

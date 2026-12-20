@@ -56,6 +56,7 @@ void ofdm_settings_read(const char *path, ofdm_settings_t *s) {
     s->follow_fast = 0;
     s->rx_log = 0;
     s->steady = 0;
+    s->follow_fix = 0;
     s->read = 0;
     if (!path || !*path) return;
     FILE *f = fopen(path, "r");
@@ -95,6 +96,7 @@ void ofdm_settings_read(const char *path, ofdm_settings_t *s) {
         else if (!strcmp(line, "follow_fast")) s->follow_fast = on_flag(v, 0);
         else if (!strcmp(line, "rx_log")) s->rx_log = on_flag(v, 0);
         else if (!strcmp(line, "steady")) s->steady = on_flag(v, 0);
+        else if (!strcmp(line, "follow_fix")) s->follow_fix = on_flag(v, 0);
         else if (!strcmp(line, "aspect")) s->aspect = choice(v, ASPECT, 0);
     }
     fclose(f);
@@ -102,4 +104,15 @@ void ofdm_settings_read(const char *path, ofdm_settings_t *s) {
 
 int ofdm_engine_pick(int cli, int raw_bw, const ofdm_settings_t *s) {
     return cli >= 0 ? cli : raw_bw ? OFDM_ENGINE_E3T : s->engine;
+}
+
+int ofdm_dsp4_images(const ofdm_settings_t *s, const char **ap, const char **cp) {
+    /* by steady, follow_fix, rx_log */
+    static const char *const k_ap[8] = { "ap_ofdm4f2.bin", "ap_ofdm4fl2.bin", "ap_ofdm4h2.bin", "ap_ofdm4hl2.bin",
+                                         "ap_ofdm4s2.bin", "ap_ofdm4sl2.bin", "ap_ofdm4sh2.bin", "ap_ofdm4shl2.bin" };
+    *ap = *cp = 0;
+    if (!s->follow && !s->steady) return 0;
+    *ap = k_ap[(s->steady ? 4 : 0) | (s->follow_fix ? 2 : 0) | (s->rx_log ? 1 : 0)];
+    *cp = s->steady ? "cp_ofdm4s2.bin" : s->follow_fast ? "cp_ofdm4g2.bin" : "cp_ofdm4f2.bin";
+    return 1;
 }

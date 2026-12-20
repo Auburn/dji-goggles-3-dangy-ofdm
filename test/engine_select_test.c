@@ -2,6 +2,7 @@
 /* Which engine starts: the command line before the settings, E3T whenever nothing clear is said.
  * cc -Wall -Wextra -Iview -o t test/engine_select_test.c view/settings.c && ./t */
 #include <stdio.h>
+#include <string.h>
 #include "../view/settings.h"
 static int fails;
 #define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); fails++; } } while (0)
@@ -49,6 +50,29 @@ int main(void) {
     CHECK(!s.steady);                                   /* nor that */
     s = with("steady=1\n");                            CHECK(s.steady == 1 && s.follow == 0 && s.follow_fast == 0);
     s = with("steady=yes\n");                          CHECK(s.steady == 0);
+    s = with("follow=1\nfollow_fix=1\n");              CHECK(s.follow == 1 && s.follow_fast == 0 && s.follow_fix == 1);
+    /* every combination gets an AP and a CP image that belong together */
+    static const struct { const char *in, *ap, *cp; } k_img[] = {
+        { "", 0, 0 },                                   { "follow_fast=1\nsteady=0\n", 0, 0 },
+        { "follow_fix=1\nrx_log=1\n", 0, 0 },           /* nothing without following */
+        { "follow=1\n", "ap_ofdm4f2.bin", "cp_ofdm4f2.bin" },
+        { "follow=1\nfollow_fast=1\n", "ap_ofdm4f2.bin", "cp_ofdm4g2.bin" },
+        { "follow=1\nrx_log=1\n", "ap_ofdm4fl2.bin", "cp_ofdm4f2.bin" },
+        { "follow=1\nfollow_fix=1\n", "ap_ofdm4h2.bin", "cp_ofdm4f2.bin" },
+        { "follow=1\nfollow_fix=1\nfollow_fast=1\nrx_log=1\n", "ap_ofdm4hl2.bin", "cp_ofdm4g2.bin" },
+        { "steady=1\n", "ap_ofdm4s2.bin", "cp_ofdm4s2.bin" },
+        { "steady=1\nfollow=1\nfollow_fast=1\n", "ap_ofdm4s2.bin", "cp_ofdm4s2.bin" },
+        { "steady=1\nrx_log=1\n", "ap_ofdm4sl2.bin", "cp_ofdm4s2.bin" },
+        { "steady=1\nfollow_fix=1\n", "ap_ofdm4sh2.bin", "cp_ofdm4s2.bin" },
+        { "steady=1\nfollow_fix=1\nrx_log=1\n", "ap_ofdm4shl2.bin", "cp_ofdm4s2.bin" },
+    };
+    for (unsigned i = 0; i < sizeof k_img / sizeof k_img[0]; i++) {
+        const char *ap = "x", *cp = "x";
+        s = with(k_img[i].in);
+        const int fol = ofdm_dsp4_images(&s, &ap, &cp);
+        if (!k_img[i].ap) { CHECK(!fol && !ap && !cp); continue; }
+        CHECK(fol && ap && cp && !strcmp(ap, k_img[i].ap) && !strcmp(cp, k_img[i].cp));
+    }
     s = with("engine=E3T\n");
     CHECK(ofdm_engine_pick(-1, 0, &s) == E3T && ofdm_engine_pick(DSP, 0, &s) == DSP);
     printf(fails ? "%d FAILED\n" : "engine_select: ok\n", fails);

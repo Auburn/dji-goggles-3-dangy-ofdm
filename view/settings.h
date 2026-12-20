@@ -36,8 +36,9 @@ typedef struct {
     int look_short; /* 1 = with v4: 11 symbols looked ahead instead of 15, for less latency (ofdm_frontend_set_look) */
     int follow;     /* 1 = DSP with 4 antennas: our firmware, whose weights follow (ant4/README.md); 0 = upstream's */
     int follow_fast; /* with follow: the CP image whose forecast fits itself to the motion */
-    int rx_log;     /* with follow: the AP image that tells its state in the stream, for the log (rxlog.h) */
-    int steady;     /* instead of both: the symbols wait 0.47 ms on the radio chip for weights of their own time */
+    int rx_log;     /* with follow or steady: the AP image that tells its state in the stream, for the log (rxlog.h) */
+    int steady;     /* follows too: the symbols wait 0.47 ms on the radio chip for weights of their own time */
+    int follow_fix; /* with follow or steady: the AP image that corrects each bank by its own pilots after combining */
     int read;       /* 1 = the file was there; else all of this is defaults */
 } ofdm_settings_t;
 
@@ -45,5 +46,9 @@ void ofdm_settings_read(const char *path, ofdm_settings_t *s);
 /* The engine to start: the command line's (OFDM_ENGINE_*, -1: not given) before the settings'; raw_bw: --bw was given,
  * which only the raw stream of E3T has. */
 int ofdm_engine_pick(int cli, int raw_bw, const ofdm_settings_t *s);
+/* DSP 4 antennas with our firmware: the AP and CP images in assets/ that belong together for these settings; 0 and both NULL
+ * when nothing follows, which is upstream's pair. Steadier picture in motion follows by itself and has a CP image of its own,
+ * so Faster weights that follow do nothing with it. */
+int ofdm_dsp4_images(const ofdm_settings_t *s, const char **ap, const char **cp);
 
 #endif /* OFDM_SETTINGS_H */
