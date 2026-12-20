@@ -89,6 +89,7 @@ The setting **Reception engine: E3T**, `--engine hook` or, without `--engine`, a
 | `lost`, `skips`, `resets` | Symbols missing between packets, symbols skipped to catch up, restarts of the demodulator | `0` with a steady signal; each retune and loss of signal resets it |
 | `revived` | Restarts of the radio after its stream stopped | `0` |
 | `pic/2s`, `late` | Pictures shown in 2 s; of those, with a row drawn after the panel read it | ~120 at 60 fps; `0` |
+| `usb2pic`, `usb2sync` (both engines) | From the USB block that a picture begins with to its beginning being found, and to the panel's refresh that shows it (mean/longest). What the radio chip takes before is not in it; a block is 0.8 ms of samples with `E3T`, 1.25 ms of symbols with `DSP` | `usb2sync` steady over a flight |
 | `rdrop` | Host USB ring drops | Should stay `0` |
 | `locked`, `mode` | Demod lock state and detected OpenOFDM mode | `locked=1`, e.g. `720p60`, `540p90`, `540p60` |
 | `frames`, `shown` | Frames decoded vs displayed on `VIDEO0` | `shown` close to `frames`; `rep` counts skipped slots if picture decode lags |

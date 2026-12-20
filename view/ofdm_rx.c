@@ -10,6 +10,8 @@
     void P##push_iq88_direct(ofdm_frontend_t *, ofdm_resampler_t *, const uint8_t *, size_t, unsigned, ofdm_frame_cb_t, void *); \
     void P##push_iq66_direct(ofdm_frontend_t *, ofdm_resampler_t *, const uint8_t *, size_t, unsigned, ofdm_frame_cb_t, void *); \
     void P##set_row_cb(ofdm_frontend_t *, ofdm_row_cb_t, void *); \
+    void P##came(ofdm_frontend_t *, uint64_t); \
+    uint64_t P##row_came(const ofdm_frontend_t *); \
     void P##set_doubt(ofdm_frontend_t *, int); \
     int  P##start_thread(ofdm_frontend_t *); \
     void P##drain(ofdm_frontend_t *); \
@@ -27,7 +29,7 @@ void ofdm_v3_push_resampled_f16(ofdm_frontend_t *, const ofdm_cf16_t *, size_t, 
 #endif
 #define RX(NAME, P) { .name = NAME, .create = P##create, .destroy = P##destroy, .push_resampled = P##push_resampled, F16(P) \
     .push_iq44_direct = P##push_iq44_direct, .push_iq88_direct = P##push_iq88_direct, .push_iq66_direct = P##push_iq66_direct, \
-    .set_row_cb = P##set_row_cb, .set_doubt = P##set_doubt, .start_thread = P##start_thread, .drain = P##drain, \
+    .set_row_cb = P##set_row_cb, .came = P##came, .row_came = P##row_came, .set_doubt = P##set_doubt, .start_thread = P##start_thread, .drain = P##drain, \
     .antenna_changed = P##antenna_changed, .status = P##status, .osd = P##osd }
 
 const ofdm_rx_t OFDM_RX[OFDM_RX_N] = {

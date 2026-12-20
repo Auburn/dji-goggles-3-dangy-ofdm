@@ -410,6 +410,7 @@ struct ofdm_frontend {
     const ofdm_mode_t *shown_mode;
 
     ofdm_row_cb_t      on_row;
+    uint64_t           came_us;
     void              *row_ctx;
 };
 
@@ -545,6 +546,9 @@ void ofdm_dsp_destroy(ofdm_frontend_t *fe) {
     free(fe->kinds.came);
     free(fe);
 }
+
+void ofdm_dsp_came(ofdm_frontend_t *fe, uint64_t t_us) { fe->came_us = t_us; }
+uint64_t ofdm_dsp_row_came(const ofdm_frontend_t *fe) { return fe->came_us; }
 
 void ofdm_dsp_set_row_cb(ofdm_frontend_t *fe, ofdm_row_cb_t on_row, void *ctx) {
     if (!fe) return;
@@ -706,5 +710,6 @@ void ofdm_dsp_push(ofdm_frontend_t *fe, uint32_t sym_idx, uint8_t ph, uint8_t fl
 /* What the display asks of the receiver that runs (view.c's g_rx); there are no samples to push here */
 const ofdm_rx_t OFDM_RX_DSP = {
     .name = "dsp", .destroy = ofdm_dsp_destroy, .set_row_cb = ofdm_dsp_set_row_cb,
+    .came = ofdm_dsp_came, .row_came = ofdm_dsp_row_came,
     .status = ofdm_dsp_status, .osd = ofdm_dsp_osd,
 };

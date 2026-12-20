@@ -36,6 +36,7 @@ typedef struct {
     size_t             n_cells;
     uint64_t           t_done;
     uint64_t           t_begin;
+    uint64_t           t_came;     /* the samples or symbols that it begins with, over USB; 0: not known */
     uint32_t           word;       /* rows here | PS_DONE | PS_ABORT */
     int                waiters;
 } pic_slot_t;
@@ -90,7 +91,7 @@ static inline uint32_t ps_wait(pic_slot_t *s, int row) {
 }
 
 /* ---- the equalizer's thread ---- */
-static inline void ps_begin(pic_stream_t *p, const ofdm_mode_t *mode) {
+static inline void ps_begin(pic_stream_t *p, const ofdm_mode_t *mode, uint64_t t_came) {
     if (p->open) {
         __atomic_fetch_or(&p->open->word, PS_ABORT, __ATOMIC_SEQ_CST);
         ps_wake(p->open);
@@ -106,6 +107,7 @@ static inline void ps_begin(pic_stream_t *p, const ofdm_mode_t *mode) {
             s->mode = mode;
             s->n_cells = 0;
             s->t_begin = ps_clock_us(CLOCK_MONOTONIC);
+            s->t_came = t_came;
             __atomic_store_n(&s->word, 0u, __ATOMIC_SEQ_CST);
             p->begun = q;
             p->open = s;

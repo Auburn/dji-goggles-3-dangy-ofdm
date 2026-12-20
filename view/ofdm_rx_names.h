@@ -13,6 +13,8 @@
 #define ofdm_frontend_push_iq66_direct   RX_NAME(push_iq66_direct)
 #define ofdm_frontend_push_s2_pkt        RX_NAME(push_s2_pkt)
 #define ofdm_frontend_set_row_cb         RX_NAME(set_row_cb)
+#define ofdm_frontend_came               RX_NAME(came)
+#define ofdm_frontend_row_came           RX_NAME(row_came)
 #define ofdm_frontend_set_doubt          RX_NAME(set_doubt)
 #define ofdm_frontend_start_thread       RX_NAME(start_thread)
 #define ofdm_frontend_drain              RX_NAME(drain)

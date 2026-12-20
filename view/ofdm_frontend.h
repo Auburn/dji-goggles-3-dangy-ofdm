@@ -71,6 +71,10 @@ void            ofdm_frontend_push_s2_pkt(ofdm_frontend_t *fe, uint32_t sym_idx,
                                          ofdm_frame_cb_t on_frame, void *ctx);
 /* Optional streaming per-row callback fired from the equalizer thread as each macroblock row completes. */
 void            ofdm_frontend_set_row_cb(ofdm_frontend_t *fe, ofdm_row_cb_t on_row, void *ctx);
+/* For the log: when the samples pushed next came in over USB, and, within the row callback, when those of the symbol came that
+ * it is called for. Nothing in the receiver depends on it. */
+void            ofdm_frontend_came(ofdm_frontend_t *fe, uint64_t t_us);
+uint64_t        ofdm_frontend_row_came(const ofdm_frontend_t *fe);
 /* With each cell whether to doubt it (ofdm_mode.h OFDM_DOUBT_*), for ofdm_blocks.h's hiding (1) or, its sign only and
  * cheaper, for its softening (2). May change at any time. */
 void            ofdm_frontend_set_doubt(ofdm_frontend_t *fe, int on);     /* 3 (v4 only): graded, OFDM_GRADE_* */

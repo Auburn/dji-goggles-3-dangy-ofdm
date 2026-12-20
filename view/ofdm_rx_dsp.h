@@ -12,6 +12,8 @@ void              ofdm_dsp_push(ofdm_frontend_t *fe, uint32_t sym_idx, uint8_t p
                                 const int16_t dl_iq[6], const uint8_t nib[448],
                                 ofdm_frame_cb_t on_frame, void *ctx);
 void              ofdm_dsp_set_row_cb(ofdm_frontend_t *fe, ofdm_row_cb_t on_row, void *ctx);
+void              ofdm_dsp_came(ofdm_frontend_t *fe, uint64_t t_us);      /* ofdm_frontend_came */
+uint64_t          ofdm_dsp_row_came(const ofdm_frontend_t *fe);
 void              ofdm_dsp_status(const ofdm_frontend_t *fe, ofdm_status_t *out);
 const ofdm_osd_t *ofdm_dsp_osd(const ofdm_frontend_t *fe);
 

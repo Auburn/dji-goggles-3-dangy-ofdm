@@ -895,6 +895,7 @@ typedef struct {
     uint64_t  sym;
     uint32_t  epoch;    /* the tracker's resets so far: a slot from before the last one is not this symbol's past */
     uint8_t   good;
+    uint64_t  came_us;                        /* ofdm_frontend_came */
 } eq_in_t;
 
 #if defined(__aarch64__)
@@ -1078,6 +1079,8 @@ struct ofdm_frontend {
     ofdm_frame_cb_t        on_frame;
     void                 *on_ctx;
     ofdm_row_cb_t          on_row;
+    uint64_t               came_us;         /* the tracker's: of the samples that are pushed */
+    uint64_t               row_us;          /* the equalizer's: of the symbol that it is at */
     void                 *row_ctx;
 };
 
@@ -2502,6 +2505,7 @@ static void fe_equalize_in(ofdm_frontend_t *fe, uint64_t slot) {
     uint64_t s = in->sym - (uint64_t)fe->look;
     const eq_in_t *then = &fe->own[(slot - (uint64_t)fe->look) % fe->n_own];
     if (then->sym != s || then->epoch != in->epoch) return;
+    fe->row_us = then->came_us;
     {   /* the next symbol to equalize was stored `look` symbols ago and has left the cache since: fetch it now, while
          * this one runs (on the goggles the equalizer otherwise waited on memory) */
         const char *nx = (const char *)&fe->own[(slot + 1u - (uint64_t)fe->look) % fe->n_own];
@@ -2821,6 +2825,7 @@ static void fe_track(ofdm_frontend_t *fe) {
         in->B = B;
         in->dc = (float)(-fe_carrier_hz(fe) / fe->sp);
         in->good = (uint8_t)good;
+        in->came_us = fe->came_us;
         eq_msg_t msg = { EQ_SYM, 0, 0, 0, slot };
         eq_send(fe, msg);
 
@@ -3160,6 +3165,9 @@ void ofdm_frontend_push_iq66_direct(ofdm_frontend_t *fe, ofdm_resampler_t *rs,
                                    ofdm_frame_cb_t on_frame, void *ctx) {
     fe_push_packed_direct(fe, rs, iq66, rem, shift, 3, on_frame, ctx);
 }
+
+void ofdm_frontend_came(ofdm_frontend_t *fe, uint64_t t_us) { fe->came_us = t_us; }
+uint64_t ofdm_frontend_row_came(const ofdm_frontend_t *fe) { return fe->row_us; }
 
 void ofdm_frontend_set_row_cb(ofdm_frontend_t *fe, ofdm_row_cb_t on_row, void *ctx) {
     if (!fe) return;

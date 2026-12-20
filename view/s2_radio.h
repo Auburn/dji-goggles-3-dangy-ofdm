@@ -69,6 +69,8 @@ int s2_radio_gain(int gain_db, int two_ant);
  * Pointer stays valid until s2_radio_done(). */
 const struct s2_ofdm_sym_pkt *s2_radio_next(int timeout_ms, size_t *out_count);
 void s2_radio_done(void);
+/* When the chunk that s2_radio_next() gave came in over USB, us; before s2_radio_done() */
+uint64_t s2_radio_came(void);
 
 /* Read current host + AP telemetry snapshot (128 B including 4-ant RMS/peak/gain/clip/CP stats). */
 void s2_radio_stats(s2_radio_stats_t *out);

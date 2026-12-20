@@ -41,6 +41,7 @@ typedef struct {
     pthread_t       th;
 
     uint8_t        *ring;      /* S2_RING_SLOTS * S2_DEMOD_CHUNK_SZ */
+    uint64_t        came[S2_RING_SLOTS];       /* when, us */
     uint32_t        head;      /* producer slot */
     uint32_t        tail;      /* consumer slot */
     pthread_mutex_t mu;
@@ -588,6 +589,7 @@ static void *s2_reader_fn(void *arg) {
             if (used < S2_RING_SLOTS) {
                 uint32_t slot = g_s2.head & (S2_RING_SLOTS - 1u);
                 memcpy(g_s2.ring + (size_t)slot * S2_DEMOD_CHUNK_SZ, reaped->buffer, S2_DEMOD_CHUNK_SZ);
+                g_s2.came[slot] = last_rx;
                 g_s2.head++;
                 g_s2.st.chunks++;
                 g_s2.st.syms += S2_DEMOD_CHUNK_SYMS;
@@ -713,6 +715,8 @@ const struct s2_ofdm_sym_pkt *s2_radio_next(int timeout_ms, size_t *out_count) {
     if (out_count) *out_count = S2_DEMOD_CHUNK_SYMS;
     return p;
 }
+
+uint64_t s2_radio_came(void) { return g_s2.came[g_s2.tail & (S2_RING_SLOTS - 1u)]; }
 
 void s2_radio_done(void) {
     pthread_mutex_lock(&g_s2.mu);

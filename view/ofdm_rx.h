@@ -26,6 +26,8 @@ typedef struct {
     void (*push_iq66_direct)(ofdm_frontend_t *fe, ofdm_resampler_t *rs, const uint8_t *iq, size_t pairs, unsigned shift,
                              ofdm_frame_cb_t on_frame, void *ctx);
     void (*set_row_cb)(ofdm_frontend_t *fe, ofdm_row_cb_t on_row, void *ctx);
+    void (*came)(ofdm_frontend_t *fe, uint64_t t_us);
+    uint64_t (*row_came)(const ofdm_frontend_t *fe);
     void (*set_doubt)(ofdm_frontend_t *fe, int on);
     int  (*start_thread)(ofdm_frontend_t *fe);
     void (*drain)(ofdm_frontend_t *fe);

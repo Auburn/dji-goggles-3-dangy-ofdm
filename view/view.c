@@ -494,6 +494,8 @@ typedef struct {
     pthread_mutex_t mu;                                        /* the counters below, since the last log line */
     uint32_t      n_pic, us_tail, us_tail_max, us_push, us_cpu, n_early, n_late, n_sync;
     int64_t       us_sync;                                     /* whole picture received -> the sync that shows it */
+    uint32_t      n_came, us_came, us_shown, us_shown_max;     /* the USB block that a picture begins with came in -> the picture's
+                                                                * beginning was found, -> that sync: with both engines the same */
 } pic_worker_t;
 
 static void first_in_line(int prio);
@@ -925,6 +927,13 @@ static void *pic_worker_fn(void *arg) {
             w->n_early += (uint32_t)was_early;
             w->n_late += was_early && early.sync && (double)t_drawn > (double)early.sync + beam_last(early.panel);
             if (early.sync) { w->n_sync++; w->us_sync += (int64_t)early.sync - (int64_t)t_end; }
+            if (early.sync > s->t_came && s->t_begin >= s->t_came && s->t_came) {
+                const uint32_t shown = (uint32_t)(early.sync - s->t_came);
+                w->n_came++;
+                w->us_came += (uint32_t)(s->t_begin - s->t_came);
+                w->us_shown += shown;
+                if (shown > w->us_shown_max) w->us_shown_max = shown;
+            }
             w->us_tail += tail;
             w->us_push += (uint32_t)(t - t_drawn);
             w->us_cpu += cpu;
@@ -956,7 +965,8 @@ static void *pic_worker_fn(void *arg) {
 
 /* tail: from the whole picture received to handed to the display, push (OSD and hand-over) included;
  * cpu: decoding and stretching; sync: from the whole picture received to the refresh that shows it (negative: it began
- * before the end); early: handed over before the last row; late: of those, with a row written after the panel read it */
+ * before the end); usb2pic, usb2sync: from the USB block (E3T: 0.8 ms of samples, DSP: 1.25 ms of symbols) that a picture
+ * begins with to its beginning being found, and to that refresh (mean, longest); early: handed over before the last row; late: of those, with a row written after the panel read it */
 static void pic_times(pic_worker_t *w, char *out, size_t n) {
     pthread_mutex_lock(&w->mu);
     const double k = w->n_pic ? 1e-3 / w->n_pic : 0.0;
@@ -973,6 +983,10 @@ static void pic_times(pic_worker_t *w, char *out, size_t n) {
     w->n_sync = w->n_early = w->n_late = 0;
     w->us_sync = 0;
     at = strlen(out);
+    const double c = w->n_came ? 1e-3 / w->n_came : 0.0;
+    snprintf(out + at, n - at, " usb2pic=%.2f usb2sync=%.2f/%.2fms", w->us_came * c, w->us_shown * c, w->us_shown_max * 1e-3);
+    w->n_came = w->us_came = w->us_shown = w->us_shown_max = 0;
+    at = strlen(out);
     snprintf(out + at, n - at, " flip=%.1f/%.1f/%.1fms", ss.flip_min * 1e-3, ss.flips ? ss.flip_sum * 1e-3 / ss.flips : 0.0,
              ss.flip_max * 1e-3);
     pthread_mutex_lock(&G.mu);
@@ -987,7 +1001,7 @@ static void pic_times(pic_worker_t *w, char *out, size_t n) {
 /* both on the decoder's thread: the cells are only valid during the call */
 static void on_live_row(void *vctx, int row, const uint8_t *cells, size_t n, const ofdm_mode_t *mode) {
     pic_worker_t *w = (pic_worker_t *)vctx;
-    if (row < 0) ps_begin(&w->ps, mode);
+    if (row < 0) ps_begin(&w->ps, mode, g_rx->row_came(w->lctx->fe));
     else ps_row(&w->ps, row, cells, n, mode);
 }
 
@@ -1464,6 +1478,7 @@ typedef struct {
     uint8_t        *iq_buf[FE_Q_SLOTS];
     uint8_t         iq_shift[FE_Q_SLOTS];
     uint8_t         ant_changed[FE_Q_SLOTS];
+    uint64_t        came_us[FE_Q_SLOTS];
     size_t          len[FE_Q_SLOTS];
     size_t          cap;
     int             direct_iq44;
@@ -1515,6 +1530,7 @@ static void *fe_worker_fn(void *arg) {
             uint8_t ant_sw = w->ant_changed[idx];
             size_t n = w->len[idx];
 
+            g_rx->came(w->fe, w->came_us[idx]);
             if (ant_sw) g_rx->antenna_changed(w->fe);
             if (w->direct_iq44) {
                 if (w->iq_fmt == IQP_FMT_IQ88_27M)      g_rx->push_iq88_direct(w->fe, w->rs, iq_data, n, iq_sh, on_live_frame, w->pic);
@@ -1968,6 +1984,7 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
             unsigned slot = wk.wr % FE_Q_SLOTS;
             if (!full) {
                 wk.ant_changed[slot] = (uint8_t)pending_ant_sw;
+                wk.came_us[slot] = f->t_us;
                 pending_ant_sw = 0;
                 if (direct_iq44) {
                     memcpy(wk.iq_buf[slot], f->u.bytes + sizeof(struct iqp_frame_hdr), plen);
@@ -2081,7 +2098,7 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
                 uint32_t df = usb_frames - prev_usb; prev_usb = usb_frames;
                 const uint64_t log_shown = __atomic_load_n(&lctx.shown_frames, __ATOMIC_RELAXED);
                 /* cyc: the hook's packer, core cycles a sample; its budget at 620 MHz and 20.48 MS/s is about 30 */
-                char logline[1100], pt[320];
+                char logline[1300], pt[480];
                 pic_times(&pic, pt, sizeof pt);
                 snprintf(logline, sizeof logline,
                          "open_ofdm: %dMHz ant=%d usb/2s=%u ovr=%u rlost=%llu qdrop=%u cyc=%.1f ucyc=%.1f cpcyc=%.1f g=%ddB pk=%u locked=%d conj=%d cp=%.2f hr=%.2f pil=%.2f d=%d mode=%s frames=%llu shown=%llu rep=%llu evm=%.1fdB pauses=%u paused=%llu drop=%llu apwr=%u,%u,%u,%u %s lag=%.1fms feq=%u osd=%d/%llu/%llu st=%02x/%u gains=%u low=%u clip=%u stall=%u/%u rx=%s dc=%d\n",
@@ -2392,6 +2409,7 @@ static int run_live_dsp(int freq_mhz, int band_sel, int use_nco, int gain_db, in
                     }
                 }
 
+                ofdm_dsp_came(fe, s2_radio_came());
                 for (size_t i = 0; i < cnt; i++) {
                     if (pkts[i].magic != S2_OFDM_SYM_PKT_MAGIC) continue;
                     last_bpwr = pkts[i].band_pwr;
