@@ -19,7 +19,14 @@
 
 #include "s2_cp_follow.h"
 
-#define S2_FOLLOW2_LEAD     3u      /* banks from the last pilots to the first use of the weights */
+/* An odd bank is compared with the averages of 3 or 5 banks before, in turn: the weights made after a bank are used from
+ * the 3rd to the 5th after it. Where the symbols wait for their weights (S2_DEM_DELAY in ap_ofdm.c) that is less. */
+#ifndef S2_FOLLOW2_LEAD
+#define S2_FOLLOW2_LEAD     3u      /* banks from the last pilots to the first use of the weights; odd */
+#endif
+#ifndef S2_FOLLOW2_SPAN
+#define S2_FOLLOW2_SPAN     2u      /* and so many more, every other time: 2 or 0 */
+#endif
 #define S2_FOLLOW2_TRAIN    14      /* places compared in a bank, every 8th */
 #define S2_FOLLOW2_FORGET   (1.0f / 64.0f)
 #ifndef S2_FOLLOW2_OWN
@@ -143,11 +150,9 @@ static S2_DEMOD_NOINLINE uint32_t s2_cp_follow2_pilots(const uint8_t *gpre, uint
     return cnt;
 }
 
-/* An odd bank is compared with the averages of 3 or 5 banks before, in turn: the weights made after a bank are used from
- * the 3rd to the 5th after it. */
 static inline uint32_t s2_cp_follow2_from(uint32_t bank)
 {
-    return bank - S2_FOLLOW2_LEAD - (bank & 2u);
+    return bank - S2_FOLLOW2_LEAD - (bank & S2_FOLLOW2_SPAN);
 }
 
 /* The mix of the three averages that would have told this bank best */

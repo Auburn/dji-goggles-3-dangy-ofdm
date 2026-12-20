@@ -2,7 +2,8 @@
 /* 4-antenna weights that follow (ant4/hook/s2/s2_cp_follow.h): made-up pilots through known channels. What the weights
  * make of those channels has to be one and the same real number on every data carrier.
  * cc -std=gnu11 -O1 -fsanitize=address,undefined -o t test/cp_follow_test.c -lm && ./t
- * The same once more with -DS2_CP_FOLLOW_FAST=1: s2_cp_follow2.h, the image of "Faster weights that follow". */
+ * The same once more with -DS2_CP_FOLLOW_FAST=1: s2_cp_follow2.h, the image of "Faster weights that follow"; and with
+ * -DS2_FOLLOW2_LEAD=1u -DS2_FOLLOW2_SPAN=0u besides: that of "Steadier picture in motion", used three banks nearer. */
 #include <assert.h>
 #include <complex.h>
 #include <math.h>
@@ -10,7 +11,7 @@
 #include <string.h>
 #ifdef S2_CP_FOLLOW_FAST
 #include "../ant4/hook/s2/s2_cp_follow2.h"
-enum { FAST = 1 };
+enum { FAST = 1, NEARER = (S2_FOLLOW2_LEAD == 1u) ? 3 : 0 };
 static struct s2_cp_follow2 t;
 static uint32_t count;                  /* the number of a bank need not be the one that the channel is made for */
 #define FOLLOW_BANK(...) s2_cp_follow2_bank(&t, count++, __VA_ARGS__)
@@ -19,7 +20,7 @@ static uint32_t count;                  /* the number of a bank need not be the 
 #define s2_cp_follow_shift s2_cp_follow2_shift
 #else
 #include "../ant4/hook/s2/s2_cp_follow.h"
-enum { FAST = 0 };
+enum { FAST = 0, NEARER = 0 };
 static struct s2_cp_follow t;
 #define FOLLOW_BANK(...) s2_cp_follow_bank(&t, __VA_ARGS__)
 #endif
@@ -144,7 +145,7 @@ int main(void)
         worst = -99.0f;
         for (int b = 0; b < 400; b++) {
             bank(b, 15u);
-            if (b > 30 && b % 3 == 0) { const float x = check(b + 3, -1, 0u); if (x > worst) worst = x; }
+            if (b > 30 && b % 3 == 0) { const float x = check(b + 3 - NEARER, -1, 0u); if (x > worst) worst = x; }
         }
         if (hz % 25 == 0 || hz == 15) printf("%3d Hz: worst %.1f dB\n", hz, worst);
         assert(worst < (hz <= 60 ? -20.0f : -14.0f));
@@ -161,7 +162,7 @@ int main(void)
         int n = 0;
         for (int b = 0; b < 600; b++) {
             bank(b, 15u);
-            if (b > 200 && b % 3 == 0) { sum += powf(10.0f, 0.1f * check(b + 4, -1, 0u)); n++; }
+            if (b > 200 && b % 3 == 0) { sum += powf(10.0f, 0.1f * check(b + 4 - NEARER, -1, 0u)); n++; }
         }
         const float m = 10.0f * log10f(sum / (float)n);
         printf("%3.0f Hz, noise %.4f: mean %.1f dB\n", fd, noise, m);

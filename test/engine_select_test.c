@@ -41,6 +41,9 @@ int main(void) {
     CHECK(!s.follow_fast);                              /* nor that */
     s = with("follow=1\nfollow_fast=1\n");             CHECK(s.follow == 1 && s.follow_fast == 1);
     s = with("follow=1\n");                            CHECK(s.follow == 1 && s.follow_fast == 0);
+    CHECK(!s.steady);                                   /* nor that */
+    s = with("steady=1\n");                            CHECK(s.steady == 1 && s.follow == 0 && s.follow_fast == 0);
+    s = with("steady=yes\n");                          CHECK(s.steady == 0);
     s = with("engine=E3T\n");
     CHECK(ofdm_engine_pick(-1, 0, &s) == E3T && ofdm_engine_pick(DSP, 0, &s) == DSP);
     printf(fails ? "%d FAILED\n" : "engine_select: ok\n", fails);

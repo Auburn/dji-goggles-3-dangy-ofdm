@@ -40,6 +40,24 @@ needs about a tenth less time than with the other image (instructions counted in
 the other processors do is unchanged, and so is the way back to the full build on overruns. Only simulated, never run on
 the radio. Test: `../test/cp_follow_test.c` with `-DS2_CP_FOLLOW_FAST=1`.
 
+**Symbols that wait for their weights.** The CP needs about three banks (0.47 ms) from the pilots to the weights, so both
+ways above have to tell the channel ahead, and telling ahead is what goes wrong in fast motion. Here the spectra of the four
+antennas stay in DSP memory for three banks before they are combined. The weights then meet the symbols that they were made
+from, or ones up to two banks younger. Pilots, timing, NCO and gain still run on the newest bank, so the loops are as quick as before.
+
+| File | Change |
+|---|---|
+| `hook/ap_ofdm.c` | `S2_DEM_DELAY=3`: combines the oldest bank first and puts the new one into its place; slices and numbers the packets of that bank; weights carry the window position they were made at |
+| `hook/cp_ofdm.c` | `S2_CP_SHIFT_WAITS`: a step of the window does not stop the CP while following |
+| `hook/s2/s2_cp_follow2.h` | `S2_FOLLOW2_LEAD=1`, `S2_FOLLOW2_SPAN=0`: the mix is measured for one bank ahead |
+| `hook/build_ap_ofdm.py` | targets `ap-steady`, `cp-steady` |
+| `follow/ap_ofdm_steady.bin`, `follow/cp_ofdm_steady.bin` | built with `--toolchain ndk`; they belong together |
+
+It takes 128 KiB of DSP memory that nothing else here uses (`0x5c000` to `0x7bfff`; the stack is above), no shared memory and no
+additional work for the DSP. After a start or a restart the first 12 packets are empty (no magic), which the host skips.
+The setting is **Steadier picture in motion** (off by default). Without the defines all images are the same byte for byte.
+Only simulated, never run on the radio; whether that part of the DSP memory is as quick as the rest is not known.
+
 ## Keeping it apart
 
 The files are kept apart from `../hook`, `../dsp` and `../assets`, which the 2-antenna firmware is built from, so that each can be
@@ -51,4 +69,5 @@ into `follow/`, but writes them to `assets/`: move them and restore upstream's.
 
 The package knows file names only, no directories, so it takes the copies `../assets/ap_ofdm4.bin`, `cp_ofdm4.bin` and
 `dsp_rpc4.bin` (the same as `assets/` here), `ap_ofdm4f.bin`, `cp_ofdm4f.bin` and `cp_ofdm4g.bin` (the same as `ap_ofdm.bin`,
-`cp_ofdm.bin` and `cp_ofdm_fast.bin` in `follow/`). `dsp_boot.bin` is the same file for both.
+`cp_ofdm.bin` and `cp_ofdm_fast.bin` in `follow/`), and `ap_ofdm4s.bin` and `cp_ofdm4s.bin` (`ap_ofdm_steady.bin` and
+`cp_ofdm_steady.bin` there). `dsp_boot.bin` is the same file for both.

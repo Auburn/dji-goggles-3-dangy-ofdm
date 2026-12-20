@@ -804,7 +804,13 @@ static void cp_mrc_poll_ingest(void *ctx)
         g_follow_shift      = 0;
         g_follow_pub_seq    = seq;
     }
+#ifdef S2_CP_SHIFT_WAITS
+    /* While following, the shift waits with its bank (cp_follow_put); the full build's history, which takes long to turn, is
+     * not in use. Weights under way stay good: this AP image knows by what comes back with them where their bank was. */
+    if ((flags & S2_CP_MRC_REQ_SHIFT_REF) && !(flags & S2_CP_MRC_REQ_FOLLOW)) {
+#else
     if (flags & S2_CP_MRC_REQ_SHIFT_REF) {
+#endif
         s2_cp_mrc_engine_shift_ref(&g_mrc_eng, g_mrc_ctrl.req_shift_samps);
         if (!(flags & S2_CP_MRC_REQ_FOLLOW)) cp_follow_shift(&g_follow, g_mrc_ctrl.req_shift_samps);
         g_mrc_abort_build = 1u;
