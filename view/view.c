@@ -646,16 +646,22 @@ static void shot_write(const screen_buf_t *b, int w, int h) {
     fclose(f);
 }
 
-static void finish_picture(live_ctx_t *ctx, screen_buf_t *b, const ofdm_mode_t *mode,
-                           const ofdm_osd_t *osd) {
+static void finish_picture_rows(live_ctx_t *ctx, screen_buf_t *b, const ofdm_mode_t *mode,
+                                const ofdm_osd_t *osd, int rows_ready) {
     if (osd && __atomic_load_n(&g_show_osd, __ATOMIC_RELAXED))     /* NULL: it is in the picture already */
         draw_osd_rows(b->y, b->stride, mode->w, mode->h, osd, 0, mode->h, 0);
     if (mode && __atomic_exchange_n(&g_shot, 0, __ATOMIC_RELAXED)) shot_write(b, mode->w, mode->h);
     pthread_mutex_lock(&ctx->screen_mu);
-    screen_push(b);
+    if (rows_ready > 0) screen_push_rows(b, rows_ready);
+    else screen_push(b);
     __atomic_fetch_add(&ctx->shown_frames, 1u, __ATOMIC_RELAXED);
     __atomic_store_n(&ctx->last_frame_us, now_us(), __ATOMIC_RELEASE);
     pthread_mutex_unlock(&ctx->screen_mu);
+}
+
+static void finish_picture(live_ctx_t *ctx, screen_buf_t *b, const ofdm_mode_t *mode,
+                           const ofdm_osd_t *osd) {
+    finish_picture_rows(ctx, b, mode, osd, 0);
 }
 
 static void pin_core(int core) {
@@ -729,13 +735,13 @@ static int panel_hides(void) {
     return r;
 }
 
-/* As the Analog mod's pace_now(), from where the times come (screen.h) */
-#define PANEL_STARTS 6
+/* As the Analog mod's pace_now(), with empirical turn-on residual learning so VOP bimodal start settles <= 0.55 ms */
+#define PANEL_STARTS 8
 #define PANEL_SYNCS  7
 static void panel_set(void) {
-    double t[PANEL_SYNCS], missed = 0.0, first = 0.0;
-    int ok = 0, tries = 0, fast = 0, took = 1;
-    char all[80] = "";
+    double t[PANEL_SYNCS], missed = 0.0, first = 0.0, trim_fast = 0.0, trim_slow = 0.0;
+    int ok = 0, tries = 0, fast = 0, took = 1, have_fast = 0, have_slow = 0;
+    char all[96] = "";
     pthread_mutex_lock(&G.mu);
     gl_take(&G.g);
     const int h = G.g.h, v = G.g.v;
@@ -745,7 +751,8 @@ static void panel_set(void) {
         int h0, v0;
         if (screen_timing(&h0, &v0) < 0) { h0 = SCREEN_H100; v0 = SCREEN_V100; }
         const double was = h0 * (double)v0 / BEAM_PIXELS;
-        const double after = fast ? SCREEN_START_FAST : h == h0 && v == v0 ? SCREEN_START : screen_is_ours() ? SCREEN_START_NEW : SCREEN_START_100;
+        const double base_after = fast ? SCREEN_START_FAST : h == h0 && v == v0 ? SCREEN_START : screen_is_ours() ? SCREEN_START_NEW : SCREEN_START_100;
+        const double after = base_after + (fast ? (have_fast ? trim_fast : 0.0) : (have_slow ? trim_slow : 0.0));
         const double takes = was + after;
         ok = screen_stop(h, v) == 0;
         const double soon = (double)now_us() + 300.0 + takes, start = at + ceil((soon - at) / T) * T - takes;
@@ -760,9 +767,27 @@ static void panel_set(void) {
         if (ok) { gl_sort(t, n); missed = t[n / 2]; }
         if (!tries) first = missed;
         snprintf(all + strlen(all), sizeof all - strlen(all), " %.1f", missed / 1e3);
-        const double e = fmod(after + missed - SCREEN_START_FAST, T);       /* the next start is rather of the same kind */
-        fast = fabs(e) < 300.0 || T - fabs(e) < 300.0;
-    } while (++tries < PANEL_STARTS && ok && took && !__atomic_load_n(&G.quit, __ATOMIC_RELAXED) && (missed < -400.0 || (missed > 900.0 && (tries < 2 || missed > 2500.0))));
+        const double raw_end = base_after + (fast ? (have_fast ? trim_fast : 0.0) : (have_slow ? trim_slow : 0.0)) + missed;
+        const double e = fmod(raw_end - SCREEN_START_FAST, T);
+        const int was_fast_branch = fabs(e) < 2800.0 || T - fabs(e) < 2800.0;
+        if (ok) {
+            if (was_fast_branch) {
+                double df = fmod(raw_end - SCREEN_START_FAST, T);
+                if (df > T / 2) df -= T;
+                if (df < -T / 2) df += T;
+                trim_fast = df;
+                have_fast = 1;
+            } else {
+                const double ref_slow = (h == h0 && v == v0) ? SCREEN_START : SCREEN_START_NEW;
+                double ds = fmod(raw_end - ref_slow, T);
+                if (ds > T / 2) ds -= T;
+                if (ds < -T / 2) ds += T;
+                trim_slow = ds;
+                have_slow = 1;
+            }
+        }
+        fast = was_fast_branch;
+    } while (++tries < PANEL_STARTS && ok && took && !__atomic_load_n(&G.quit, __ATOMIC_RELAXED) && (missed < -250.0 || missed > 550.0));
     screen_rhythm(ok ? T : 0.0);
     if (!ok || !took) screen_own_rate();
     pthread_mutex_lock(&G.mu);
@@ -917,7 +942,7 @@ static void pic_row_done(void *vctx, int row) {
     else if ((bm.own <= 0.0 || e->slow) && !beam_go(&bm, now, now + (uint64_t)((e->rows - 1 - row) * e->row_us + e->strip_us))) return;
     e->sync = beam_next(&bm, now);
     e->pushed = 1;
-    finish_picture(e->ctx, e->b, NULL, NULL);
+    finish_picture_rows(e->ctx, e->b, NULL, NULL, (row + 1) * e->lh);
 }
 
 /* The 2D unit for pic_job_strips(). What it writes into is always the display's own buffer */

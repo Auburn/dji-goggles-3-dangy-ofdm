@@ -131,7 +131,7 @@ static uint8_t *g_pk_fast;
 COLD static int usb_send_all(void *dev, const uint8_t *src, uint32_t len);
 
 /* Map 0x73000000..0x733fffff (4 MiB SHARERAM/HARQRAM) RW via unused MPU region R12 */
-static void map_shareram_mpu_r12(void)
+COLD static void map_shareram_mpu_r12(void)
 {
     REG32(MPU_RNR)  = 12u;
     REG32(MPU_RBAR) = 0x73000000u | 0x10u | 12u;
@@ -293,7 +293,7 @@ static int is_valid_nf(uint32_t nf)
 }
 
 /* Let the stock search run again: it is what carries out a tune or a bw change */
-static void search_release(void)
+COLD static void search_release(void)
 {
     if (REG32(L1C_SEARCH_BR) == L1C_SEARCH_HOLD) {
         REG32(L1C_SEARCH_BR) = L1C_SEARCH_STOCK;
@@ -304,7 +304,7 @@ static void search_release(void)
 /* Hold the search, but only on the channel and bw asked for (waiting up to wait_ms for the
  * radio to get there) and only if the firmware has the word we know. Otherwise nothing is
  * written and the stream runs with pauses. */
-static int code_swap(uint32_t addr, uint32_t from, uint32_t to)
+COLD static int code_swap(uint32_t addr, uint32_t from, uint32_t to)
 {
     if (REG32(addr) != from) return 0;
     REG32(addr) = to;
@@ -508,7 +508,7 @@ static struct {
  * (read only; the gain session's static analysis and 10 radio starts, 2026-12-09) */
 #define L1C_CAL_MODE(a) (0x7120eb50u + 2u * 0x70u + (a) * 0x1cu)
 
-static void pk_antenna_read_meters(uint32_t x[ANTENNAS])
+COLD static void pk_antenna_read_meters(uint32_t x[ANTENNAS])
 {
     for (uint32_t i = 0; i < ANTENNAS; i++) {
         const uint32_t t = REG32(RXDFE_TICKS(i));
@@ -524,7 +524,7 @@ static void pk_antenna_read_meters(uint32_t x[ANTENNAS])
     g_rx_on = (x[0] ? 1u : 0u) | (x[1] ? 2u : 0u) | (x[2] ? 4u : 0u) | (x[3] ? 8u : 0u);
 }
 
-static uint32_t pk_antenna_best(void)
+COLD static uint32_t pk_antenna_best(void)
 {
     uint32_t x[ANTENNAS];
     pk_antenna_read_meters(x);
@@ -533,7 +533,7 @@ static uint32_t pk_antenna_best(void)
 
 /* The second antenna of a combined stream: the strongest of the others that does not clip; the one it has stays until
  * another is 1.5 dB better */
-static uint32_t pk_antenna_mate(uint32_t best, uint32_t cur)
+COLD static uint32_t pk_antenna_mate(uint32_t best, uint32_t cur)
 {
     uint32_t s[ANTENNAS], pick = best;
     for (uint32_t i = 0; i < ANTENNAS; i++) {
@@ -554,7 +554,7 @@ static uint32_t pk_antenna_mask(void)
 
 /* A full frame of one antenna with this peak: what the meters read for a level, so that antenna_pick knows which
  * antennas clip. Only from levels where neither the samples' steps nor clipping bend the ratio. */
-static void pk_antenna_scale(uint32_t peak)
+COLD static void pk_antenna_scale(uint32_t peak)
 {
     const uint32_t x = g_pk_ant.x[g_pk_ant.sent];
     if (peak < 300u || peak > 1400u || x < 4096u) return;
@@ -596,7 +596,7 @@ COLD static void pk_cal_align(void)
     }
 }
 
-static uint32_t pk_antenna_start(void)
+COLD static uint32_t pk_antenna_start(void)
 {
     if (g_pk_ant.comb || g_pk_ant.slow_ofdm) pk_cal_align();
     g_pk_ant.a.started = 0u; g_pk_ant.a.now = 2u; g_pk_ant.a.stay = 0u; g_pk_ant.a.turns = 0u;
@@ -620,7 +620,7 @@ static uint32_t pk_antenna_start(void)
 }
 
 /* wr: the write offset, sub: bytes of a subframe, len: of the ring */
-static void pk_antenna_watch(uint32_t wr, uint32_t sub, uint32_t len)
+COLD static void pk_antenna_watch(uint32_t wr, uint32_t sub, uint32_t len)
 {
     const uint32_t k = wr / sub, in = wr % sub;
     if (k == g_pk_ant.sub || in < sub / 8u || in > sub * 5u / 8u) return;
@@ -693,7 +693,7 @@ static void pk_dcache_all(uint32_t reg)
  * priority over R12, the hook's non-cacheable window on all of SHARERAM.
  * MPU R14: write-through no-write-allocate over CP_OUT_SLOT0/1 (0x611d0000..0x611effff,
  * subregions 5 and 6 of 512 KiB at 0x61180000) for burst L1D reads during usb_send_all. */
-static void pk_cache_regions(int on)
+COLD static void pk_cache_regions(int on)
 {
     __asm__ volatile("cpsid i" ::: "memory");
     REG32(MPU_RBAR) = 0x73200000u | 0x10u | 13u;
@@ -1861,7 +1861,7 @@ struct raw_stats {
     uint32_t ring_lo, ring_hi, slot0, slot1b, cur_nf, rx_ticks2, rx_ticks3, spare;
 };
 
-static void raw_test(void *dev, uint32_t windows, uint32_t ant_mask, uint32_t flags, uint32_t win)
+COLD static void raw_test(void *dev, uint32_t windows, uint32_t ant_mask, uint32_t flags, uint32_t win)
 {
     const uint32_t base = get_live_dump_base();
     struct raw_stats st;

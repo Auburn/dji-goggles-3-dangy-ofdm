@@ -14,6 +14,7 @@ int  screen_resize(int w, int h);
 screen_buf_t *screen_get(void);         /* a buffer to draw into, NULL while the display has all */
 void screen_put_back(screen_buf_t *b);  /* not shown after all */
 int  screen_push(screen_buf_t *b);
+int  screen_push_rows(screen_buf_t *b, int rows_ready);
 void screen_beam(beam_t *b);             /* the panel's rhythm so far */
 void screen_stats(screen_stats_t *s);   /* the flip times (us) start anew */
 /* The picture that is on the panel: what is written to it shows at the panel's next pass over those rows, once
