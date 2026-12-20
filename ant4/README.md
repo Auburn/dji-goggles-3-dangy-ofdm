@@ -40,6 +40,16 @@ needs about a tenth less time than with the other image (instructions counted in
 the other processors do is unchanged, and so is the way back to the full build on overruns. Only simulated, never run on
 the radio. Test: `../test/cp_follow_test.c` with `-DS2_CP_FOLLOW_FAST=1`.
 
+### Correct after combining
+
+`follow/ap_ofdm_refine.bin` is the AP image with `-DS2_AP_REFINE=1` (target `ap-refine`, writes to `follow/` itself). The weights
+are three to five banks old when they are used. After combining, each bank of four symbols is measured by its own 24 continual and
+28 scattered pilots a symbol, a size and phase for every 32 carriers (`hook/s2/s2_ofdm_refine.h`), and the DSP turns it back before
+it slices. What noise alone would give is not used, so standing still nothing is lost. DSP and CP images are unchanged; the added
+work is commands the DSP already knows (GATHER, CMUL_CONJ). It is on only while the weights follow, so running out of time turns
+both off. Only simulated, never run on the radio. Cost, counted and not measured on the radio: 52 us of DSP time a chunk and some
+4000 instructions of the AP a bank. Tests: `../test/refine_test.c`, `../test/refine_dsp_test.py`.
+
 ## Keeping it apart
 
 The files are kept apart from `../hook`, `../dsp` and `../assets`, which the 2-antenna firmware is built from, so that each can be
@@ -51,4 +61,4 @@ into `follow/`, but writes them to `assets/`: move them and restore upstream's.
 
 The package knows file names only, no directories, so it takes the copies `../assets/ap_ofdm4.bin`, `cp_ofdm4.bin` and
 `dsp_rpc4.bin` (the same as `assets/` here), `ap_ofdm4f.bin`, `cp_ofdm4f.bin` and `cp_ofdm4g.bin` (the same as `ap_ofdm.bin`,
-`cp_ofdm.bin` and `cp_ofdm_fast.bin` in `follow/`). `dsp_boot.bin` is the same file for both.
+`cp_ofdm.bin` and `cp_ofdm_fast.bin` in `follow/`), and `ap_ofdm4h.bin` (`ap_ofdm_refine.bin` there). `dsp_boot.bin` is the same file for both.

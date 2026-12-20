@@ -32,6 +32,7 @@ typedef struct {
     int ant_fast;   /* 1 = with v4: the four antennas' weights anew every radio frame, not every 2nd */
     int follow;     /* 1 = DSP with 4 antennas: our firmware, whose weights follow (ant4/README.md); 0 = upstream's */
     int follow_fast; /* with follow: the CP image whose forecast fits itself to the motion */
+    int follow_fix; /* with follow: the AP image that corrects each bank by its own pilots after combining */
     int read;       /* 1 = the file was there; else all of this is defaults */
 } ofdm_settings_t;
 

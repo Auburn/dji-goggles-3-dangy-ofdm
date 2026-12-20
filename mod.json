@@ -28,7 +28,7 @@
     "adds an OPENOFDM row to the stock Select Aircraft menu, which opens the channel list",
     "adds an OpenOFDM channel selector to the tinkerglass console's Apps and a status row on Home"
   ],
-  "assets": ["assets/icon.rgba", "assets/dsp_boot.bin", "assets/dsp_rpc.bin", "assets/ap_ofdm.bin", "assets/ap_ofdm4.bin", "assets/cp_ofdm4.bin", "assets/dsp_rpc4.bin", "assets/ap_ofdm4f.bin", "assets/cp_ofdm4f.bin", "assets/cp_ofdm4g.bin"],
+  "assets": ["assets/icon.rgba", "assets/dsp_boot.bin", "assets/dsp_rpc.bin", "assets/ap_ofdm.bin", "assets/ap_ofdm4.bin", "assets/cp_ofdm4.bin", "assets/dsp_rpc4.bin", "assets/ap_ofdm4f.bin", "assets/cp_ofdm4f.bin", "assets/cp_ofdm4g.bin", "assets/ap_ofdm4h.bin"],
   "build": {
     "preload": { "src": ["entry.c", "clip_poll.c", "stock_ui.c", "aircraft.c", "record.c", "rec_times.c", "movtime.c"] },
     "bins": {
@@ -83,6 +83,13 @@
       "default": false,
       "live": true,
       "help": "Experimental, only simulated, never run on the radio. Only with DSP 4 antennas and Weights that follow: the radio chip measures how fast the reflections change and looks ahead accordingly. Meant for fast flying. Takes effect the next time a channel is opened: leave with BACK and open it again."
+    },
+    "follow_fix": {
+      "type": "bool",
+      "label": "Correct after combining",
+      "default": false,
+      "live": true,
+      "help": "Experimental, only simulated, never run on the radio. Only with DSP 4 antennas and Weights that follow: each 0.16 ms is corrected once more by its own pilots after the antennas are combined. Meant for fast flying, best together with Faster weights that follow. Costs the radio chip more time; if that runs out, it goes back to the weights without following. Takes effect the next time a channel is opened: leave with BACK and open it again."
     },
     "dc_frame": {
       "type": "bool",

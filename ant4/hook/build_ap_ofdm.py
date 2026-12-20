@@ -50,6 +50,16 @@ TARGETS = {
         "expect_sp": 0x2006DE50,
         "vtor_base": 0x00000000,
     },
+    # "Correct after combining": ap_ofdm.c with s2_ofdm_refine.h; runs with either CP image of follow/. Not part of "all".
+    "ap-refine": {
+        "src": REPO / "hook" / "ap_ofdm.c",
+        "ld": REPO / "hook" / "ap_ofdm.ld",
+        "out": REPO / "follow" / "ap_ofdm_refine.bin",
+        "defs": ["-DS2_AP_REFINE=1"],
+        "max_bytes": 163840,
+        "expect_sp": 0x2006E500,
+        "vtor_base": 0x00000400,
+    },
     # "Faster weights that follow": cp_ofdm.c with s2_cp_follow2.h; runs with the AP image of follow/. Not part of "all".
     "cp-fast": {
         "src": REPO / "hook" / "cp_ofdm.c",
@@ -242,7 +252,7 @@ def compile_image(kind: str, tool: object, cfg: dict) -> tuple[bytes, bytes]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Build or verify hard-float assets/{ap,cp}_ofdm.bin")
-    ap.add_argument("--target", choices=("ap", "cp", "cp-fast", "all"), default="all",
+    ap.add_argument("--target", choices=("ap", "ap-refine", "cp", "cp-fast", "all"), default="all",
                     help="Which Cortex-M7 image(s) to build (default: all)")
     ap.add_argument("--toolchain", choices=("auto", "zig", "ndk", "gcc"), default="auto")
     ap.add_argument("--zig", default=None, help="Path to zig executable")
