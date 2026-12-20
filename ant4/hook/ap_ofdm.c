@@ -27,6 +27,7 @@
 #include "s2/s2_restart.h"
 #include "s2/s2_track_guard.h"
 #include "s2/s2_cp_follow.h"
+#include "s2/s2_rxlog.h"
 
 static struct s2_dwc3_dev g_usb;
 static uint32_t           g_cp_seq;
@@ -340,6 +341,7 @@ static inline void s2_cp_mrc_pull_weights(void)
     if (wg == g_ap_cp_seen_w_gen) return;
     cm7_dsb();
     g_ap_cp_seen_w_gen      = wg;
+    S2_RXLOG_BUILT(g_ofdm_dem.sym_in, mc->last_build_cyc);
     g_dem_w_slot            = mc->w_slot & 1u;
     g_ofdm_dem.g_baked      = mc->w_g_baked;
     s2_dem_frame_of_weights(mc->w_bake_acc);
@@ -1049,6 +1051,7 @@ static int s2_demod_ap_process_bank(uint32_t b, uint32_t ants, int allow_sync_wa
         }
         cm7_dsb();
     }
+    S2_RXLOG_PUT(bm->pkt_axi, bm->n_syms);
     uint32_t ta3 = cm7_cycles();
     g_ap_t_slc += ta3 - ta2;
 
@@ -2947,6 +2950,7 @@ static void handle_usb_cmd(const struct s2_usb_cmd *c)
         uint32_t skip_ah_cnt  = 0u;
         uint32_t restart_cnt  = 0u;
         uint32_t chunks_done  = 0u;
+        S2_RXLOG_RESET();
 
         for (uint32_t k = 0u; k < num_chunks; k++) {
             uint32_t tx_addr          = tx_buf[k % 3u];
@@ -2970,6 +2974,7 @@ static void handle_usb_cmd(const struct s2_usb_cmd *c)
                     g_dsp_nco_phase += (uint32_t)s_tot * g_dsp_nco_step;
                     pi_slip_cnt++;
                     s2_demod_moved(s_tot);
+                    S2_RXLOG_MOVED(s_tot, g_ofdm_dem.sym_in + g_dem_idx_off + 4u);
                 } else if (cp_anchor_pend != 0 && g_ofdm_dem.weights_valid &&
                            g_dem_w_step < 0 && g_dem_w_dirty == 0u &&
                            (!g_ap_cp_mrc_on || !s2_cp_mrc_ctrl_ap()->active_build)) {
@@ -2980,6 +2985,7 @@ static void handle_usb_cmd(const struct s2_usb_cmd *c)
                     s2_demod_centered(cp_s);
                     g_dem_bank[cur_b].cp_ref_shift = (int8_t)cp_s;
                     pi_slip_cnt++;
+                    S2_RXLOG_MOVED(cp_s, g_ofdm_dem.sym_in + g_dem_idx_off + 4u);
                 }
 
                 uint32_t t_wait = cm7_cycles();
@@ -3074,6 +3080,11 @@ static void handle_usb_cmd(const struct s2_usb_cmd *c)
                 /* CONCURRENTLY on AP: process Bank `prev_b` while DSP executes Bank `cur_b`!
                  * Never block on CP weight build inside the live streaming loop (allow_sync_wait=0). */
                 int32_t slip_sub = 0;
+                if (b == 1u) {      /* the bank worked on next is the chunk's first */
+                    S2_RXLOG_TAKE(&g_ofdm_dem, do_auto_fe ? &fe : 0, k, g_dem_idx_off, c->a0 >> S2_DEMOD_TRACK_SHIFT, track,
+                                  tg.prev_bad, g_ap_cp_mrc_on, g_ap_share_q8, overruns, restart_cnt, skip_ah_cnt,
+                                  sum_proc_us, sum_ap_us, sum_dsp_us);
+                }
                 (void)s2_demod_ap_process_bank(prev_b, ants, 0, c_tmp, g_tmp, good_tmp,
                                                ph_tmp, bp_tmp, idx_tmp, &slip_sub, &ap_cyc);
                 pi_slip_pend += slip_sub;

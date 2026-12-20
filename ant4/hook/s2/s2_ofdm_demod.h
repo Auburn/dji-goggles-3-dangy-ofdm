@@ -2234,7 +2234,9 @@ static S2_DEMOD_NOINLINE void s2_ofdm_demod_prep_slice_dg(struct s2_ofdm_demod *
     pkt->inner_q15 = (uint16_t)((in_q15 > 65535u) ? 65535u : in_q15);
     pkt->evm_q15   = (uint16_t)((ev_q15 > 65535u) ? 65535u : ev_q15);
     pkt->band_pwr  = bp_out;
+#ifndef S2_RXLOG         /* s2_rxlog.h writes it instead */
     pkt->reserved  = 0u;
+#endif
 }
 
 static inline void s2_ofdm_demod_prep_slice(struct s2_ofdm_demod *d,

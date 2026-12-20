@@ -54,6 +54,7 @@ void ofdm_settings_read(const char *path, ofdm_settings_t *s) {
     s->look_short = 0;
     s->follow = 0;
     s->follow_fast = 0;
+    s->rx_log = 0;
     s->read = 0;
     if (!path || !*path) return;
     FILE *f = fopen(path, "r");
@@ -91,6 +92,7 @@ void ofdm_settings_read(const char *path, ofdm_settings_t *s) {
         else if (!strcmp(line, "look_short")) s->look_short = on_flag(v, 0);
         else if (!strcmp(line, "follow")) s->follow = on_flag(v, 0);
         else if (!strcmp(line, "follow_fast")) s->follow_fast = on_flag(v, 0);
+        else if (!strcmp(line, "rx_log")) s->rx_log = on_flag(v, 0);
         else if (!strcmp(line, "aspect")) s->aspect = choice(v, ASPECT, 0);
     }
     fclose(f);

@@ -50,6 +50,7 @@
 #include "ofdm_blocks.h"
 #include "ofdm_channels.h"
 #include "rec_switch.h"
+#include "rxlog.h"
 #include "ofdm_pair.h"
 #include "osd_log.h"
 #include "one_view.h"
@@ -2490,6 +2491,9 @@ static int run_live_dsp(int freq_mhz, int band_sel, int use_nco, int gain_db, in
             uint32_t not_good = 0;
             link_evm_t evm_was = { { 0 } };
             ofdm_dsp_count_t cw = { 0 };
+            static rl_t rl;                 /* stays empty with an image that says nothing (rxlog.h) */
+            memset(&rl, 0, sizeof rl);
+            int rl_odd = 0;
 
             while (!g_stop) {
                 int delta = __atomic_exchange_n(&g_ch_delta, 0, __ATOMIC_RELAXED);
@@ -2526,6 +2530,8 @@ static int run_live_dsp(int freq_mhz, int band_sel, int use_nco, int gain_db, in
                 }
 
                 ofdm_dsp_came(fe, s2_radio_came());
+                if (rl_chunk(&rl, pkts, cnt) < 0 && !rl_odd++)
+                    fprintf(stderr, "open_ofdm (s2): rxlog of version %d, this viewer reads %u\n", rl.other, S2_RXLOG_VERSION);
                 for (size_t i = 0; i < cnt; i++) {
                     if (pkts[i].magic != S2_OFDM_SYM_PKT_MAGIC) continue;
                     last_bpwr = pkts[i].band_pwr;
@@ -2534,6 +2540,9 @@ static int run_live_dsp(int freq_mhz, int band_sel, int use_nco, int gain_db, in
                     dsp_flow(&flow, &pkts[i]);
                     ofdm_dsp_push(fe, pkts[i].sym_idx, pkts[i].ph, pkts[i].flags, pkts[i].inner_q15, pkts[i].evm_q15,
                                   pkts[i].band_pwr, pkts[i].dl_iq, pkts[i].nib, on_live_frame, &pic);
+                    double err;
+                    const int bad = ofdm_dsp_last(fe, &err);
+                    rl_symbol(&rl, pkts[i].sym_idx, pkts[i].flags & S2_OFDM_SYM_FLAG_LOCK_RESET, bad, err);
                 }
                 s2_radio_done();
 
@@ -2615,6 +2624,7 @@ static int run_live_dsp(int freq_mhz, int band_sel, int use_nco, int gain_db, in
                     if (remove(SHOT_DIR "shot.req") == 0) __atomic_store_n(&g_shot, 1, __ATOMIC_RELAXED);
                     if (g_later.running) later_to(LATER_LOG, "", logline, 0);
                     else fputs(logline, stderr);
+                    if (rl_line(&rl, logline, sizeof logline)) rl_say(&rl, logline);
                     if (st.locked) {
                         char val[64];
                         snprintf(val, sizeof val, "%s %.0fdB", st.mode ? st.mode->name : "OFDM", -st.evm_db);
@@ -2622,6 +2632,10 @@ static int run_live_dsp(int freq_mhz, int band_sel, int use_nco, int gain_db, in
                     } else {
                         write_home_status("amber", "Searching", detail, "Wait", 0);
                     }
+                }
+                if (rl.out[0]) {            /* bursts and the line of the two seconds; what the writer is too busy for waits */
+                    if (!g_later.running) fputs(rl.out, stderr);
+                    if (!g_later.running || later_to(LATER_LOG2, "", rl.out, 0)) rl.out[0] = 0;
                 }
             }
 
@@ -2918,7 +2932,7 @@ int main(int argc, char **argv) {
         dsp_files_t files = { ap_path, cp_path, use_l1c_lite ? l1c_path : NULL, boot_path, rpc_path, 2 };
         if (picked == OFDM_ENGINE_DSP4) {       /* its own firmware, unless one was given */
             const int fol = set.follow && ap_path == ap_std && cp_path == cp_std;      /* they belong together */
-            if (ap_path == ap_std) files.ap = fol ? ASSET("ap_ofdm4f2.bin") : ASSET("ap_ofdm4.bin");
+            if (ap_path == ap_std) files.ap = !fol ? ASSET("ap_ofdm4.bin") : set.rx_log ? ASSET("ap_ofdm4fl2.bin") : ASSET("ap_ofdm4f2.bin");
             if (cp_path == cp_std) files.cp = fol ? (set.follow_fast ? ASSET("cp_ofdm4g2.bin") : ASSET("cp_ofdm4f2.bin")) : ASSET("cp_ofdm4.bin");
             fprintf(stderr, "open_ofdm (s2): 4 antennas, weights %s\n", !fol ? "as upstream" : set.follow_fast ? "follow, faster (our firmware)" : "follow (our firmware)");
             files.l1c = l1c_path == l1c_std ? ASSET("l1c_ofdm4.bin") : l1c_path;
