@@ -42,6 +42,6 @@ Everything new is off by default. "Flown" means a few flights by one pilot with 
 
 ## Known problems
 
-- **Panel at camera rate** can settle on a moment that is several milliseconds later than it has to be, above all when it was set right after the start. The picture is fine, only the gain in latency is smaller.
+- **Panel at camera rate**: when the first seconds of reception were uneven, the panel may be set once more, only while the OSD says `DISARMED`: the picture is black for another moment. If you arm before that, it can stay a few milliseconds later than it has to be until you land.
 - **With a weak signal** the `DSP` engines lose the picture earlier than `E3T` (simulated). Use `E3T` for distance.
 - **A `DSP` engine that does not start** shows a message and brings the DJI radio back. `E3T` is not tried in its place.

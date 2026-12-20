@@ -603,6 +603,7 @@ static void panel_set(void) {
     int ok = 0, tries = 0, fast = 0, took = 1;
     char all[80] = "";
     pthread_mutex_lock(&G.mu);
+    gl_take(&G.g);
     const int h = G.g.h, v = G.g.v;
     const double at = gl_sync(&G.g), ppm = gl_ppm(&G.g), T = h * (double)v / BEAM_PIXELS;
     pthread_mutex_unlock(&G.mu);
@@ -747,7 +748,7 @@ static void panel_measure(const ofdm_mode_t *m, uint64_t t_begin, double need, d
     gl_begin(&G.g, T0, (double)t_begin);
     if (other && rate_get(&G.rates, T0, &ppm)) gl_rate(&G.g, ppm);
     gl_need(&G.g, need);
-    if (!G.g.set) gl_timing(gl_period(&G.g) * gl_slower(&G.g), in, &G.g.h, &G.g.v);
+    if (!G.g.set || G.g.due) gl_timing(gl_period(&G.g) * gl_slower(&G.g), in, &G.g.h, &G.g.v);
     G.seen = now_us();
     pthread_mutex_unlock(&G.mu);
 }
@@ -759,6 +760,7 @@ typedef struct {
     int           on, rows, lh, row_us, pushed;
     uint64_t      sync;                                        /* with pushed: when the panel starts to read it */
     double        row, need;                                   /* genlock.h: a row of the panel at the camera's rate, us */
+    double        panel;                                       /* the same of the panel as it runs, 0: its 100 Hz (gl_runs) */
     int           own;                                         /* it runs at that rate */
     int           slow;                                        /* the rows come slower than the panel reads them */
     double        from;                                        /* with both: no refresh before this one (gl_not_before) */
@@ -880,9 +882,12 @@ static void *pic_worker_fn(void *arg) {
             early.pushed = early.direct;
             early.sync = 0;
             early.need = -1e18;
+            beam_t runs;
+            screen_beam(&runs);
             pthread_mutex_lock(&G.mu);
-            early.row = G.g.h ? G.g.h / BEAM_PIXELS : 14.6;
-            early.own = G.g.set;
+            early.row = G.g.h ? gl_next(&G.g) : 14.6;
+            early.panel = gl_runs(&G.g, &runs);
+            early.own = runs.own > 0.0 && G.g.req > 0.0;       /* (a new camera: where its pictures begin is not known yet) */
             early.from = gl_not_before(&G.g, (double)s->t_begin);
             pthread_mutex_unlock(&G.mu);
             early.rows = mode->rows;
@@ -918,7 +923,7 @@ static void *pic_worker_fn(void *arg) {
             pthread_mutex_lock(&w->mu);
             w->n_pic++;
             w->n_early += (uint32_t)was_early;
-            w->n_late += was_early && early.sync && (double)t_drawn > (double)early.sync + beam_last(early.own ? early.row : 0.0);
+            w->n_late += was_early && early.sync && (double)t_drawn > (double)early.sync + beam_last(early.panel);
             if (early.sync) { w->n_sync++; w->us_sync += (int64_t)early.sync - (int64_t)t_end; }
             w->us_tail += tail;
             w->us_push += (uint32_t)(t - t_drawn);
