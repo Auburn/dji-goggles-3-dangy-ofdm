@@ -5,7 +5,7 @@
   "name": "OpenOFDM",
   "version": "0.1.0",
   "summary": "OpenOFDM 5.8 GHz digital FPV receiver using the goggles' own Sparrow2 radio.",
-  "description": "Receives and decodes 5.8 GHz OFDM digital FPV video directly on DJI Goggles 3 using the onboard Sparrow2 O4 radio (no external receiver module), demodulating either raw samples on the goggles' main processor (E3T, the default) or on the radio chip itself (DSP, experimental: AP + CEVA-XC DSP). Based on fpvDROID/kepyur's OFDM decoder and OpenDJI/tinkerglass's Sparrow2 receive hook. Alpha: Goggles 3 with firmware 01.00.1600 only.",
+  "description": "Receives 5.8 GHz OFDM digital FPV video on DJI Goggles 3 with the built-in Sparrow2 radio, no external module. Demodulates on the main processor (E3T, default) or on the radio chip (DSP, experimental). Based on fpvDROID/kepyur's OFDM decoder and OpenDJI/tinkerglass's Sparrow2 receive hook. Alpha: firmware 01.00.1600 only.",
   "authors": [{ "name": "0x796935" }],
   "license": "AGPL-3.0-or-later",
   "links": {
@@ -16,18 +16,14 @@
   "default": false,
   "maturity": "alpha",
   "capabilities": [
-    "restarts the goggles' O4 radio in RAM with a receive-only Cortex-M7 hook (E3T engine) or a receive-only standalone demodulator (DSP engine) while OpenOFDM is active, and restores DJI's stock firmware on exit",
-    "streams demodulated OFDM symbol packets (Phase C on-chip AP + CEVA-XC DSP) or 27.00 MS/s IQ66 / 20.48 MS/s IQ44 samples over USB and decodes OFDM digital FPV video in real time",
-    "supports quad-antenna OFDM switched diversity (monitors all 4 receivers on Sparrow2 with hysteresis)",
-    "decodes OpenOFDM 720p60, 540p60, 540p90, and 1080p30 video with live MSP DisplayPort OSD",
-    "shows a configurable reception HUD (top-center strip by default) of active antenna, channel, signal level, mode, link bars, and goggles battery via core.display's overlay card",
-    "hides O4 link clutter and connection messages, keeps the goggles awake, and caches O4 background-clip polls while OpenOFDM runs",
-    "renders decoded NV12 video frames directly to the goggles' VIDEO0 display plane",
-    "records what the goggles show with their own recorder while OpenOFDM runs, by the Record button or a switch of the pilot's radio (Betaflight's OSD element AUX value)",
-    "opens the channel last watched by itself once after power-on (off by default)",
-    "adds an OPENOFDM row to the stock Select Aircraft menu, which opens the channel list",
-    "adds an OpenOFDM channel selector to the tinkerglass console's Apps and a status row on Home",
-    "development aid: Next test writes the next block of a test plan file (data/open_ofdm/testplan.txt) into its settings, logs it and reopens the last channel; Restart tests begins it again"
+    "restarts the goggles' radio in RAM with a receive-only hook or demodulator while OpenOFDM is active, and restores DJI's firmware on exit",
+    "streams IQ samples or demodulated symbols over USB and decodes OFDM digital FPV video (720p60, 540p60, 540p90, 1080p30) with MSP DisplayPort OSD, using up to 4 antennas",
+    "draws the video on the VIDEO0 plane and a reception HUD on core.display's overlay card",
+    "hides stock link messages, keeps the goggles awake and caches background-clip polls while running",
+    "records with the goggles' recorder by the Record button or a radio switch (Betaflight AUX value in the OSD)",
+    "optionally opens the last channel after power-on",
+    "adds OPENOFDM to Select Aircraft, a channel selector to Apps and a status row to Home",
+    "development: Next test and Restart tests step through data/open_ofdm/testplan.txt"
   ],
   "assets": ["assets/icon.rgba", "assets/dsp_boot.bin", "assets/dsp_rpc.bin", "assets/ap_ofdm.bin", "assets/ap_ofdm4.bin", "assets/cp_ofdm4.bin", "assets/dsp_rpc4.bin", "assets/ap_ofdm4f2.bin", "assets/cp_ofdm4f2.bin", "assets/cp_ofdm4g2.bin", "assets/ap_ofdm4fl2.bin", "assets/ap_ofdm4u2.bin", "assets/cp_ofdm4u2.bin", "assets/ap_ofdm4s2.bin", "assets/cp_ofdm4s2.bin", "assets/ap_ofdm4sl2.bin", "assets/ap_ofdm4h2.bin", "assets/ap_ofdm4hl2.bin", "assets/ap_ofdm4sh2.bin", "assets/ap_ofdm4shl2.bin"],
   "build": {
@@ -58,7 +54,7 @@
       "default": "E3T",
       "options": ["E3T", "DSP", "DSP 4 antennas", "DSP 4 antennas (upstream)"],
       "live": true,
-      "help": "Where the signal is demodulated. E3T, by yi5: in the goggles' main processor, from raw samples of 4 antennas; the default. DSP, by earlynerd: in the radio chip itself, with 2 antennas. DSP 4 antennas: the same with all 4, wide band only. DSP 4 antennas (upstream): earlynerd's newer version of it, unchanged, with his calibration of the radio at each tune; never flown here, and Weights that follow do nothing with it. The other DSP engines are experimental and have flown here only a few times. Takes effect the next time a channel is opened: leave with BACK and open it again. If a DSP engine does not start, a message says so; nothing else is tried in its place. Receiver and DC per radio frame work with E3T only; with DSP, RF Band Auto means Wide, and Open at power-on does nothing."
+      "help": "E3T (yi5, default): main processor, 4 antennas. DSP (earlynerd, experimental): radio chip, 2 antennas; 4 antennas: wide band only; upstream: his newer version, never flown here. A failing DSP engine shows a message. Applies at the next channel open."
     },
     "rx": {
       "type": "enum",
@@ -70,7 +66,7 @@
         "v4"
       ],
       "live": true,
-      "help": "Flown is the receiver with the most flights, the one of the first version. v3 has a new gain control, a surer lock and picture starts found deeper in noise. v4 also has a better channel estimation and holds its lock through a fade. v4 has flown only a few times, v3 not yet. A change tunes anew: the picture is gone for a second or two, so change it on the ground."
+      "help": "E3T only. Flown: most flights. v3 (not flown): new gain control, surer lock. v4 (few flights): also better channel estimate, holds lock through fades. Retunes (1-2 s no picture): change on the ground."
     },
     "weights": {
       "type": "enum",
@@ -78,49 +74,49 @@
       "default": "Off",
       "options": ["Off", "On", "Faster", "On + corrected", "Faster + corrected", "Steadier", "Steadier + corrected"],
       "live": true,
-      "help": "Only DSP 4 antennas. Off: the original radio firmware, unchanged. On (flown a few times): the radio chip keeps correcting how it combines the antennas, meant for fast motion. Faster (flown once): it also measures how fast the reflections change and looks ahead accordingly. Corrected (simulated only): each 0.16 ms is corrected once more by its own pilots after combining; costs the radio chip more time, and if that runs out it goes back to the weights without following. Steadier (simulated only): every symbol waits 0.47 ms on the radio chip for weights of its own time instead of guessing ahead; adds 0.47 ms of latency. Loads a changed firmware into the radio's RAM. Takes effect the next time a channel is opened: leave with BACK and open it again."
+      "help": "DSP 4 antennas only, not upstream. Off: stock radio firmware. On (few flights): weights follow fast motion. Faster (1 flight): also predicts. Corrected, Steadier (+0.47 ms latency): simulated only. Applies at the next channel open."
     },
     "rx_log": {
       "type": "bool",
       "label": "Extra reception log",
       "default": false,
       "live": true,
-      "help": "Never run on the radio. Only with DSP 4 antennas and Weights that follow on: the radio chip also tells its gain, levels, antenna shares and weights, and the log gets a line about them every 2 seconds and one for every burst of bad symbols (20 a minute at most). For finding out why the picture broke up; it changes nothing in the reception. Takes effect the next time a channel is opened: leave with BACK and open it again."
+      "help": "Never run on the radio. With Weights that follow: the chip's gain, levels and weights in the log, for diagnosis. Applies at the next channel open."
     },
     "dc_frame": {
       "type": "bool",
       "label": "DC per radio frame",
       "default": true,
       "live": true,
-      "help": "With v3 and v4: takes the receiver's own offset off every radio frame instead of following it slowly. Meant for weak signals. Flown never does it. A change tunes anew, as with Receiver."
+      "help": "v3/v4: removes the receiver's DC offset every radio frame, for weak signals. Retunes."
     },
     "pair": {
       "type": "bool",
       "label": "Combine per carrier",
       "default": false,
       "live": true,
-      "help": "Experimental, only simulated, never run on the radio. With v4, Quad and the wide band: the radio sends two sums of the four antennas instead of one and the best mix is found for every carrier, which should help behind trees and walls. Takes twice the USB data and more of the processor. The radio is loaded anew at a change, about 8 seconds without a picture: never in flight."
+      "help": "Never run on the radio. v4, Quad, wide band: best antenna mix per carrier, 2x USB data. Reloads the radio, 8 s no picture: never in flight."
     },
     "ant_fast": {
       "type": "bool",
       "label": "Faster antenna weights",
       "default": false,
       "live": true,
-      "help": "Only with v4 and all four antennas: the radio weighs the antennas anew every 0.8 ms instead of every 1.6 ms. Meant for fast flying behind obstacles. Simulated only, not flown yet. A change tunes anew, as with Receiver."
+      "help": "Simulated only. v4, 4 antennas: antenna weights every 0.8 ms instead of 1.6 ms. Retunes."
     },
     "look_short": {
       "type": "bool",
       "label": "Look ahead less",
       "default": false,
       "live": true,
-      "help": "Experimental, only simulated. Only with v4: every symbol is read from 11 symbols that came after it instead of 15, so the picture comes about 0.15 ms sooner. A few more wrong points in fast motion. A change tunes anew, as with Receiver."
+      "help": "Simulated only. v4: 11 symbols look-ahead instead of 15: 0.15 ms less latency, more errors in fast motion. Retunes."
     },
     "at_start": {
       "type": "bool",
       "label": "Open at power-on",
       "default": false,
       "live": true,
-      "help": "Opens the channel last watched by itself, once after the goggles are switched on. BACK leads to DJI's menus as always. Not while Analog has the radio."
+      "help": "Opens the last channel once after power-on (E3T only). Not while Analog has the radio."
     },
     "band": {
       "type": "enum",
@@ -128,7 +124,7 @@
       "default": "Auto",
       "options": ["Auto", "Wide (27 MS/s / 720p60)", "Narrow (20.48 MS/s / 540p60)"],
       "live": true,
-      "help": "Auto detects Wide (720p60/540p90/1080p30, 27 MS/s) vs Narrow (540p60, 17 MS/s) from cyclic prefix on each tune."
+      "help": "Auto detects Wide (720p60, 540p90, 1080p30) or Narrow (540p60) on each tune; DSP: Wide."
     },
     "aspect": {
       "type": "enum",
@@ -136,7 +132,7 @@
       "default": "16:9 Fullscreen",
       "options": ["16:9 Fullscreen", "Native (1:1)", "Camera shape"],
       "live": true,
-      "help": "16:9 Fullscreen stretches the picture over the whole panel, as the goggles these transmitters are made for show a 16:9 camera (720p60 arrives squeezed to 960x720). Native shows it pixel for pixel in the middle. Camera shape is as high as Fullscreen, but 4:3 with black sides for a 4:3 camera (as the transmitter reports it) and for the 540 modes."
+      "help": "16:9 Fullscreen fills the panel. Native: pixel for pixel. Camera shape: 4:3 with black sides, for 4:3 cameras and 540 modes."
     },
     "c2d": {
       "type": "enum",
@@ -144,49 +140,49 @@
       "default": "Off",
       "options": ["Off", "4 strips", "9 strips", "15 strips"],
       "live": true,
-      "help": "Experimental, never run on the goggles. The picture is stretched to the panel by the goggles' 2D unit instead of the processor, in so many strips. By calculation this adds latency (1.5 ms with 15 strips to 5 ms with 4), as a strip can only be shown once all its rows are in; it is there to try the smoother picture. If the unit fails or takes too long, the processor goes on. Needs 16:9 Fullscreen or Camera shape and Write into the shown picture off. Takes effect the next time a channel is opened: leave with BACK and open it again."
+      "help": "Never run on the goggles. The 2D unit stretches the picture in strips: 1.5 ms (15) to 5 ms (4) more latency by calculation. Needs a stretched Picture, Write into the shown picture off."
     },
     "early": {
       "type": "bool",
       "label": "Early display",
       "default": true,
       "live": true,
-      "help": "Hands a picture to the display while its last rows are still being written, timed to be ahead of the panel: up to one refresh (10 ms) less latency. Turn it off if the bottom of the picture tears."
+      "help": "Shows each picture before its last rows are written: up to 10 ms less latency. Turn off if the bottom tears."
     },
     "match": {
       "type": "bool",
       "label": "Panel at camera rate",
       "default": false,
       "live": true,
-      "help": "Experimental. The panel is set to the camera's 60 Hz, in step with it: less latency and even motion. The picture goes black for a moment then: after 20 seconds of clear picture the first time, about 2 seconds after the picture once the camera's rate is known, and once more about 4 seconds after a new battery. Never in flight if Betaflight's OSD element Disarmed is on the screen: the panel is then set only while it says DISARMED. Needs Early display and a stretched Picture; for 720p60, 1080p30 and 540p60, the last two only simulated. DJI's recorder gets only 30 pictures a second meanwhile, or all 60 with Record all 60 pictures."
+      "help": "Experimental. Panel at the camera's 60 Hz: less latency, even motion. Goes black briefly when set, only while the OSD shows DISARMED if it can. Needs Early display, a stretched Picture. 720p60 flown. Recorder: 30 pictures/s."
     },
     "panel_rows": {
       "type": "bool",
       "label": "Panel reads rows faster",
       "default": false,
       "live": true,
-      "help": "Experimental, only simulated. With Panel at camera rate: of the panel timings that fit the camera's rate, one is taken that reads the rows a little faster than they arrive. The top of the picture is seen at the same time, the bottom up to about 1 ms sooner. Counts the next time that the panel is set: change it before opening a channel. Not with Write into the shown picture or 1080p30. Turn it off if the bottom of the picture tears."
+      "help": "Simulated only. With Panel at camera rate: reads rows faster, bottom up to 1 ms sooner. Set before opening a channel. Turn off if the bottom tears."
     },
     "match_first": {
       "type": "bool",
       "label": "Set the panel first",
       "default": false,
       "live": true,
-      "help": "Not flown yet. For Panel at camera rate, which has no effect while DJI's recorder runs. A recording asked for while the panel is about to be set starts right after it, 6 seconds later at the latest (the link bar says WAIT). While the OSD says DISARMED, the first 2 or 3 seconds of a known camera are kept back, so that the picture does not go black once it is there, and a recording that runs already is interrupted once for about a second and goes on in a new file. In flight nothing of this happens: the panel stays at 100 Hz and the recording goes on."
+      "help": "Not flown. A recording waits for the panel to be set (6 s at most, WAIT); while DISARMED a running one restarts in a new file. In flight nothing changes."
     },
     "direct": {
       "type": "bool",
       "label": "Write into the shown picture",
       "default": false,
       "live": true,
-      "help": "Experimental, bench-tested only. Every row goes into the picture that is on the panel as soon as it is decoded. Meant to lower the latency, which was not measured for this alone. At the panel's own 100 Hz fast motion then shows a moving tear line; with Panel at camera rate it does not. Needs Early display and 16:9 Fullscreen."
+      "help": "Experimental, bench only. Writes rows straight into the shown picture; tear line at 100 Hz. Needs Early display and 16:9 Fullscreen."
     },
     "lost": {
       "type": "bool",
       "label": "Signal lost warning",
       "default": false,
       "live": true,
-      "help": "Not flown yet. Writes SIGNAL LOST on the last picture when nothing new came for 0.3 seconds, as a picture that stands still can pass for a live one. Afterwards the first picture is shown only once it is whole: with a very weak signal that can take longer than without this setting."
+      "help": "Not flown. SIGNAL LOST on a picture still for 0.3 s; then waits for a whole picture."
     },
     "broken": {
       "type": "enum",
@@ -194,28 +190,28 @@
       "default": "Show",
       "options": ["Show", "Soften", "Hide", "Soften + hide"],
       "live": true,
-      "help": "Show: as received. Soften: a block that was received badly is drawn soft and in the colour around it instead of as a coloured flash; nothing old is shown, but thin things such as wires and branches can vanish in a soft spot. Hide (not flown yet): single white, black or coloured blocks that stand out are replaced by the same place of the picture before (never more than 2 pictures old) or by a smooth patch between the neighbours; only where reception was uncertain. Both can be used together. When the signal is really gone most of the picture stays broken: land or turn back as without them."
+      "help": "Soften: bad blocks drawn soft, no colour flashes; thin wires can vanish. Hide (not flown): single odd blocks replaced from the last pictures."
     },
     "rec_switch": {
       "type": "bool",
       "label": "Record by radio switch",
       "default": false,
       "live": true,
-      "help": "Starts and stops the goggles' recorder by the sign &0 .. &9 in the flight controller's OSD (Betaflight: AUX value). The sign comes with the picture: leave it off when you watch other pilots."
+      "help": "Records by &0..&9 in the OSD (Betaflight AUX value). Off when watching other pilots."
     },
     "rec_all": {
       "type": "bool",
       "label": "Record all 60 pictures",
       "default": false,
       "live": true,
-      "help": "Experimental, not tested on the goggles yet. While the panel runs at the camera's 60 Hz (Panel at camera rate), a recording gets every picture instead of every second one, as DJI does it with an aircraft of 60 fps. Only for a recording begun after the panel has changed its rate. Changes one value in DJI's media service while a recording of ours runs. Nothing changes at the panel's own 100 Hz."
+      "help": "Not tested on the goggles. With Panel at camera rate, recordings get all 60 pictures/s. Changes a value in DJI's media service."
     },
     "rec_times": {
       "type": "bool",
       "label": "Recordings at true speed",
       "default": false,
       "live": true,
-      "help": "Once a recording is over, its file gets frame times that add up to the time it really took: DJI's own make it play too slow. Only the times are written, never the pictures. Off by default: it changes the finished file on the SD card and has hardly been tested."
+      "help": "Hardly tested. Rewrites finished files' frame times so they play at true speed."
     },
     "cells": {
       "type": "enum",
@@ -223,14 +219,14 @@
       "default": "Off",
       "options": ["Off", "Both", "Lossless only"],
       "live": true,
-      "help": "Writes every received picture to the SD card as it came off the air: all 60 a second, at their true times, not encoded again. Both: next to the goggles' own recording. Lossless only: instead of it. The same Record button and switch start it. Needs 620 MB a minute and a fast card; the files (folder OpenOFDM) do not play in the goggles, tools/cells.c turns them into a video on a computer. Not flown yet."
+      "help": "Not flown. Writes the pictures as received, 620 MB/min, folder OpenOFDM; Both: also the goggles' recording. Plays on a computer via tools/cells.c."
     },
     "osd": {
       "type": "bool",
       "label": "OpenOFDM OSD",
       "default": true,
       "live": true,
-      "help": "Decode and display the flight controller's MSP DisplayPort OSD from the OpenOFDM data link."
+      "help": "Shows the flight controller's MSP DisplayPort OSD."
     },
     "osd_font": {
       "type": "enum",
@@ -238,7 +234,7 @@
       "default": "Letters only",
       "options": ["Letters only", "With symbols", "Betaflight font"],
       "live": true,
-      "help": "With symbols adds Betaflight's own signs to the large letters: battery, link quality, arrows, horizon, cross hairs, units. Betaflight font has its smaller letters as well. Letters only leaves the signs out."
+      "help": "With symbols: Betaflight's signs too. Betaflight font: also its small letters."
     },
     "warnings": {
       "type": "enum",
@@ -246,14 +242,14 @@
       "default": "Off",
       "options": ["Off", "Signal and battery", "Recording too"],
       "live": true,
-      "help": "Signal and battery: WEAK SIGNAL when more than about a tenth of the picture is wrong, and the goggles' battery at 15 %. Recording too: NO REC when the radio's record switch is on, or the quad is armed, and nothing is recorded, and when the SD card is missing or nearly full. Armed is known only if the OSD has Betaflight's element Disarmed."
+      "help": "WEAK SIGNAL, goggles battery at 15 %; Recording too: NO REC when armed or switched on but not recording, SD card missing or full."
     },
     "scan_open": {
       "type": "bool",
       "label": "Open what the scan finds",
       "default": false,
       "live": true,
-      "help": "When Scan Now finds a single transmitter, its channel opens after 3 seconds. With a second one about as strong on another channel, the strongest is marked and you choose."
+      "help": "Opens the channel when Scan Now finds a single transmitter; with two, you choose."
     },
     "gain": {
       "type": "int",
@@ -264,7 +260,7 @@
       "step": 1,
       "unit": " dB",
       "live": true,
-      "help": "What the receiver begins with, and what the scan uses. Once a channel is open the gain follows the signal by itself, so there is normally nothing to change here."
+      "help": "Starting gain, also for the scan; then it follows the signal: normally leave it."
     },
     "diversity": {
       "type": "enum",
@@ -272,7 +268,7 @@
       "default": "Quad (4 antennas)",
       "options": ["Quad (4 antennas)", "Single (strongest)"],
       "live": true,
-      "help": "Quad monitors all four antennas and switches with OFDM-safe hysteresis when another antenna is stronger; Single locks onto the strongest antenna at tune time."
+      "help": "Quad: switches to the strongest of 4 antennas. Single: the strongest at tune time."
     },
     "hud_side": {
       "type": "enum",
@@ -280,7 +276,7 @@
       "default": "Center",
       "options": ["Center", "Right", "Left", "Off"],
       "live": true,
-      "help": "Active antenna, channel, signal level, mode, and goggles battery. Center draws a slim single-row strip at the top or bottom edge (top center by default); hides under DJI menus."
+      "help": "Antenna, channel, signal, mode, battery. Center: a strip at the top or bottom edge."
     },
     "hud_vpos": {
       "type": "enum",
@@ -288,7 +284,7 @@
       "default": "Top",
       "options": ["Top", "Middle", "Bottom"],
       "live": true,
-      "help": "Top, Middle or Bottom when on the Left or Right side; with Center, Bottom moves the strip to the bottom edge."
+      "help": "With Center, Bottom moves the strip to the bottom edge."
     },
     "hud_size": {
       "type": "enum",

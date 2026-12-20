@@ -84,3 +84,5 @@ A long recording has several files (`OFDM_0001.cells`, `OFDM_0001_2.cells`, ...)
 `../test/cells_test.c` and `../test/record_cells_test.c` check the lossless recorder and its buttons without goggles.
 
 `test/test_ab.py` and `test/test_lat.py` check the last two with made-up clips whose answer is known. Both need a 60 fps flight video of your own as a source.
+
+`test/test_manifest_size.py` fails when `../mod.json` is larger than the 12288 bytes of compact JSON that tinkerglass accepts (`limits.mod_manifest_max`), or breaks its limits on settings, labels and options. Long help belongs in `../docs/SETTINGS.md`.
