@@ -6,6 +6,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "ofdm_datalink.h"
+#include "link_stats.h"
 #include "ofdm_mode.h"
 #include "ofdm_resample.h"
 
@@ -28,6 +29,7 @@ typedef struct {
     float             snr_db;
     const ofdm_mode_t *mode;
     uint64_t          track_us, rot_us, eq_us, wait_us;
+    link_evm_t        evm;
 } ofdm_status_t;
 
 typedef void (*ofdm_frame_cb_t)(void *ctx, const uint8_t *cells, size_t n_cells, const ofdm_mode_t *mode);

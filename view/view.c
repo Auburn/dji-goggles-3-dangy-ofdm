@@ -498,6 +498,7 @@ typedef struct {
     int64_t       us_sync;                                     /* whole picture received -> the sync that shows it */
     uint32_t      n_came, us_came, us_shown, us_shown_max;     /* the USB block that a picture begins with came in -> the picture's
                                                                 * beginning was found, -> that sync: with both engines the same */
+    uint32_t      turn, looked, odd;                           /* on_live_row: pictures; luma blocks looked at, coded impossibly */
 } pic_worker_t;
 
 static void first_in_line(int prio);
@@ -1005,8 +1006,21 @@ static void pic_times(pic_worker_t *w, char *out, size_t n) {
 /* both on the decoder's thread: the cells are only valid during the call */
 static void on_live_row(void *vctx, int row, const uint8_t *cells, size_t n, const ofdm_mode_t *mode) {
     pic_worker_t *w = (pic_worker_t *)vctx;
-    if (row < 0) ps_begin(&w->ps, mode, g_rx->row_came(w->lctx->fe));
-    else ps_row(&w->ps, row, cells, n, mode);
+    if (row < 0) { w->turn++; ps_begin(&w->ps, mode, g_rx->row_came(w->lctx->fe)); return; }
+    ps_row(&w->ps, row, cells, n, mode);
+    if (mode->unit.luma == 22 && (unsigned)row % 8u == w->turn % 8u) {     /* after the row is on its way; 0.1 ms a picture */
+        __atomic_fetch_add(&w->odd, ofdm_row_odd(mode, cells, n), __ATOMIC_RELAXED);
+        __atomic_fetch_add(&w->looked, 2u * (unsigned)mode->units, __ATOMIC_RELAXED);
+    }
+}
+
+/* The end of both engines' log lines: link_stats.h's, then " odd=" the blocks coded impossibly (ofdm_row_odd) */
+static void link_line(pic_worker_t *w, const link_evm_t *now, link_evm_t *was, char *out, size_t size) {
+    ls_line(now, was, out, size);
+    const uint32_t n = __atomic_exchange_n(&w->looked, 0, __ATOMIC_RELAXED), odd = __atomic_exchange_n(&w->odd, 0, __ATOMIC_RELAXED);
+    const size_t at = strlen(out);
+    if (n) snprintf(out + at, size - at, " odd=%.2f%%", 100.0 * odd / n);
+    else snprintf(out + at, size - at, " odd=-");
 }
 
 static void on_live_frame(void *vctx, const uint8_t *cells, size_t n_cells, const ofdm_mode_t *mode) {
@@ -1861,6 +1875,7 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
         uint32_t gains = 0, low = 0, clipped = 0;   /* changes; frames since the last log line under 160 and clipping */
         agc_reset(&agc, last_log);
         uint32_t last_peak = 0, usb_frames = 0, prev_usb = 0;
+        link_evm_t evm_was = { { 0 } };
         uint32_t lag_max = 0;       /* us, since the last log line */
         unsigned feq_max = 0;
         int checked_start = 0;
@@ -2102,10 +2117,11 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
                 uint32_t df = usb_frames - prev_usb; prev_usb = usb_frames;
                 const uint64_t log_shown = __atomic_load_n(&lctx.shown_frames, __ATOMIC_RELAXED);
                 /* cyc: the hook's packer, core cycles a sample; its budget at 620 MHz and 20.48 MS/s is about 30 */
-                char logline[1300], pt[480];
+                char logline[1500], pt[480], lk[128];
                 pic_times(&pic, pt, sizeof pt);
+                link_line(&pic, &st.evm, &evm_was, lk, sizeof lk);
                 snprintf(logline, sizeof logline,
-                         "open_ofdm: %dMHz ant=%d usb/2s=%u ovr=%u rlost=%llu qdrop=%u cyc=%.1f ucyc=%.1f cpcyc=%.1f g=%ddB pk=%u locked=%d conj=%d cp=%.2f hr=%.2f pil=%.2f d=%d mode=%s frames=%llu shown=%llu rep=%llu evm=%.1fdB pauses=%u paused=%llu drop=%llu apwr=%u,%u,%u,%u %s lag=%.1fms feq=%u osd=%d/%llu/%llu st=%02x/%u gains=%u low=%u clip=%u stall=%u/%u rx=%s dc=%d\n",
+                         "open_ofdm: %dMHz ant=%d usb/2s=%u ovr=%u rlost=%llu qdrop=%u cyc=%.1f ucyc=%.1f cpcyc=%.1f g=%ddB pk=%u locked=%d conj=%d cp=%.2f hr=%.2f pil=%.2f d=%d mode=%s frames=%llu shown=%llu rep=%llu evm=%.1fdB pauses=%u paused=%llu drop=%llu apwr=%u,%u,%u,%u %s lag=%.1fms feq=%u osd=%d/%llu/%llu st=%02x/%u gains=%u low=%u clip=%u stall=%u/%u rx=%s dc=%d%s\n",
                          freq_mhz, ant, df, rst.overruns, (unsigned long long)rst.ring_lost, wk.drops,
                          rst.packed ? (double)rst.pack_cycles / (double)rst.packed : 0.0,
                          rst.packed ? (double)rst.usb_cycles / (double)rst.packed : 0.0,
@@ -2119,7 +2135,7 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
                          pt, lag_max * 1e-3, feq_max,
                          __atomic_load_n(&g_show_osd, __ATOMIC_RELAXED), (unsigned long long)g_rx->osd(fe)->packets,
                          (unsigned long long)g_rx->osd(fe)->bad, g_rx->osd(fe)->have_status ? g_rx->osd(fe)->status[0] : 0,
-                         g_rx->osd(fe)->status_repeats, gains, low, clipped, rst.restarts, rv.all, g_rx->name, rs.frame_mean);
+                         g_rx->osd(fe)->status_repeats, gains, low, clipped, rst.restarts, rv.all, g_rx->name, rs.frame_mean, lk);
                 low = clipped = 0;
                 if (remove(SHOT_DIR "shot.req") == 0) __atomic_store_n(&g_shot, 1, __ATOMIC_RELAXED);
                 lag_max = 0; feq_max = 0;
@@ -2378,6 +2394,10 @@ static int run_live_dsp(int freq_mhz, int band_sel, int use_nco, int gain_db, in
             uint64_t last_ui = 0u, last_hud = now_us(), last_log = last_hud, logged = last_hud, log_drop = 0u;
             dsp_flow_t flow = { 0 };
             float last_bpwr = 0.0f;
+            double bpwr_sum = 0.0;
+            uint32_t not_good = 0;
+            link_evm_t evm_was = { { 0 } };
+            ofdm_dsp_count_t cw = { 0 };
 
             while (!g_stop) {
                 int delta = __atomic_exchange_n(&g_ch_delta, 0, __ATOMIC_RELAXED);
@@ -2417,6 +2437,8 @@ static int run_live_dsp(int freq_mhz, int band_sel, int use_nco, int gain_db, in
                 for (size_t i = 0; i < cnt; i++) {
                     if (pkts[i].magic != S2_OFDM_SYM_PKT_MAGIC) continue;
                     last_bpwr = pkts[i].band_pwr;
+                    bpwr_sum += last_bpwr;
+                    not_good += !(pkts[i].flags & S2_OFDM_SYM_FLAG_GOOD);
                     dsp_flow(&flow, &pkts[i]);
                     ofdm_dsp_push(fe, pkts[i].sym_idx, pkts[i].ph, pkts[i].flags, pkts[i].inner_q15, pkts[i].evm_q15,
                                   pkts[i].band_pwr, pkts[i].dl_iq, pkts[i].nib, on_live_frame, &pic);
@@ -2469,16 +2491,31 @@ static int run_live_dsp(int freq_mhz, int band_sel, int use_nco, int gain_db, in
                     const ofdm_osd_t *osd = ofdm_dsp_osd(fe);
                     /* rt: of the symbols sent in this time how many arrived demodulated; 100 % is keeping up */
                     const double sent = (double)(now - logged) * ofdm_band_msps(band) / OFDM_T;
-                    char logline[1300], pt[480];
+                    char logline[1500], pt[480], lk[128];
                     pic_times(&pic, pt, sizeof pt);
+                    link_line(&pic, &st.evm, &evm_was, lk, sizeof lk);
+                    /* pwr: the mean power in the band; ng: symbols the radio calls bad. pics: short of cells/of more than a
+                     * row, with symbols kept that look like none (how many), with skipped ones (how many); symbols that came
+                     * twice. ph: symbols with another pilot phase than the one due / times the count was changed */
+                    ofdm_dsp_count_t c;
+                    ofdm_dsp_count(fe, &c);
                     snprintf(logline, sizeof logline,
-                             "open_ofdm (s2): %dMHz engine=dsp ants=%d rt=%.1f%% chunks/2s=%u rdrop=%u lost=%u skips=%u resets=%u revived=%u locked=%d mode=%s frames=%llu shown=%llu rep=%llu evm=%.1fdB drop=%llu(+%llu) level=%u %s osd=%d/%llu/%llu\n",
+                             "open_ofdm (s2): %dMHz engine=dsp ants=%d rt=%.1f%% chunks/2s=%u rdrop=%u lost=%u skips=%u resets=%u revived=%u locked=%d mode=%s frames=%llu shown=%llu rep=%llu evm=%.1fdB drop=%llu(+%llu) level=%u %s osd=%d/%llu/%llu pwr=%.1fdB ng=%.1f%% pics=%llu/%llu kept=%llu(%llu) gaps=%llu(%llu) twice=%llu ph=%llu/%llu%s\n",
                              freq_mhz, n_ants, sent > 0.0 ? 100.0 * flow.got / sent : 0.0, flow.got / S2_DEMOD_CHUNK_SYMS,
                              rst.ring_drops, flow.lost, flow.skips, flow.resets, revived, st.locked, st.mode ? st.mode->name : "?",
                              (unsigned long long)st.frames, (unsigned long long)shown_f,
                              (unsigned long long)__atomic_load_n(&pic.ps.replaced, __ATOMIC_RELAXED), st.evm_db,
                              (unsigned long long)st.dropped, (unsigned long long)(st.dropped - log_drop), level, pt,
-                             __atomic_load_n(&g_show_osd, __ATOMIC_RELAXED), (unsigned long long)osd->packets, (unsigned long long)osd->bad);
+                             __atomic_load_n(&g_show_osd, __ATOMIC_RELAXED), (unsigned long long)osd->packets, (unsigned long long)osd->bad,
+                             flow.got && bpwr_sum > 0.0 ? 10.0 * log10(bpwr_sum / flow.got) : 0.0, flow.got ? 100.0 * not_good / flow.got : 0.0,
+                             (unsigned long long)(c.short_pics - cw.short_pics), (unsigned long long)(c.lost_pics - cw.lost_pics),
+                             (unsigned long long)(c.saved_pics - cw.saved_pics), (unsigned long long)(c.kept - cw.kept),
+                             (unsigned long long)(c.gap_pics - cw.gap_pics), (unsigned long long)(c.filled - cw.filled),
+                             (unsigned long long)(c.twice - cw.twice), (unsigned long long)(c.ph_odd - cw.ph_odd),
+                             (unsigned long long)(c.ph_turns - cw.ph_turns), lk);
+                    cw = c;
+                    bpwr_sum = 0.0;
+                    not_good = 0;
                     last_log = logged = now;
                     log_drop = st.dropped;
                     flow.got = flow.lost = flow.skips = flow.resets = 0;

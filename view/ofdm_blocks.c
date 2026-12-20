@@ -129,6 +129,45 @@ static int dec_luma(bits128_t x, int32_t out[32]) {
     return max_k;
 }
 
+/* Are the top bits of all n values 0? They begin at p, behind n signs; the first half has a bits each, the second b */
+static int group_odd(bits128_t x, int p, int n, int a, int b) {
+    const uint64_t v = bits_from(x, p) << n;
+    uint64_t top = 0;
+    for (int k = 0; k < n / 2; k++) {
+        if (a) top |= v << (k * a);
+        if (b) top |= v << (n / 2 * a + k * b);
+    }
+    return !(top >> 63);
+}
+
+static int luma_odd(bits128_t x) {
+    const uint64_t g = bits_from(x, 0);
+    const ofdm_lw_t lw = OFDM_LUMA_TAB[win_num(g, 0, 6)];
+    const ofdm_ab_t w8 = OFDM_CFIELD[win_num(g, 9, 4)];
+    const int w4 = win_num(g, 6, 3), w12 = win_num(g, 13, 3), w16 = win_num(g, 16, 3), w24 = win_num(g, 19, 2);
+    int p = 25 + lw.L + 3 * lw.w, odd = 0;
+    if (p > 88) return 1;                       /* (a long block is cut at its end, so only whole groups tell) */
+    if (lw.w) {
+        const uint64_t v = bits_from(x, 25 + lw.L);
+        odd = !((v | v << lw.w | v << (2 * lw.w)) >> 63);
+    }
+    if (w4) { const int e = p + 4 + 4 * w4; odd |= e <= 88 && group_odd(x, p, 4, w4, w4); p = e; }
+    if (w8.a + w8.b) p += 4 + 2 * (w8.a + w8.b);
+    if (w12) { const int e = p + 4 + 4 * w12; odd |= e <= 88 && group_odd(x, p, 4, w12, w12); p = e; }
+    if (w16) { const int e = p + 8 + 8 * w16; odd |= e <= 88 && group_odd(x, p, 8, w16, w16); p = e; }
+    if (w24) odd |= p + 8 + 8 * w24 <= 88 && group_odd(x, p, 8, w24, w24);
+    return odd;
+}
+
+unsigned ofdm_row_odd(const ofdm_mode_t *mode, const uint8_t *row_cells, size_t n_cells) {
+    if (mode->unit.luma != 22) return 0;        /* (known for 720p60's blocks only) */
+    const size_t ucells = (size_t)ofdm_unit_cells(mode->unit);
+    unsigned odd = 0;
+    for (int u = 0; u < mode->units && ((size_t)u + 1) * ucells <= n_cells; u++)
+        for (int j = 0; j < 2; j++) odd += (unsigned)luma_odd(block_bits(row_cells + (size_t)u * ucells + 22 * j, 22));
+    return odd;
+}
+
 static int dec_chroma(bits128_t x, int32_t out[16]) {
     zero_t cz1 = { CLOW * 3 / 2, CLOW * 2 };
     zero_t cz4 = { CLOW / 2, CLOW };

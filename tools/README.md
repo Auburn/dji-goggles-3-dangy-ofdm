@@ -1,6 +1,6 @@
 # Tools for recordings
 
-Programs for the computer, not for the goggles: four in Python and [one in C](#cellsc-a-lossless-recording-to-video). The Python ones need Python 3.10 or newer, `numpy`, `opencv-python` and `ffmpeg` in the `PATH`:
+Programs for the computer, not for the goggles: five in Python and [one in C](#cellsc-a-lossless-recording-to-video). `flight_report.py` needs only Python, the other Python ones Python 3.10 or newer, `numpy`, `opencv-python` and `ffmpeg` in the `PATH`:
 
 ```bash
 python3 -m venv venv && venv/bin/pip install numpy opencv-python
@@ -49,6 +49,23 @@ venv/bin/python latency_spill.py setting_off.MOV setting_on.MOV
 For clips in which the lamp is not to be seen itself, only its light on a bed, a table or a wall. It finds that place and the lens by itself, takes the mean of all flashes and compares every clip with the first. Make 50 flashes or more, at uneven times; rest the phone on something and do not move it between the clips. `--fps` is the rate at which the phone took the pictures (default 240), whatever the file says. It needs only `numpy` and `ffmpeg`.
 
 Compare "lamp off" with "lamp off". If it warns that the lamp's light is very weak, film the clip again with more of the lit place in it.
+
+## `flight_report.py`: E3T and DSP in figures
+
+```bash
+python3 flight_report.py open_ofdm.log              # one row for every recording in the log; --lines: every two seconds
+```
+
+Copy `open_ofdm.log` from the goggles. Both engines write the same figures at the end of their two-second lines:
+
+| In the log | Meaning |
+|---|---|
+| `q=-19.0/-17.8/-12.2dB` | error of the picture's symbols: mean, what 90 % are better than, worst |
+| `bad=4.1/0.8%` | symbols with an error worse than -16 dB / -13 dB |
+| `n=` | symbols counted, one in four; about 12400 in two seconds is all of them |
+| `odd=0.12%` | blocks coded as no encoder does, so certainly wrong. About one in five visibly broken blocks shows itself like this; up to 0.3 % in a clean picture with much detail |
+
+Only DSP: `pwr` power in the band, `ng` symbols the radio calls bad, `pics=a/b` pictures with cells missing / with more than a row missing, `kept=a(b)` pictures with symbols that were kept although they hardly look like picture (symbols), `gaps` the same for symbols the radio skipped, `twice` symbols that came again, `ph=a/b` symbols with an unexpected pilot phase / times the count was set anew. Compare flights over the same course, and more than one.
 
 ## `cells.c`: a lossless recording to video
 

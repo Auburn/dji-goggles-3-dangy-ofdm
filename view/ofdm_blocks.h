@@ -10,6 +10,11 @@
 
 void ofdm_blocks_init(void);
 
+/* How many luma blocks of a row were coded as no encoder does: sizes are as small as their values allow, so a group in
+ * which every value's top bit is 0 has a wrong bit somewhere. About one in five blocks that are visibly broken gives itself
+ * away like that, whatever the receiver; of a clean picture up to 0.3 % do, by what it shows. */
+unsigned ofdm_row_odd(const ofdm_mode_t *mode, const uint8_t *row_cells, size_t n_cells);
+
 /* Decode a single macroblock row (8 lines) into an NV12 buffer (row_cells starts at row * row_cells_stride). */
 void ofdm_decode_row_nv12(const ofdm_mode_t *mode, const uint8_t *row_cells, size_t n_cells,
                          int row, uint8_t *y_dst, uint8_t *uv_dst, int stride);

@@ -432,6 +432,9 @@ struct ofdm_frontend {
     uint64_t           dropped;
     uint64_t           held;
     double             evm_acc;
+    link_evm_t         evm_seen;
+    double             evm_sum;                        /* the mean of 4: each is of 40 carriers only */
+    int                evm_n;
 
     int                seq_on;                          /* 0: as it was (OFDM_SEQ=0 in the environment) */
     int                seq_left, seq_run, seq_not;      /* SEQ_KEEP; SEQ_FILLs in a row up to this symbol */
@@ -660,6 +663,7 @@ void ofdm_dsp_status(const ofdm_frontend_t *fe, ofdm_status_t *out) {
     out->dropped  = fe->dropped;
     out->held     = fe->held;
     out->mode     = fe->shown_mode;
+    ls_read(&fe->evm_seen, &out->evm);
     out->evm_db   = (fe->evm_acc > 0.0) ? (10.0 * log10(fe->evm_acc)) : 0.0;
 }
 
@@ -778,6 +782,10 @@ void ofdm_dsp_push(ofdm_frontend_t *fe, uint32_t sym_idx, uint8_t ph, uint8_t fl
         if (fe->seq_left > 0) picture = !(fill || sync);
     }
     const double err = (double)evm_q15 / 32768.0;
+    if (picture) {                                          /* (bad ones too, they are what the picture shows) */
+        fe->evm_sum += err;
+        if (++fe->evm_n == 4) { ls_evm(&fe->evm_seen, fe->evm_sum / 4.0); fe->evm_sum = 0.0; fe->evm_n = 0; }
+    }
     if (picture && good) {
         const double div = fe->frame_sched ? 256.0 : 64.0;
         fe->evm_acc = fe->evm_acc >= 0.0 ? fe->evm_acc + (err - fe->evm_acc) / div : err;

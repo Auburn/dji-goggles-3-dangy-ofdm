@@ -1036,6 +1036,7 @@ struct ofdm_frontend {
     uint64_t   frames, dropped, held;
     uint64_t   track_us, rot_us, eq_us, wait_us;
     double     evm_acc;
+    link_evm_t evm_seen;
     float      signal;
     const ofdm_mode_t *shown_mode;
 
@@ -2553,6 +2554,7 @@ static void fe_equalize_in(ofdm_frontend_t *fe, uint64_t slot) {
     }
     if (picture && calc_err) {
         double err = (double)e.err / (double)fe->eq_n_all;
+        if ((s & 3u) == 0u) ls_evm(&fe->evm_seen, err);
         const double div = all_err ? 256.0 : 64.0;
         fe->evm_acc = fe->evm_acc >= 0.0 ? fe->evm_acc + (err - fe->evm_acc) / div : err;
     }
@@ -3203,6 +3205,7 @@ void ofdm_frontend_status(const ofdm_frontend_t *fe, ofdm_status_t *out) {
     out->frames     = fe->frames;
     out->dropped    = fe->dropped;
     out->held       = fe->held;
+    ls_read(&fe->evm_seen, &out->evm);
     out->snr_db     = (fe->locked && fe->signal > 0.0f && fe->noise > 0.0f)
                     ? 10.0f * log10f(fe->signal / fe->noise) : 0.0f;
     out->mode       = fe->shown_mode;
