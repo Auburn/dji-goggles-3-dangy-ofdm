@@ -67,3 +67,5 @@ A long recording has several files (`OFDM_0001.cells`, `OFDM_0001_2.cells`, ...)
 `../test/cells_test.c` and `../test/record_cells_test.c` check the lossless recorder and its buttons without goggles.
 
 `test/test_ab.py` and `test/test_lat.py` check the last two with made-up clips whose answer is known. Both need a 60 fps flight video of your own as a source.
+
+`test/test_manifest_size.py` checks that `mod.json` stays within what tinkerglass keeps on the goggles: 12288 bytes as compact JSON, at most 32 settings.
