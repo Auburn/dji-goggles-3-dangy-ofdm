@@ -1594,7 +1594,7 @@ static void s2_demod_restart(volatile struct s2_dsp_rpc_mbox *mb, uint32_t pend_
 }
 
 static int s2_stream_restart(volatile struct s2_dsp_rpc_mbox *mb, uint32_t pend_b, uint32_t ants,
-                             struct s2_keep *kp, const struct s2_auto_fe *fe)
+                             struct s2_keep *kp, struct s2_auto_fe *fe)
 {
     int32_t moved = 0;
     int at_limit  = 0;
@@ -1606,6 +1606,7 @@ static int s2_stream_restart(volatile struct s2_dsp_rpc_mbox *mb, uint32_t pend_
     }
     const int keep = s2_keep_ok(kp, moved, at_limit);
     s2_demod_restart(mb, pend_b, ants, keep);
+    if (fe) (void)s2_agc_back(fe);
     return keep;
 }
 
@@ -3603,6 +3604,7 @@ static void handle_usb_cmd(const struct s2_usb_cmd *c)
                     }
                     /* Sync clipping mask & CSI snapshot metadata for CP */
                     g_ofdm_dem.clip_mask = fe.clip_mask;
+                    if (g_ofdm_dem.weights_valid && !g_ofdm_dem.lost_ref) s2_agc_good_note(&fe, g_ofdm_dem.evm_avg);
                     g_ap_csi_nco_hz      = fe.nco_hz;
                     g_ap_csi_gain_db[0]  = fe.agc_a0.gain_db; g_ap_csi_gain_db[1] = fe.agc_a1.gain_db;
                     g_ap_csi_gain_db[2]  = fe.agc_a2.gain_db; g_ap_csi_gain_db[3] = fe.agc_a3.gain_db;

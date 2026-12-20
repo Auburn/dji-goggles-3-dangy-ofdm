@@ -2499,9 +2499,9 @@ static int run_live_dsp(int freq_mhz, int band_sel, int use_nco, int gain_db, in
             static rl_t rl;                 /* stays empty with an image that says nothing (rxlog.h) */
             memset(&rl, 0, sizeof rl);
             int rl_odd = 0;
-            /* dsp_watch.h: our 4-antenna images only, not upstream's; OFDM_WATCHDOG=0 turns it off */
+            /* dsp_watch.h: 4-antenna images, upstream's too (it sticks the same way); OFDM_WATCHDOG=0 turns it off */
             const char *wd_env = getenv("OFDM_WATCHDOG");
-            const int wd_on = ant_mode == 4 && !files->upstream && !(wd_env && wd_env[0] == '0');
+            const int wd_on = ant_mode == 4 && !(wd_env && wd_env[0] == '0');
             dsp_watch_t wd;
             dw_start(&wd, now_us());
 

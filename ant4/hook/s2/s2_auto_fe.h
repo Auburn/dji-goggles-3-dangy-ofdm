@@ -111,6 +111,10 @@ struct s2_auto_fe {
     uint32_t agc_peaks;      /* S2_DEMOD_AGC_PEAKS: panic needs >=3 samples & >=2 ticks post-change */
     uint32_t gain_hold;      /* S2_DEMOD_GAIN_HOLD: lock gain at gain_hold_db */
     int32_t  gain_hold_db;
+    int32_t  good_db;        /* last gain that carried a clean signal (tune gain at first), see s2_agc_back */
+    int32_t  good_last;
+    uint32_t good_run;
+    uint32_t agc_backs;
 };
 
 /* Static BSS fold buffers for 4x-faster O(N/2) even-offset CP acquisition (6.3 KiB in AP DTCM) */
@@ -457,6 +461,52 @@ static inline int s2_agc_ch_tick(struct s2_agc_ch *ch, uint32_t rms, uint32_t pe
     return s2_agc_ch_tick_dt(ch, rms, peak, 1u);
 }
 
+/* Gain memory against a stuck AGC. Without signal the AGC climbs to +45 dB on the noise. When a near transmitter comes
+ * back, the analog stages before the sampler saturate: the samples stay small (rms 5..12 int8 at +45 dB, no clipping),
+ * so the rms AGC sees nothing too loud and keeps the gain while the symbols carry nothing. So the gain is remembered
+ * whenever the demodulator's error stays clean for S2_AGC_GOOD_CHUNKS ticks without a gain change, and every demod
+ * restart (which happens when the signal returns) goes back to that gain if the AGC stands more than S2_AGC_BACK_DB
+ * above it. A weak signal that really needs more gain is reached again within a few AGC steps. */
+#define S2_AGC_GOOD_EVM     0.0631f /* -12 dB */
+#define S2_AGC_GOOD_CHUNKS  32u     /* AGC ticks: 160 ms at a tick every 4th chunk */
+#define S2_AGC_BACK_DB      6
+
+static inline void s2_agc_good_note(struct s2_auto_fe *fe, float evm_avg)
+{
+    if (fe->agc_a2.gain_db != fe->good_last) {
+        fe->good_last = fe->agc_a2.gain_db;
+        fe->good_run  = 0u;
+        return;
+    }
+    if (evm_avg < 0.0f || evm_avg >= S2_AGC_GOOD_EVM) { fe->good_run = 0u; return; }
+    if (fe->good_run < S2_AGC_GOOD_CHUNKS) fe->good_run++;
+    if (fe->good_run >= S2_AGC_GOOD_CHUNKS) fe->good_db = fe->good_last;
+}
+
+static inline void s2_auto_apply_gain(uint32_t ant_mask, int32_t gain_db);
+
+/* 1: the gain went back to good_db */
+static inline int s2_agc_back(struct s2_auto_fe *fe)
+{
+    if (fe->gain_hold || fe->agc_a2.gain_db <= fe->good_db + S2_AGC_BACK_DB) return 0;
+    const int32_t  g  = fe->good_db;
+    const uint32_t hi = (g >= S2_AGC_LNA_HI_MIN) ? 1u : 0u;
+    struct s2_agc_ch *ch[4] = { &fe->agc_a0, &fe->agc_a1, &fe->agc_a2, &fe->agc_a3 };
+    for (uint32_t a = 0u; a < 4u; a++) {
+        if (ch[a]->lna_high != hi) ch[a]->lna_switches++;
+        ch[a]->gain_db     = g;
+        ch[a]->lna_high    = hi;
+        ch[a]->settle_hold = S2_AGC_SETTLE_TICKS;
+        ch[a]->lna_cd      = S2_AGC_LNA_CD_TICKS;
+    }
+    fe->good_last = g;
+    fe->good_run  = 0u;
+    s2_auto_apply_gain(fe->ant_mask, g);
+    fe->agc_updates++;
+    fe->agc_backs++;
+    return 1;
+}
+
 static inline void s2_auto_fe_publish_telem(const struct s2_auto_fe *fe,
                                             uint32_t overruns, uint32_t dsp_us, uint32_t chunks_sent)
 {
@@ -544,6 +594,9 @@ static inline void s2_auto_fe_init(struct s2_auto_fe *fe, uint32_t ant_mask)
     fe->agc_a2.lna_high = (g2 >= S2_AGC_LNA_HI_MIN) ? 1u : 0u;
     fe->agc_a3.gain_db  = g3;
     fe->agc_a3.lna_high = (g3 >= S2_AGC_LNA_HI_MIN) ? 1u : 0u;
+
+    fe->good_db     = g2;
+    fe->good_last   = g2;
 
     fe->nco_hz      = s2_auto_nco_read_hz(fe->f_adc_hz);
     fe->nco_init_hz = fe->nco_hz;

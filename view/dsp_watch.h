@@ -5,13 +5,17 @@
  * the stream anew, the same way as after a change of antennas: a new acquisition with a new gain, without kept shift,
  * weights or corrections. Then it waits DW_QUIET_US. A slice counts as stuck only with DW_MIN_ERR symbols measured, a mean
  * band power above DW_PWR (-3 dB), fewer than 85 % symbols the radio calls bad (with no signal at all it calls 89 % bad) and
- * more than 90 % of the measured symbols worse than -13 dB. A weak but true signal stays below -3 dB, so it never counts. */
+ * more than 90 % of the measured symbols worse than -13 dB. A weak but true signal stays below -3 dB, so it never counts.
+ * The radio restarts its demodulator two to six times in 2 s while stuck, and each restart leaves a slice with too few
+ * measured symbols or too many bad ones. Such a slice says neither yes nor no and is left out; a healthy slice counts no.
+ * It starts the stream anew when DW_SLICES of the last DW_OF slices that said something were stuck. */
 #ifndef OFDM_DSP_WATCH_H
 #define OFDM_DSP_WATCH_H
 #include <stdint.h>
 
 #define DW_SLICE_US 250000u
-#define DW_SLICES   5           /* 1.25 s */
+#define DW_SLICES   5           /* of DW_OF, at least 1.25 s */
+#define DW_OF       7
 #define DW_QUIET_US 2500000u    /* after a start, also the first one */
 #define DW_PWR      0.5         /* -3 dB, the log's pwr */
 #define DW_ERR      0.2239      /* -13 dB */
@@ -21,7 +25,8 @@ typedef struct {
     uint64_t t0, quiet_until;
     uint32_t n, ng, ne, nbad;
     double   pw;
-    int      run;
+    int      run;             /* stuck slices among the last DW_OF that said something */
+    uint32_t hist;
     double   last_pwr_db, last_bad;   /* of the last slice, for the log line */
 } dsp_watch_t;
 
@@ -45,12 +50,15 @@ static inline int dw_tick(dsp_watch_t *w, uint64_t now) {
     const int stuck = w->ne >= DW_MIN_ERR && w->pw > DW_PWR * w->n && 100u * w->ng < 85u * w->n && 10u * w->nbad > 9u * w->ne;
     w->last_pwr_db = w->n && w->pw > 0.0 ? 10.0 * __builtin_log10(w->pw / w->n) : -99.0;
     w->last_bad = w->ne ? 100.0 * w->nbad / w->ne : 0.0;
-    w->run = stuck ? w->run + 1 : 0;
+    const int neutral = !stuck && (w->ne < DW_MIN_ERR || 100u * w->ng >= 85u * w->n);
+    if (!neutral) w->hist = ((w->hist << 1) | (uint32_t)stuck) & ((1u << DW_OF) - 1u);
+    w->run = __builtin_popcount(w->hist);
     w->t0 = now;
     w->n = w->ng = w->ne = w->nbad = 0;
     w->pw = 0.0;
     if (w->run < DW_SLICES || now < w->quiet_until) return 0;
     w->run = 0;
+    w->hist = 0u;
     w->quiet_until = now + DW_QUIET_US;
     return 1;
 }
