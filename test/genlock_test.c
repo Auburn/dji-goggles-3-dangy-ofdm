@@ -34,6 +34,8 @@ static double stored = 1e9;       /* ppm, the rate from an earlier run; 1e9: non
 static double often = 0.0003;     /* hold-ups a row */
 static double jam = 0, jam_s = 0; /* us of samples that wait at the start, and the seconds that they take to be worked off */
 static double arms = 60;          /* with ground 0: from this second on */
+static int rows_timing;           /* gl_timing_rows */
+static double eq_us = 0;          /* a symbol in the equalizer: a block's rows do not come all at once */
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
 static int cmp(const void *a, const void *b) { const double x = *(double *)a, y = *(double *)b; return x < y ? -1 : x > y; }
@@ -65,7 +67,7 @@ static res_t run(int lock, int margin, double ppm, double warm, double cut, doub
         const double b = BLOCK(ON_AIR(0) - 256 + pipe) + ex(40);
         for (int r = 0; r < ROWS; r++) {
             const double at = ON_AIR(r) + pipe, block = BLOCK(at);
-            av[r] = block + 60;
+            av[r] = block + 60 + (20 - (block - at) / M->sym) * eq_us;
         }
         for (int r = 0; r < ROWS; r++) {
             const int w = lock && r == 0 ? 0 : (r | 3) < ROWS ? (r | 3) : ROWS - 1;         /* woken by the first and every fourth row */
@@ -78,7 +80,7 @@ static res_t run(int lock, int margin, double ppm, double warm, double cut, doub
         double sync = 0; int early = 0;
         const int is_lock = lock && bm.own > 0;       /* the panel does, whether or not it is meant to */
         const double row1 = lock ? g.T0 > 0 && g.h ? gl_next(&g) : 14.58 : row;
-        if (lock) { const double T0 = PIC_US / M->every; const int other = g.T0 != T0; g.every = M->every; gl_begin(&g, T0, b); if (other && stored < 1e8) gl_rate(&g, stored); if (!g.set || g.due) { int h, v; gl_timing((gl_period(&g) > 0 ? gl_period(&g) : T0) * gl_slower(&g), M == &P720 ? 177.85 / 12 : ROW_US / M->lines, &h, &v); g.h = h; g.v = v; } }
+        if (lock) { const double T0 = PIC_US / M->every; const int other = g.T0 != T0; g.every = M->every; gl_begin(&g, T0, b); if (other && stored < 1e8) gl_rate(&g, stored); if (!g.set || g.due) { int h, v; (rows_timing ? gl_timing_rows : gl_timing)((gl_period(&g) > 0 ? gl_period(&g) : T0) * gl_slower(&g), M == &P720 ? 177.85 / 12 : ROW_US / M->lines, &h, &v); g.h = h; g.v = v; } }
         double need = -1e18, t_push = 0;
         for (int r = 0; r < ROWS; r++) {
             const double w = direct ? gl_row_direct(r, M->lines, row1, done[r]) : gl_row(r, M->lines, row1, done[r]);
@@ -239,6 +241,22 @@ int main(int ac, char **av) {
       CHECK(e.set && e.sets == 2 && !e.hz100 && !e.off && e.last_set >= 280 && e.last_set < 281, "a wrong rate, landed: set %d (%d, the last at %.1f s), 100 Hz %d", e.set, e.sets, e.last_set, e.hz100); }
     arms = 60; lands = 1e9;
     stored = 1e9; ground = 1;
+    /* The other choice of the panel's timing (setting panel_rows), with E3T's blocks as they come out of the equalizer */
+    eq_us = 25;
+    double gain = 0, gain_bot = 0, gain_top = 0;
+    for (int c = 0; c < 20; c++) {
+        const double ppm = -29 + 3 * c, T = PIC_US * (1 + ppm * 1e-6);
+        int h1, v1; gl_timing_rows(T, 182 / 12.0, &h1, &v1);
+        const double long_by = (h1 * (double)v1 / BEAM_PIXELS / T - 1) * 1e6;
+        CHECK(v1 >= GL_V_MIN && v1 <= GL_V_TOP && long_by > 0 && long_by < 9, "%+.0f ppm: %dx%d, %.1f ppm long", ppm, h1, v1, long_by);
+        rows_timing = 0; const res_t x0 = run(1, 0, ppm, 0, 0, hold, 60, 200u + c);
+        rows_timing = 1; const res_t x1 = run(1, 0, ppm, 0, 0, hold, 60, 200u + c);
+        CHECK(x1.mean < x0.mean + 0.4 && x1.late < 2.0 && x1.rep < 0.5 && x1.sets == 1, "%+.0f ppm, timing by rows: %.2f ms (%.2f), late %.2f %%", ppm, x1.mean, x0.mean, x1.late);
+        gain += (x0.mean - x1.mean) / 20; gain_bot += (x0.bot - x1.bot) / 20; gain_top += (x0.top - x1.top) / 20;
+    }
+    rows_timing = 0; eq_us = 0;
+    printf("timing by rows: %.2f ms sooner, top %.2f, bottom %.2f\n", gain, gain_top, gain_bot);
+    CHECK(gain > 0.15 && gain_bot > 0.3, "the timing by rows gains");
     direct = 1;
     res_t x = run(0, 0, 5, 0, 0, hold, 300, 1); show("100 Hz, direct", x);
     CHECK(x.mean < b.mean - 3.5, "direct gains at 100 Hz");

@@ -221,6 +221,7 @@ static int      g_hud_rec_sw = -1;
 static int      g_diversity = 1;
 static int      g_aspect = 0;      /* 0 = 16:9 fullscreen (1920x1080), 1 = native 1:1, 2 = as high, in the camera's shape */
 static int      g_match = 0;       /* the panel at the camera's rate (genlock.h) */
+static int      g_rows = 0;        /* which of the panel's timings at that rate: gl_timing_rows */
 static int      g_match_first = 0; /* the panel before the pictures and the recorder (panel_first.h) */
 static int      g_direct = 0;      /* rows go into the picture that is on the panel */
 static int      g_early = 1;       /* hand pictures to the display before their last rows are written */
@@ -337,6 +338,7 @@ static void on_hud_settings(const ofdm_settings_t *set) {
     __atomic_store_n(&g_aspect, set->aspect, __ATOMIC_RELAXED);
     __atomic_store_n(&g_early, set->early, __ATOMIC_RELAXED);
     __atomic_store_n(&g_match, set->match, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_rows, set->panel_rows, __ATOMIC_RELAXED);
     __atomic_store_n(&g_match_first, set->match_first, __ATOMIC_RELAXED);
     __atomic_store_n(&g_direct, set->direct, __ATOMIC_RELAXED);
     __atomic_store_n(&g_lost, set->lost, __ATOMIC_RELAXED);
@@ -750,7 +752,9 @@ static void panel_measure(const ofdm_mode_t *m, uint64_t t_begin, double need, d
     gl_begin(&G.g, T0, (double)t_begin);
     if (other && rate_get(&G.rates, T0, &ppm)) gl_rate(&G.g, ppm);
     gl_need(&G.g, need);
-    if (!G.g.set || G.g.due) gl_timing(gl_period(&G.g) * gl_slower(&G.g), in, &G.g.h, &G.g.v);
+    /* the other choice is for pictures that are handed over (not `direct`), one a refresh */
+    const int rows = __atomic_load_n(&g_rows, __ATOMIC_RELAXED) && G.g.every == 1 && !__atomic_load_n(&g_direct, __ATOMIC_RELAXED);
+    if (!G.g.set || G.g.due) (rows ? gl_timing_rows : gl_timing)(gl_period(&G.g) * gl_slower(&G.g), in, &G.g.h, &G.g.v);
     G.seen = now_us();
     pthread_mutex_unlock(&G.mu);
 }

@@ -37,6 +37,7 @@ void ofdm_settings_read(const char *path, ofdm_settings_t *s) {
     s->early = 1;
     s->match = 0;
     s->direct = 0;
+    s->panel_rows = 0;
     s->match_first = 0;
     s->lost = 0;
     s->hide = 0;
@@ -68,6 +69,7 @@ void ofdm_settings_read(const char *path, ofdm_settings_t *s) {
         else if (!strcmp(line, "early")) s->early = on_flag(v, 1);
         else if (!strcmp(line, "match")) s->match = on_flag(v, 0);
         else if (!strcmp(line, "direct")) s->direct = on_flag(v, 0);
+        else if (!strcmp(line, "panel_rows")) s->panel_rows = on_flag(v, 0);
         else if (!strcmp(line, "match_first")) s->match_first = on_flag(v, 0);
         else if (!strcmp(line, "lost")) s->lost = on_flag(v, 0);
         else if (!strcmp(line, "hide")) s->hide = on_flag(v, 0);

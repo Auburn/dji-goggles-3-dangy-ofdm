@@ -135,6 +135,13 @@
       "live": true,
       "help": "Experimental. The panel is set to the camera's 60 Hz, in step with it: less latency and even motion. The picture goes black for a moment then: after 20 seconds of clear picture the first time, about 2 seconds after the picture once the camera's rate is known, and once more about 4 seconds after a new battery. Never in flight if Betaflight's OSD element Disarmed is on the screen: the panel is then set only while it says DISARMED. Needs Early display and a stretched Picture; for 720p60, 1080p30 and 540p60, the last two only simulated. DJI's recorder gets only 30 pictures a second meanwhile, or all 60 with Record all 60 pictures."
     },
+    "panel_rows": {
+      "type": "bool",
+      "label": "Panel reads rows faster",
+      "default": false,
+      "live": true,
+      "help": "Experimental, only simulated. With Panel at camera rate: of the panel timings that fit the camera's rate, one is taken that reads the rows a little faster than they arrive. The top of the picture is seen at the same time, the bottom up to about 1 ms sooner. Counts the next time that the panel is set: change it before opening a channel. Not with Write into the shown picture or 1080p30. Turn it off if the bottom of the picture tears."
+    },
     "match_first": {
       "type": "bool",
       "label": "Set the panel first",

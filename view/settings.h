@@ -19,6 +19,7 @@ typedef struct {
     int match;      /* 1 = the panel refreshes at the camera's rate (genlock.h) */
     int direct;     /* 1 = rows are written into the picture that is on the panel */
     int lost;       /* 1 = SIGNAL LOST on the last picture after 0.3 s, and only a whole picture ends it */
+    int panel_rows; /* with match: the panel reads its rows faster than they come (gl_timing_rows) */
     int match_first; /* with match: the panel is set before the pictures are shown and the recorder starts (panel_first.h) */
     int osd_font;   /* OSD_FONT_* (osd_font.h): 1 = Betaflight's symbols, 2 = its letters too */
     int warnings;   /* WARNINGS_* (hud_warn.h) */

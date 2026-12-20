@@ -108,6 +108,24 @@ static inline void gl_timing(double T, double in, int *h, int *v) {
     }
 }
 
+/* Another choice of the same, for pictures of 60 Hz (view.c's setting panel_rows). The rows need not be read as slowly as they
+ * come: the sync has to wait GL_HAND for the first row's hand-over anyway, and that is a lead which a panel that reads
+ * faster uses up towards the last row, so all below the first is seen sooner. How fast is best follows from both ends;
+ * more lines than GL_V_TOP this panel was never given. */
+#define GL_V_TOP    1241        /* taken by the panel in flight logs: 1113 to 1241 lines */
+#define GL_UNEVEN   500.0       /* us that the last row may be late against the first */
+static inline void gl_timing_rows(double T, double in, int *h, int *v) {
+    const double want = T * BEAM_PIXELS * (1.0 + GL_SLOWER);
+    double best = 1e18;
+    *h = 0; *v = 0;
+    for (int i = GL_V_MIN; i <= GL_V_TOP; i++) {
+        const double k = ceil(want / i), row = k / BEAM_PIXELS;
+        const double last = 1080.0 * in + GL_UNEVEN - (1080.0 + GL_BLANK) * row;
+        const double cost = (k * i / want - 1.0) * 150e6 + (last > GL_HAND ? last : GL_HAND) + (GL_BLANK + 540.0) * row;
+        if (cost < best) { best = cost; *h = (int)k; *v = i; }
+    }
+}
+
 static inline void gl_second(genlock_t *g) {
     const int n = g->n, nn = g->nn;
     g->n = g->nn = 0;
