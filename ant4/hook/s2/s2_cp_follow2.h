@@ -20,6 +20,9 @@
 #include "s2_cp_follow.h"
 
 #define S2_FOLLOW2_LEAD     3u      /* banks from the last pilots to the first use of the weights */
+#ifndef S2_FOLLOW2_SPAN
+#define S2_FOLLOW2_SPAN     2u      /* and so many more, every other time: 2 or 0 */
+#endif
 #define S2_FOLLOW2_TRAIN    14      /* places compared in a bank, every 8th */
 #define S2_FOLLOW2_FORGET   (1.0f / 64.0f)
 #ifndef S2_FOLLOW2_OWN
@@ -62,6 +65,9 @@ struct s2_cp_follow2 {
     uint32_t old[S2_FOLLOW2_TRAIN][4];   /* quick averages before this bank: 2 * new - old is what was received */
     float    xx[6], xy[3];               /* sums of products, forgotten slowly: of the averages (00 01 02 11 12 22); with now */
     float    mix[3];
+#ifdef S2_CP_FOLLOW_EVERY2
+    float    step, sc, g_cur;            /* of the weights that wait to be written */
+#endif
     struct s2_cp_follow t;               /* tables, and the workspace of the start */
 };
 
@@ -147,7 +153,7 @@ static S2_DEMOD_NOINLINE uint32_t s2_cp_follow2_pilots(const uint8_t *gpre, uint
  * the 3rd to the 5th after it. */
 static inline uint32_t s2_cp_follow2_from(uint32_t bank)
 {
-    return bank - S2_FOLLOW2_LEAD - (bank & 2u);
+    return bank - S2_FOLLOW2_LEAD - (bank & S2_FOLLOW2_SPAN);
 }
 
 /* The mix of the three averages that would have told this bank best */
@@ -473,6 +479,20 @@ static S2_DEMOD_NOINLINE void s2_cp_follow2_weights(struct s2_cp_follow2 *t, str
         }
     }
 
+#ifdef S2_CP_FOLLOW_EVERY2
+    /* Up to here only the CP's own memory is written, so it can be done while the DSP may still read the buffer. The rest
+     * is s2_cp_follow2_write, once the buffer is free; new banks may come in between. */
+    (void)w_out;
+    t->step = step;
+    t->sc = sc;
+    t->g_cur = g_cur;
+}
+
+static S2_DEMOD_NOINLINE void s2_cp_follow2_write(struct s2_cp_follow2 *t, struct s2_cp_mrc_engine *e, int16_t *w_out,
+                                                  s2_cp_mrc_poll_fn poll_cb, void *poll_ctx)
+{
+    const float step = t->step, sc = t->sc, g_cur = t->g_cur;
+#endif
     /* 5. All carriers, as s2_cp_follow_weights */
     float hs, hc;
     s2_sincosf_fast(4.0f * step, &hs, &hc);

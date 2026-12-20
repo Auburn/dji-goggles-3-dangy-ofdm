@@ -2,7 +2,8 @@
 /* 4-antenna weights that follow (ant4/hook/s2/s2_cp_follow.h): made-up pilots through known channels. What the weights
  * make of those channels has to be one and the same real number on every data carrier.
  * cc -std=gnu11 -O1 -fsanitize=address,undefined -o t test/cp_follow_test.c -lm && ./t
- * The same once more with -DS2_CP_FOLLOW_FAST=1: s2_cp_follow2.h, the image of "Faster weights that follow". */
+ * The same once more with -DS2_CP_FOLLOW_FAST=1: s2_cp_follow2.h, the image of "Faster weights that follow";
+ * and with -DS2_CP_FOLLOW_EVERY2=1 as well. */
 #include <assert.h>
 #include <complex.h>
 #include <math.h>
@@ -14,7 +15,13 @@ enum { FAST = 1 };
 static struct s2_cp_follow2 t;
 static uint32_t count;                  /* the number of a bank need not be the one that the channel is made for */
 #define FOLLOW_BANK(...) s2_cp_follow2_bank(&t, count++, __VA_ARGS__)
+#ifdef S2_CP_FOLLOW_EVERY2              /* worked out first, written later */
+#define s2_cp_follow_weights(t, e, g, clip, noise, w, poll, ctx) do { \
+    s2_cp_follow2_weights(t, e, g, clip, noise, (int16_t *)0, poll, ctx); \
+    s2_cp_follow2_write(t, e, w, poll, ctx); } while (0)
+#else
 #define s2_cp_follow_weights(t, ...) s2_cp_follow2_weights(t, __VA_ARGS__)
+#endif
 #define s2_cp_follow_reset s2_cp_follow2_reset
 #define s2_cp_follow_shift s2_cp_follow2_shift
 #else
