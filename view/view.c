@@ -2451,6 +2451,7 @@ static int run_live_dsp(int freq_mhz, int band_sel, int use_nco, int gain_db, in
                 ofdm_status_t st;
                 if (now - last_hud >= 150000u) {
                     last_hud = now;
+                    ofdm_dsp_set_doubt(fe, doubt_mode());
                     cells_rec_poll(cells_wish, __atomic_load_n(&g_cells, __ATOMIC_RELAXED));
                     ofdm_dsp_status(fe, &st);
                     hud_update_state(level, gain_db, 2, st.locked, st.mode, st.evm_db, ch_idx);

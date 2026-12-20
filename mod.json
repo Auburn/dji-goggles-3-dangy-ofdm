@@ -56,7 +56,7 @@
       "default": "E3T",
       "options": ["E3T", "DSP", "DSP 4 antennas"],
       "live": true,
-      "help": "Where the signal is demodulated. E3T, by yi5: in the goggles' main processor, from raw samples of 4 antennas; the default. DSP, by earlynerd: in the radio chip itself, with 2 antennas. DSP 4 antennas: the same with all 4, wide band only. Both DSP engines are experimental and have flown here only a few times. Takes effect the next time a channel is opened: leave with BACK and open it again. If a DSP engine does not start, a message says so; nothing else is tried in its place. Receiver, DC per radio frame and Soften broken blocks work with E3T only; with DSP, RF Band Auto means Wide, and Open at power-on does nothing."
+      "help": "Where the signal is demodulated. E3T, by yi5: in the goggles' main processor, from raw samples of 4 antennas; the default. DSP, by earlynerd: in the radio chip itself, with 2 antennas. DSP 4 antennas: the same with all 4, wide band only. Both DSP engines are experimental and have flown here only a few times. Takes effect the next time a channel is opened: leave with BACK and open it again. If a DSP engine does not start, a message says so; nothing else is tried in its place. Receiver and DC per radio frame work with E3T only; with DSP, RF Band Auto means Wide, and Open at power-on does nothing."
     },
     "rx": {
       "type": "enum",
@@ -168,7 +168,7 @@
       "label": "Soften broken blocks",
       "default": false,
       "live": true,
-      "help": "Draws a block of the picture that was received badly soft and in the colour around it, instead of as a coloured flash. Receiver v4 first tries to repair it. Nothing old is shown, but thin things such as wires and branches can vanish in a soft spot: the link is bad there."
+      "help": "Draws a block of the picture that was received badly soft and in the colour around it, instead of as a coloured flash. Receiver v4 first tries to repair it; the DSP engines know only which symbols came in badly, not which blocks, so there it helps against short bursts of interference (simulated only). Nothing old is shown, but thin things such as wires and branches can vanish in a soft spot: the link is bad there."
     },
     "rec_switch": {
       "type": "bool",

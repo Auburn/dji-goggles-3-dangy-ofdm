@@ -12,6 +12,7 @@ static int fails;
 
 static uint8_t sent[PICS][334800];
 static int came[PICS], wrong[PICS], rows_wrong[PICS], cells[PICS], extra;
+static long doubted;
 static uint32_t rnd = 1;
 static uint32_t rn(void) { rnd ^= rnd << 13; rnd ^= rnd >> 17; rnd ^= rnd << 5; return rnd; }
 
@@ -25,6 +26,7 @@ static void on_frame(void *ctx, const uint8_t *c, size_t n, const ofdm_mode_t *m
     }
     if (least > 200 || came[best]) { extra++; return; }
     came[best] = 1;
+    for (size_t i = 0; i < n; i++) doubted += c[i] > 15;
     cells[best] = (int)n;
     for (int r = 0; r < 90; r++) {
         int e = 0;
@@ -38,6 +40,7 @@ typedef struct {
     int loud, skip, twice, hidden, ph_bad;  /* symbols from the 150th of picture AT on */
     int other;                                  /* a transmitter with sequences of its own */
     int old;                                    /* the rule as it was */
+    int doubt;                                  /* ofdm_dsp_set_doubt */
 } what_t;
 
 static ofdm_dsp_count_t run(what_t w) {
@@ -47,6 +50,8 @@ static ofdm_dsp_count_t run(what_t w) {
     extra = 0; rnd = 7;
     setenv("OFDM_SEQ", w.old ? "0" : "1", 1);
     ofdm_frontend_t *fe = ofdm_dsp_create(OFDM_BAND_WIDE);
+    ofdm_dsp_set_doubt(fe, w.doubt);
+    doubted = 0;
     uint32_t idx = 0;
     int ph = 0, at = 0, tail = -1;              /* at: cells sent of this picture; tail: of the one before, sent as symbol 2 */
     for (int p = 0; p < PICS; p++) {
@@ -109,7 +114,9 @@ int main(void) {
     CHECK(came[AT] && rows_wrong[AT] > 55 && 334800 - cells[AT] > 5 * 3720 && 334800 - cells[AT] <= 6 * 3720 && c.lost_pics == 1);
     c = run((what_t){ .loud = 24 });            /* now: these symbols' rows, no others */
     CHECK(!others() && came[AT] && cells[AT] == 334800 && rows_wrong[AT] <= 7 && c.lost_pics == 0);
-    CHECK(c.saved_pics == 1 && c.kept == 24);
+    CHECK(c.saved_pics == 1 && c.kept == 24 && !doubted);
+    run((what_t){ .loud = 24, .doubt = 1 });    /* marked are just these */
+    CHECK(doubted >= 22 * 823 && doubted <= 24 * 824 && rows_wrong[AT] <= 7);
     c = run((what_t){ .loud = 80 });
     CHECK(!others() && came[AT] && cells[AT] == 334800);    /* (one without cells was among these 80: not told, the rest is one off) */
 

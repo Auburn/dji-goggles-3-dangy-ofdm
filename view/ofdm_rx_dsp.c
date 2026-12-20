@@ -56,6 +56,7 @@ static int      g_lay_ready = 0;
 #define SEQ_MATCH  0.212f      /* mean of the halves' |correlation|: 0.97 clean; by chance 0.04, +- 0.02 */
 #define SEQ_AXES   0.7f        /* points on the real axis: 0.97 clean; a picture symbol 0.25 to 0.32 */
 #define SEQ_KEEP   80000       /* symbols (3 s) */
+#define DOUBT_EVM  0.1f        /* -10 dB: from here on all cells of a symbol are doubted (ofdm_dsp_set_doubt) */
 #define PH_TURN    8           /* good symbols in a row that have to agree on another pilot phase */
 enum { SEQ_FILL = 0, SEQ_SYNC = 1 };
 static const uint32_t SEQ_NEG[2][(OFDM_EQ_NB + 31) / 32] = {   /* carrier -444 + i: bit i set: -1 */
@@ -435,6 +436,7 @@ struct ofdm_frontend {
     link_evm_t         evm_seen;
     double             evm_sum;                        /* the mean of 4: each is of 40 carriers only */
     int                evm_n;
+    int                doubt;                           /* ofdm_dsp_set_doubt */
 
     int                seq_on;                          /* 0: as it was (OFDM_SEQ=0 in the environment) */
     int                seq_left, seq_run, seq_not;      /* SEQ_KEEP; SEQ_FILLs in a row up to this symbol */
@@ -512,7 +514,7 @@ static int fe_phase(ofdm_frontend_t *fe, int ph, int good, uint32_t gap) {
     return ph;
 }
 
-static void fe_take_cells(ofdm_frontend_t *fe, int ph) {
+static void fe_take_cells(ofdm_frontend_t *fe, int ph, uint8_t doubt) {
     const uint16_t *at = g_lay.cell[ph];
     const uint8_t *gxc = g_lay.gx_cell[ph];
     const uint8_t *qc = fe->eq_qcode;
@@ -547,6 +549,7 @@ static void fe_take_cells(ofdm_frontend_t *fe, int ph) {
         dst[i + 3] = qc[at[i + 3]] ^ gxc[i + 3];
     }
     for (; i < n; i++) dst[i] = qc[at[i]] ^ gxc[i];
+    if (doubt) for (i = 0; i < n; i++) dst[i] |= doubt;
     fe->n_cells += n;
 }
 
@@ -665,6 +668,11 @@ void ofdm_dsp_status(const ofdm_frontend_t *fe, ofdm_status_t *out) {
     out->mode     = fe->shown_mode;
     ls_read(&fe->evm_seen, &out->evm);
     out->evm_db   = (fe->evm_acc > 0.0) ? (10.0 * log10(fe->evm_acc)) : 0.0;
+}
+
+/* The packets hold decisions only, nothing about how sure each of them is, but the error of the symbol as a whole */
+void ofdm_dsp_set_doubt(ofdm_frontend_t *fe, int on) {
+    if (fe) __atomic_store_n(&fe->doubt, on, __ATOMIC_RELAXED);
 }
 
 void ofdm_dsp_count(const ofdm_frontend_t *fe, ofdm_dsp_count_t *out) { *out = fe->count; }
@@ -809,7 +817,7 @@ void ofdm_dsp_push(ofdm_frontend_t *fe, uint32_t sym_idx, uint8_t ph, uint8_t fl
                            : (s + 2 < fe->frame_start + (uint64_t)m->frame) ? PLACE_INSIDE : PLACE_END;
         if (s >= fe->frame_start + (uint64_t)fe->picture.from &&
             fe_takes(fe, s, sh, at_p, fill)) {
-            fe_take_cells(fe, cell_ph);
+            fe_take_cells(fe, cell_ph, __atomic_load_n(&fe->doubt, __ATOMIC_RELAXED) && err > DOUBT_EVM ? OFDM_DOUBT_SIGN : 0);
         }
 
         if (fe->on_row && !is_undecoded_mode(&fe->dl.osd)) {
@@ -857,7 +865,7 @@ void ofdm_dsp_push(ofdm_frontend_t *fe, uint32_t sym_idx, uint8_t ph, uint8_t fl
 
 /* What the display asks of the receiver that runs (view.c's g_rx); there are no samples to push here */
 const ofdm_rx_t OFDM_RX_DSP = {
-    .name = "dsp", .destroy = ofdm_dsp_destroy, .set_row_cb = ofdm_dsp_set_row_cb,
+    .name = "dsp", .destroy = ofdm_dsp_destroy, .set_row_cb = ofdm_dsp_set_row_cb, .set_doubt = ofdm_dsp_set_doubt,
     .came = ofdm_dsp_came, .row_came = ofdm_dsp_row_came,
     .status = ofdm_dsp_status, .osd = ofdm_dsp_osd,
 };
