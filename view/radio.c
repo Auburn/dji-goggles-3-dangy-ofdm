@@ -335,8 +335,8 @@ static int take_frame(unsigned bytes) {
         R.carry = 0;
         f->t_us = now_us();
         __atomic_fetch_add(&R.st.frames, 1u, __ATOMIC_RELAXED);
-        __atomic_store_n(&R.wr, wr + 1u, __ATOMIC_RELEASE);
-        if (__atomic_load_n(&R.waiters, __ATOMIC_ACQUIRE)) {
+        __atomic_store_n(&R.wr, wr + 1u, __ATOMIC_SEQ_CST);        /* (in one order with radio_next's two, or it sleeps on) */
+        if (__atomic_load_n(&R.waiters, __ATOMIC_SEQ_CST)) {
             pthread_mutex_lock(&R.mu);
             pthread_cond_signal(&R.cv);
             pthread_mutex_unlock(&R.mu);

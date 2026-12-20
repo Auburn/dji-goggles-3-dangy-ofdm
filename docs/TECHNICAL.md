@@ -90,6 +90,7 @@ The setting **Reception engine: E3T**, `--engine hook` or, without `--engine`, a
 | `revived` | Restarts of the radio after its stream stopped | `0` |
 | `pic/2s`, `late` | Pictures shown in 2 s; of those, with a row drawn after the panel read it | ~120 at 60 fps; `0` |
 | `usb2pic`, `usb2sync` (both engines) | From the USB block that a picture begins with to its beginning being found, and to the panel's refresh that shows it (mean/longest). What the radio chip takes before is not in it; a block is 0.8 ms of samples with `E3T`, 1.25 ms of symbols with `DSP` | `usb2sync` steady over a flight |
+| `row` (both engines) | From a row's data being there to the row being drawn, mean/longest | under 0.3 ms in the mean |
 | `rdrop` | Host USB ring drops | Should stay `0` |
 | `locked`, `mode` | Demod lock state and detected OpenOFDM mode | `locked=1`, e.g. `720p60`, `540p90`, `540p60` |
 | `frames`, `shown` | Frames decoded vs displayed on `VIDEO0` | `shown` close to `frames`; `rep` counts skipped slots if picture decode lags |
@@ -106,6 +107,8 @@ The setting **Reception engine: E3T**, `--engine hook` or, without `--engine`, a
 | `pk`, `g` | Input peak (of 2047) and gain (dB) | AGC targets `pk` in `180..1650` |
 | `cp` | Cyclic-prefix correlation (`0..1`) | `≥ 0.5` indicates an OpenOFDM-shaped OFDM signal |
 | `hr`, `pil`, `d`, `conj` | DC-gap ratio, pilot coherence, bin offset, mirrored spectrum | Lock expects `hr < 0.25` (or `pil ≥ 0.45` and `hr < 0.45`) |
+| `blk` | How much later than the earliest of these 2 s the radio's blocks came, mean/longest. Whatever the radio holds up here, the panel has to wait for | mean under 0.5 ms |
+| `cost` | Unpacking of a block / tracking / turning / equalizing of a symbol, in µs, with interruptions | the last three each well under 39 |
 | `locked`, `frames`, `evm`, `shown` | Lock, decoded frames, EVM, displayed frames | `evm` below `-14 dB` is clean |
 
 > [!NOTE]
@@ -183,7 +186,7 @@ c++ -std=c++20 -O2 -w -Iview -I"$FP/tools" -I"$FP/dsp" -I"$FP" -I"$FP/dsp/hdz" t
 
 This runs the receiver `v4`. For `Flown` or `v3`, add `"-DRX_NAME(x)=ofdm_flown_##x" -include view/ofdm_rx_names.h` (or `ofdm_v3_##x`) to the last `c++`. All three end with `RESULT: ALL PASS`.
 
-The rules that need no radio have small tests of their own in `test/` (`agc`, `band_memo`, `engine_select`, `cp_follow`, `genlock`, `panel_first`, `rx_select`, `pair`, `mrc4`, `mend`, `record`, `record_stop`, `record_cells`, `cells`, `rec_times`, `movtime`, `hud_warn`, `osd_font`, `osd_text`, `scan_pick`, `one_view`, `revive`, `s2_stop`); the first lines of most say how to build them. `genlock_test.c` simulates the way from the air to the panel.
+The rules that need no radio have small tests of their own in `test/` (`agc`, `band_memo`, `engine_select`, `cp_follow`, `genlock`, `panel_first`, `rx_select`, `pair`, `mrc4`, `mend`, `record`, `record_stop`, `record_cells`, `cells`, `rec_times`, `movtime`, `hud_warn`, `osd_font`, `osd_text`, `scan_pick`, `block_late`, `one_view`, `revive`, `s2_stop`); the first lines of most say how to build them. `genlock_test.c` simulates the way from the air to the panel.
 
 ### Offline Capture & Replay
 

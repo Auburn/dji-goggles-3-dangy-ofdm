@@ -105,6 +105,13 @@
       "live": true,
       "help": "Only with v4 and all four antennas: the radio weighs the antennas anew every 0.8 ms instead of every 1.6 ms. Meant for fast flying behind obstacles. Simulated only, not flown yet. A change tunes anew, as with Receiver."
     },
+    "look_short": {
+      "type": "bool",
+      "label": "Look ahead less",
+      "default": false,
+      "live": true,
+      "help": "Experimental, only simulated. Only with v4: every symbol is read from 11 symbols that came after it instead of 15, so the picture comes about 0.15 ms sooner. A few more wrong points in fast motion. A change tunes anew, as with Receiver."
+    },
     "at_start": {
       "type": "bool",
       "label": "Open at power-on",

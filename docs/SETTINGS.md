@@ -12,6 +12,7 @@ Everything new is off by default. "Flown" means a few flights by one pilot with 
 | **Receiver** | `Flown` | Only `E3T`. `v3`: new gain control and a surer lock. `v4`: also a better channel estimation, and it holds its lock through a fade | `v4` a few flights; `v3` simulated |
 | **DC per radio frame** | On | Only `v3` and `v4`. Removes the receiver's own offset in every radio frame, for weak signals | Gain simulated |
 | **Faster antenna weights** | Off | Only `v4` with 4 antennas. New weights every 0.8 ms instead of 1.6 ms | Simulated |
+| **Look ahead less** | Off | Only `v4`. Reads every symbol from 11 later ones instead of 15: about 0.15 ms less latency, a few more errors in fast motion | Simulated |
 | **Combine per carrier** | Off | Only `v4` with 4 antennas, wide band. Finds the best mix of the antennas for every carrier | Simulated, **never run on the radio** |
 | **Antennas** | Quad | All 4 antennas or only the strongest. No effect on the `DSP` engines | Flown |
 | **RF Band** | Auto | `Wide` for 720p60 | Wide flown |

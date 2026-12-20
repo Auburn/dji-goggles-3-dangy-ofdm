@@ -37,6 +37,7 @@ typedef struct {
     uint64_t           t_done;
     uint64_t           t_begin;
     uint64_t           t_came;     /* the samples or symbols that it begins with, over USB; 0: not known */
+    uint32_t           t_row[OFDM_MAX_H / 8];  /* when each row came, us (its low bits): for the log */
     uint32_t           word;       /* rows here | PS_DONE | PS_ABORT */
     int                waiters;
 } pic_slot_t;
@@ -121,8 +122,9 @@ static inline void ps_row(pic_stream_t *p, int row, const uint8_t *cells, size_t
     pic_slot_t *s = p->open;
     if (!s || s->mode != mode || (uint32_t)row != __atomic_load_n(&s->word, __ATOMIC_RELAXED)) return;
     memcpy(s->cells + (size_t)row * n, cells, n);
+    if ((size_t)row < sizeof s->t_row / sizeof s->t_row[0]) s->t_row[row] = (uint32_t)ps_clock_us(CLOCK_MONOTONIC);
     __atomic_store_n(&s->word, (uint32_t)row + 1u, __ATOMIC_SEQ_CST);
-    if (row == 0 || (row + 1) % 4 == 0) ps_wake(s);       /* the first: at the camera's rate it hands the picture over */
+    ps_wake(s);             /* every one: with every fourth only, the last of a radio block lay there until the next block came */
 }
 
 static inline void ps_end(pic_stream_t *p, const uint8_t *cells, size_t n, const ofdm_mode_t *mode, const ofdm_osd_t *osd) {
@@ -229,7 +231,7 @@ static inline void pic_job_rows(pic_job_t *j, int helper) {
         if (r >= lim || __atomic_load_n(&j->dead, __ATOMIC_RELAXED)) break;
         const uint32_t v = ps_wait(s, r);
         if (!v) { __atomic_store_n(&j->dead, 1, __ATOMIC_RELAXED); break; }
-        /* rows come in fours (ps_row): with more than that waiting, catching up goes before mending */
+        /* a radio block brings four or five rows: with more than that waiting, catching up goes before mending */
         if (j->hide) __atomic_store_n(&j->hide->hurry, (int)(v & 0xffffu) - r > 4, __ATOMIC_RELAXED);
         const size_t at = (size_t)r * rc;
         size_t nc = rc;

@@ -45,6 +45,7 @@
 #include "agc.h"
 #include "agc_flown.h"
 #include "band_memo.h"
+#include "block_late.h"
 #include "cells_rec.h"
 #include "ofdm_blocks.h"
 #include "ofdm_channels.h"
@@ -230,11 +231,13 @@ static int      g_ground = -1;     /* the craft's OSD: 1 disarmed, 0 not (any mo
 static int      g_cells = 0;       /* the lossless recording may run (cells_rec.h) */
 static int      g_hide = 0;        /* draw blocks received badly softer (ofdm_blocks.h soft) */
 static int      g_div_changed = 0;
-/* The receiver (ofdm_rx.h): OFDM_RX_* | RX_DC | RX_ANT_FAST. Wanted by the settings; run_live changes over to it with a new tune */
+/* The receiver (ofdm_rx.h): OFDM_RX_* | RX_DC | RX_ANT_FAST | RX_LOOK_SHORT. Wanted by the settings; run_live changes over to it with a new tune */
 #define RX_DC 4
 #define RX_PAIR 8                  /* with v4: two sums from the radio, one per carrier; needs the other hook */
 #define RX_ANT_FAST 16
 #define RX_DSP 32                   /* shown, never wanted: the DSP engine runs, which has no choice of receivers */
+#define RX_LOOK_SHORT 64             /* with v4: fewer symbols looked ahead */
+#define LOOK_SHORT 11
 #define RX_SHOW_US 12000000u
 static int      g_rx_want = OFDM_RX_FLOWN;
 static const ofdm_rx_t *g_rx = &OFDM_RX[OFDM_RX_V4];    /* the one whose frontend runs: changed only while none does */
@@ -247,7 +250,8 @@ static uint64_t g_rx_until;        /* us: the HUD has it in place of the mode un
 static int rx_wanted(const ofdm_settings_t *set) {
     return set->rx | (set->rx != OFDM_RX_FLOWN && set->dc_frame ? RX_DC : 0)
                    | (set->rx == OFDM_RX_V4 && set->pair && set->diversity ? RX_PAIR : 0)
-                   | (set->rx == OFDM_RX_V4 && set->ant_fast ? RX_ANT_FAST : 0);
+                   | (set->rx == OFDM_RX_V4 && set->ant_fast ? RX_ANT_FAST : 0)
+                   | (set->rx == OFDM_RX_V4 && set->look_short ? RX_LOOK_SHORT : 0);
 }
 static const char *rx_label(int rx) {
     if (rx == RX_DSP) return "DSP";
@@ -496,6 +500,7 @@ typedef struct {
     pthread_mutex_t mu;                                        /* the counters below, since the last log line */
     uint32_t      n_pic, us_tail, us_tail_max, us_push, us_cpu, n_early, n_late, n_sync;
     int64_t       us_sync;                                     /* whole picture received -> the sync that shows it */
+    uint32_t      n_row, us_row, us_row_max;                   /* a row of cells here -> drawn */
     uint32_t      n_came, us_came, us_shown, us_shown_max;     /* the USB block that a picture begins with came in -> the picture's
                                                                 * beginning was found, -> that sync: with both engines the same */
     uint32_t      turn, looked, odd;                           /* on_live_row: pictures; luma blocks looked at, coded impossibly */
@@ -774,6 +779,8 @@ typedef struct {
     int           direct;                                      /* b is the picture on the panel */
     int           whole;                                       /* only once it is complete */
     int           hidden;                                      /* not at all: the panel is set first (panel_first.h) */
+    const pic_slot_t *s;
+    uint32_t      n_row, us_row, us_row_max;                   /* this picture's, see pic_worker_t */
     int           into;                                        /* hidden, but the next ones will go into the shown one */
 } pic_early_t;
 
@@ -782,6 +789,11 @@ static void pic_row_done(void *vctx, int row) {
     if (!e->on) return;
     if (e->pushed) screen_rows(e->b, row * e->lh, (row + 1) * e->lh);
     const uint64_t now = now_us();
+    if (e->s && (size_t)row < sizeof e->s->t_row / sizeof e->s->t_row[0] && (int)(__atomic_load_n(&e->s->word, __ATOMIC_RELAXED) & 0xffffu) > row) {
+        const uint32_t us = (uint32_t)now - e->s->t_row[row];
+        e->n_row++; e->us_row += us;
+        if (us > e->us_row_max) e->us_row_max = us;
+    }
     if (e->direct) __atomic_store_n(&e->ctx->last_frame_us, now, __ATOMIC_RELEASE);        /* seen, whatever becomes of the rest */
     const double need = e->direct || e->into ? gl_row_direct(row, e->lh, e->row, (double)now) : gl_row(row, e->lh, e->row, (double)now);
     if (need > e->need) e->need = need;
@@ -889,6 +901,7 @@ static void *pic_worker_fn(void *arg) {
             early.pushed = early.direct;
             early.sync = 0;
             early.need = -1e18;
+            early.s = s; early.n_row = early.us_row = early.us_row_max = 0;
             beam_t runs;
             screen_beam(&runs);
             pthread_mutex_lock(&G.mu);
@@ -939,6 +952,8 @@ static void *pic_worker_fn(void *arg) {
                 w->us_shown += shown;
                 if (shown > w->us_shown_max) w->us_shown_max = shown;
             }
+            w->n_row += early.n_row; w->us_row += early.us_row;
+            if (early.us_row_max > w->us_row_max) w->us_row_max = early.us_row_max;
             w->us_tail += tail;
             w->us_push += (uint32_t)(t - t_drawn);
             w->us_cpu += cpu;
@@ -971,7 +986,8 @@ static void *pic_worker_fn(void *arg) {
 /* tail: from the whole picture received to handed to the display, push (OSD and hand-over) included;
  * cpu: decoding and stretching; sync: from the whole picture received to the refresh that shows it (negative: it began
  * before the end); usb2pic, usb2sync: from the USB block (E3T: 0.8 ms of samples, DSP: 1.25 ms of symbols) that a picture
- * begins with to its beginning being found, and to that refresh (mean, longest); early: handed over before the last row; late: of those, with a row written after the panel read it */
+ * begins with to its beginning being found, and to that refresh (mean, longest); row: from a row's cells being there to the
+ * row being drawn (mean, longest); early: handed over before the last row; late: of those, with a row written after the panel read it */
 static void pic_times(pic_worker_t *w, char *out, size_t n) {
     pthread_mutex_lock(&w->mu);
     const double k = w->n_pic ? 1e-3 / w->n_pic : 0.0;
@@ -991,6 +1007,9 @@ static void pic_times(pic_worker_t *w, char *out, size_t n) {
     const double c = w->n_came ? 1e-3 / w->n_came : 0.0;
     snprintf(out + at, n - at, " usb2pic=%.2f usb2sync=%.2f/%.2fms", w->us_came * c, w->us_shown * c, w->us_shown_max * 1e-3);
     w->n_came = w->us_came = w->us_shown = w->us_shown_max = 0;
+    at = strlen(out);
+    snprintf(out + at, n - at, " row=%.2f/%.2fms", w->n_row ? w->us_row * 1e-3 / w->n_row : 0.0, w->us_row_max * 1e-3);
+    w->n_row = w->us_row = w->us_row_max = 0;
     at = strlen(out);
     snprintf(out + at, n - at, " flip=%.1f/%.1f/%.1fms", ss.flip_min * 1e-3, ss.flips ? ss.flip_sum * 1e-3 / ss.flips : 0.0,
              ss.flip_max * 1e-3);
@@ -1830,6 +1849,7 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
             break;
         }
         rs.frame_mean = (rx & RX_DC) != 0;
+        if (g_rx == &OFDM_RX[OFDM_RX_V4] && (rx & RX_LOOK_SHORT)) ofdm_frontend_set_look(fe, LOOK_SHORT);
         lctx.fe = fe;
         __atomic_store_n(&lctx.last_frame_us, 0u, __ATOMIC_RELEASE);
         __atomic_store_n(&lctx.shown_frames, 0u, __ATOMIC_RELAXED);
@@ -1878,6 +1898,10 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
         link_evm_t evm_was = { { 0 } };
         uint32_t lag_max = 0;       /* us, since the last log line */
         unsigned feq_max = 0;
+        block_late_t late; memset(&late, 0, sizeof late);
+        uint64_t us_unpack = 0, n_unpack = 0;
+        double n_syms = 0.0;
+        ofdm_status_t cost_was; memset(&cost_was, 0, sizeof cost_was);
         int checked_start = 0;
         write_home_status("amber", "Searching", detail, "Search", 0);
         uint64_t locked_us = now_us();
@@ -1896,7 +1920,7 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
         ant = cur_ant;
         int pending_ant_sw = 0, div_restart = 0, radio_dead = 0;
         unsigned strange = 0;       /* frames in a row in a format that this tune is not for */
-        fprintf(stderr, "open_ofdm: receiver %s%s%s\n", g_rx->name, rx & RX_DC ? ", DC per frame" : "",
+        fprintf(stderr, "open_ofdm: receiver %s%s%s%s\n", g_rx->name, rx & RX_DC ? ", DC per frame" : "", rx & RX_LOOK_SHORT ? ", looks ahead less" : "",
                 rx & RX_ANT_FAST && cur_div && first_fmt == IQP_FMT_IQ66_27M && !is_hw27 ? ", antenna weights every frame" : "");
         fprintf(stderr, "open_ofdm: tuned %d MHz (%s, %.2f MS/s %s, %s, nco=%d, gain %d dB, %s antenna %d)\n",
                 freq_mhz, ofdm_band_name(band), (double)r_rate / 1e6, fmt_tag, bw_tag,
@@ -1919,6 +1943,8 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
                 if (lag > lag_max) lag_max = (uint32_t)lag;
                 const unsigned q = wk.wr - __atomic_load_n(&wk.rd, __ATOMIC_ACQUIRE);
                 if (q > feq_max) feq_max = q;
+                bl_block(&late, f->t_us, f->u.h.n, f->u.h.lost, (double)r_rate * 1e-6);
+                n_syms += f->u.h.n * (ofdm_band_msps(band) * 1e6 / r_rate) / OFDM_T;
             }
             if (!f) {
                 radio_stats_t rst;
@@ -2002,6 +2028,7 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
             int full = (wk.wr - __atomic_load_n(&wk.rd, __ATOMIC_ACQUIRE)) >= FE_Q_SLOTS;
             unsigned slot = wk.wr % FE_Q_SLOTS;
             if (!full) {
+                const uint64_t unpack0 = now_us();
                 wk.ant_changed[slot] = (uint8_t)pending_ant_sw;
                 wk.came_us[slot] = f->t_us;
                 pending_ant_sw = 0;
@@ -2031,8 +2058,10 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
                                  : ofdm_resampler_process_iq44(&rs, f->u.bytes + sizeof(struct iqp_frame_hdr), n, f->u.h.shift, wk.buf[slot]);
                 }
                 radio_done();
+                us_unpack += now_us() - unpack0; n_unpack++;
                 __atomic_store_n(&wk.wr, wk.wr + 1u, __ATOMIC_SEQ_CST);
-                if (__atomic_load_n(&wk.fe_waits, __ATOMIC_ACQUIRE)) {
+                /* (both in one order for all: an acquiring load may pass the store before it, and the worker slept on) */
+                if (__atomic_load_n(&wk.fe_waits, __ATOMIC_SEQ_CST)) {
                     pthread_mutex_lock(&wk.mu);
                     pthread_cond_signal(&wk.cv);
                     pthread_mutex_unlock(&wk.mu);
@@ -2117,11 +2146,21 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
                 uint32_t df = usb_frames - prev_usb; prev_usb = usb_frames;
                 const uint64_t log_shown = __atomic_load_n(&lctx.shown_frames, __ATOMIC_RELAXED);
                 /* cyc: the hook's packer, core cycles a sample; its budget at 620 MHz and 20.48 MS/s is about 30 */
-                char logline[1500], pt[480], lk[128];
+                char logline[1590], pt[520], lk[128], cost[112];
+                /* blk: how late the radio's blocks come (block_late.h), mean and longest; cost: the unpacking of a block and the
+                 * tracking, turning and equalizing of a symbol, us, with what interrupted them. A symbol lasts 39 us */
+                double late_mean, late_most;
+                bl_take(&late, &late_mean, &late_most);
+                const double per = n_syms > 0.0 ? 1.0 / n_syms : 0.0;
+                snprintf(cost, sizeof cost, " blk=%.2f/%.2fms cost=%.0f/%.1f/%.1f/%.1fus", late_mean * 1e-3, late_most * 1e-3,
+                         n_unpack ? (double)us_unpack / (double)n_unpack : 0.0, (double)(st.track_us - cost_was.track_us) * per,
+                         (double)(st.rot_us - cost_was.rot_us) * per, (double)(st.eq_us - cost_was.eq_us) * per);
+                cost_was = st;
+                n_syms = 0.0; us_unpack = n_unpack = 0;
                 pic_times(&pic, pt, sizeof pt);
                 link_line(&pic, &st.evm, &evm_was, lk, sizeof lk);
                 snprintf(logline, sizeof logline,
-                         "open_ofdm: %dMHz ant=%d usb/2s=%u ovr=%u rlost=%llu qdrop=%u cyc=%.1f ucyc=%.1f cpcyc=%.1f g=%ddB pk=%u locked=%d conj=%d cp=%.2f hr=%.2f pil=%.2f d=%d mode=%s frames=%llu shown=%llu rep=%llu evm=%.1fdB pauses=%u paused=%llu drop=%llu apwr=%u,%u,%u,%u %s lag=%.1fms feq=%u osd=%d/%llu/%llu st=%02x/%u gains=%u low=%u clip=%u stall=%u/%u rx=%s dc=%d%s\n",
+                         "open_ofdm: %dMHz ant=%d usb/2s=%u ovr=%u rlost=%llu qdrop=%u cyc=%.1f ucyc=%.1f cpcyc=%.1f g=%ddB pk=%u locked=%d conj=%d cp=%.2f hr=%.2f pil=%.2f d=%d mode=%s frames=%llu shown=%llu rep=%llu evm=%.1fdB pauses=%u paused=%llu drop=%llu apwr=%u,%u,%u,%u %s lag=%.1fms feq=%u osd=%d/%llu/%llu st=%02x/%u gains=%u low=%u clip=%u stall=%u/%u rx=%s dc=%d%s%s\n",
                          freq_mhz, ant, df, rst.overruns, (unsigned long long)rst.ring_lost, wk.drops,
                          rst.packed ? (double)rst.pack_cycles / (double)rst.packed : 0.0,
                          rst.packed ? (double)rst.usb_cycles / (double)rst.packed : 0.0,
@@ -2135,7 +2174,7 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
                          pt, lag_max * 1e-3, feq_max,
                          __atomic_load_n(&g_show_osd, __ATOMIC_RELAXED), (unsigned long long)g_rx->osd(fe)->packets,
                          (unsigned long long)g_rx->osd(fe)->bad, g_rx->osd(fe)->have_status ? g_rx->osd(fe)->status[0] : 0,
-                         g_rx->osd(fe)->status_repeats, gains, low, clipped, rst.restarts, rv.all, g_rx->name, rs.frame_mean, lk);
+                         g_rx->osd(fe)->status_repeats, gains, low, clipped, rst.restarts, rv.all, g_rx->name, rs.frame_mean, cost, lk);
                 low = clipped = 0;
                 if (remove(SHOT_DIR "shot.req") == 0) __atomic_store_n(&g_shot, 1, __ATOMIC_RELAXED);
                 lag_max = 0; feq_max = 0;
@@ -2492,7 +2531,7 @@ static int run_live_dsp(int freq_mhz, int band_sel, int use_nco, int gain_db, in
                     const ofdm_osd_t *osd = ofdm_dsp_osd(fe);
                     /* rt: of the symbols sent in this time how many arrived demodulated; 100 % is keeping up */
                     const double sent = (double)(now - logged) * ofdm_band_msps(band) / OFDM_T;
-                    char logline[1500], pt[480], lk[128];
+                    char logline[1500], pt[520], lk[128];
                     pic_times(&pic, pt, sizeof pt);
                     link_line(&pic, &st.evm, &evm_was, lk, sizeof lk);
                     /* pwr: the mean power in the band; ng: symbols the radio calls bad. pics: short of cells/of more than a

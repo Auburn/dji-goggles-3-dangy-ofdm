@@ -80,6 +80,7 @@ uint64_t        ofdm_frontend_row_came(const ofdm_frontend_t *fe);
 /* With each cell whether to doubt it (ofdm_mode.h OFDM_DOUBT_*), for ofdm_blocks.h's hiding (1) or, its sign only and
  * cheaper, for its softening (2). May change at any time. */
 void            ofdm_frontend_set_doubt(ofdm_frontend_t *fe, int on);     /* 3 (v4 only): graded, OFDM_GRADE_* */
+void            ofdm_frontend_set_look(ofdm_frontend_t *fe, int symbols);  /* v4 only, before the first samples: symbols looked ahead (15) */
 /* The equalizer on a thread of its own (frames are then delivered on it); drain waits until it has caught up. */
 int             ofdm_frontend_start_thread(ofdm_frontend_t *fe);
 void            ofdm_frontend_drain(ofdm_frontend_t *fe);
