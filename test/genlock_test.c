@@ -36,6 +36,25 @@ static double jam = 0, jam_s = 0; /* us of samples that wait at the start, and t
 static double arms = 60;          /* with ground 0: from this second on */
 static int rows_timing;           /* gl_timing_rows */
 static double eq_us = 0;          /* a symbol in the equalizer: a block's rows do not come all at once */
+/* With `stages`, E3T's threads one by one instead of `pipe` and `eq_us`: a block is unpacked, then each of its symbols is
+ * tracked, turned and equalized on three cores, 15 (`look`) behind; a sleeping thread is woken after `batch` symbols or at the
+ * block's end, the picture's thread after every `row_wake` rows. The times are estimates for the goggles' cores. */
+static int stages, batch = 16, row_wake = 4, look = 15;
+static double hook_us = 1000;
+static int naps = 1;              /* the hook sleeps until the radio's next tick after 16 blocks without a pause (hook.c, busy) */
+/* How late a block leaves the radio: it packs 7 % faster than the samples come (log: 18.7 + 2.6 of 23 cycles a sample), so
+ * what a nap of up to 1 ms leaves behind takes as long as the next 16 blocks to work off */
+static double nap_late(double block, double grid) {
+    static double last, late; static int n;
+    if (!naps) return 0;
+    if (block < last) { late = 0; n = 0; last = block; }
+    while (last < block - 0.5 * grid) {
+        last += grid;
+        late -= 0.07 * grid; if (late < 0) late = 0;
+        if (++n % 17 == 0) late += rnd() * 1000;
+    }
+    return late;
+}
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
 static int cmp(const void *a, const void *b) { const double x = *(double *)a, y = *(double *)b; return x < y ? -1 : x > y; }
@@ -69,8 +88,21 @@ static res_t run(int lock, int margin, double ppm, double warm, double cut, doub
             const double at = ON_AIR(r) + pipe, block = BLOCK(at);
             av[r] = block + 60 + (20 - (block - at) / M->sym) * eq_us;
         }
+        double b_at = b;
+        if (stages) {
+            const double UNPACK = 90, TRACK = 12, TURN = 3, EQ = 25, WAKE = 30;
+            for (int r = -1; r < ROWS; r++) {
+                /* the symbol that completes the row (-1: shows that a picture begins) is let go of `look` symbols later */
+                const double at = air + (M->from + (r < 0 ? M->row - 6.5 : M->row * (r + 1))) * M->sym + look * M->sym + hook_us;
+                const double block = ceil((at - gridp) / grid) * grid + gridp;
+                const int n = (int)(grid / M->sym), i = n - 1 - (int)((block - at) / M->sym);     /* its place in the block */
+                const double first = (batch < n ? batch : n) * (TRACK + TURN);
+                const double out = block + nap_late(block, grid) + UNPACK + first + 2 * WAKE + (i + 1) * EQ;
+                if (r < 0) b_at = out + ex(40); else av[r] = out;
+            }
+        }
         for (int r = 0; r < ROWS; r++) {
-            const int w = lock && r == 0 ? 0 : (r | 3) < ROWS ? (r | 3) : ROWS - 1;         /* woken by the first and every fourth row */
+            const int last = r | (row_wake - 1), w = lock && r == 0 ? 0 : last < ROWS ? last : ROWS - 1;         /* woken by the first and every fourth row */
             double s = av[r] > busy ? av[w] : busy;
             if (rnd() < often) late_by = ex(hold); else late_by = 0;
             done[r] = busy = s + M->dec + ex(6) + late_by;
@@ -80,7 +112,7 @@ static res_t run(int lock, int margin, double ppm, double warm, double cut, doub
         double sync = 0; int early = 0;
         const int is_lock = lock && bm.own > 0;       /* the panel does, whether or not it is meant to */
         const double row1 = lock ? g.T0 > 0 && g.h ? gl_next(&g) : 14.58 : row;
-        if (lock) { const double T0 = PIC_US / M->every; const int other = g.T0 != T0; g.every = M->every; gl_begin(&g, T0, b); if (other && stored < 1e8) gl_rate(&g, stored); if (!g.set || g.due) { int h, v; (rows_timing ? gl_timing_rows : gl_timing)((gl_period(&g) > 0 ? gl_period(&g) : T0) * gl_slower(&g), M == &P720 ? 177.85 / 12 : ROW_US / M->lines, &h, &v); g.h = h; g.v = v; } }
+        if (lock) { const double T0 = PIC_US / M->every; const int other = g.T0 != T0; g.every = M->every; gl_begin(&g, T0, b_at); if (other && stored < 1e8) gl_rate(&g, stored); if (!g.set || g.due) { int h, v; (rows_timing ? gl_timing_rows : gl_timing)((gl_period(&g) > 0 ? gl_period(&g) : T0) * gl_slower(&g), M == &P720 ? 177.85 / 12 : ROW_US / M->lines, &h, &v); g.h = h; g.v = v; } }
         double need = -1e18, t_push = 0;
         for (int r = 0; r < ROWS; r++) {
             const double w = direct ? gl_row_direct(r, M->lines, row1, done[r]) : gl_row(r, M->lines, row1, done[r]);
@@ -257,6 +289,18 @@ int main(int ac, char **av) {
     rows_timing = 0; eq_us = 0;
     printf("timing by rows: %.2f ms sooner, top %.2f, bottom %.2f\n", gain, gain_top, gain_bot);
     CHECK(gain > 0.15 && gain_bot > 0.3, "the timing by rows gains");
+    /* Threads woken sooner: the same work, less waiting. `want` is what the log says */
+    stages = 1;
+    double was = 0, is = 0, was_w = 0, is_w = 0;
+    for (int c = 0; c < 12; c++) {
+        batch = 16; row_wake = 4; const res_t x0 = run(1, 0, -29 + 5 * c, 0, 0, hold, 60, 300u + c);
+        batch = 4;  row_wake = 1; const res_t x1 = run(1, 0, -29 + 5 * c, 0, 0, hold, 60, 300u + c);
+        CHECK(x1.late < 2.0 && x1.rep < 0.5 && x1.sets == 1, "sooner woken: late %.2f %%, %d sets", x1.late, x1.sets);
+        was += x0.mean / 12; is += x1.mean / 12; was_w += x0.req / 12; is_w += x1.req / 12;
+    }
+    printf("threads woken sooner: mean %.2f -> %.2f ms, want %.2f -> %.2f ms\n", was, is, was_w, is_w);
+    CHECK(is < was - 0.1, "waking sooner gains");
+    stages = 0; batch = 16; row_wake = 4;
     direct = 1;
     res_t x = run(0, 0, 5, 0, 0, hold, 300, 1); show("100 Hz, direct", x);
     CHECK(x.mean < b.mean - 3.5, "direct gains at 100 Hz");

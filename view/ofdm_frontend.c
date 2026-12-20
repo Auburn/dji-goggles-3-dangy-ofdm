@@ -924,6 +924,10 @@ typedef struct {
     uint64_t slot;
 } eq_msg_t;
 #define EQ_Q 32u
+/* A thread that sleeps is woken after so many symbols, or when a radio block's have all been handed over. The first symbol of
+ * a block is the one that has waited longest, and it is what the panel's sync has to wait for: with 16, it lay there while
+ * the 15 after it were tracked, and again while they were turned (about 0.2 ms). Fewer still: more wakes than work. */
+#define EQ_WAKE 4u
 
 #if defined(__aarch64__)
 #define OFDM_DOUBT_T float16_t
@@ -1168,6 +1172,7 @@ static inline void eq_wait_space(ofdm_frontend_t *fe) {
 }
 
 static inline void eq_flush_wake(ofdm_frontend_t *fe) {
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);        /* as in eq_send: else a thread about to sleep can be missed until the next block */
     if (fe->threaded && __atomic_load_n(&fe->rot_waits, __ATOMIC_ACQUIRE)) {
         pthread_mutex_lock(&fe->rot_mu);
         pthread_cond_broadcast(&fe->rot_cv);
@@ -1193,7 +1198,7 @@ static void rot_send_to_eq(ofdm_frontend_t *fe, eq_msg_t m) {
     fe->q[fe->q_head % EQ_Q] = m;
     const uint64_t nh = fe->q_head + 1;
     __atomic_store_n(&fe->q_head, nh, __ATOMIC_RELEASE);
-    if (m.kind == EQ_RESET || (nh & 15u) == 0u) {
+    if (m.kind == EQ_RESET || nh % EQ_WAKE == 0u) {
         __atomic_thread_fence(__ATOMIC_SEQ_CST);
         if (__atomic_load_n(&fe->eq_waits, __ATOMIC_ACQUIRE)) {
             pthread_mutex_lock(&fe->q_mu);
@@ -1214,7 +1219,7 @@ static void eq_send(ofdm_frontend_t *fe, eq_msg_t m) {
     fe->rot_q[fe->rot_head % EQ_Q] = m;
     const uint64_t nh = fe->rot_head + 1;
     __atomic_store_n(&fe->rot_head, nh, __ATOMIC_RELEASE);
-    if (m.kind == EQ_RESET || (nh & 15u) == 0u) {
+    if (m.kind == EQ_RESET || nh % EQ_WAKE == 0u) {
         __atomic_thread_fence(__ATOMIC_SEQ_CST);
         if (__atomic_load_n(&fe->rot_waits, __ATOMIC_ACQUIRE)) {
             pthread_mutex_lock(&fe->rot_mu);
