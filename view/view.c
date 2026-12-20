@@ -2825,8 +2825,8 @@ int main(int argc, char **argv) {
         dsp_files_t files = { ap_path, cp_path, use_l1c_lite ? l1c_path : NULL, boot_path, rpc_path, 2 };
         if (picked == OFDM_ENGINE_DSP4) {       /* its own firmware, unless one was given */
             const int fol = set.follow && ap_path == ap_std && cp_path == cp_std;      /* they belong together */
-            if (ap_path == ap_std) files.ap = fol ? ASSET("ap_ofdm4f.bin") : ASSET("ap_ofdm4.bin");
-            if (cp_path == cp_std) files.cp = fol ? (set.follow_fast ? ASSET("cp_ofdm4g.bin") : ASSET("cp_ofdm4f.bin")) : ASSET("cp_ofdm4.bin");
+            if (ap_path == ap_std) files.ap = fol ? ASSET("ap_ofdm4f2.bin") : ASSET("ap_ofdm4.bin");
+            if (cp_path == cp_std) files.cp = fol ? (set.follow_fast ? ASSET("cp_ofdm4g2.bin") : ASSET("cp_ofdm4f2.bin")) : ASSET("cp_ofdm4.bin");
             fprintf(stderr, "open_ofdm (s2): 4 antennas, weights %s\n", !fol ? "as upstream" : set.follow_fast ? "follow, faster (our firmware)" : "follow (our firmware)");
             files.l1c = l1c_path == l1c_std ? ASSET("l1c_ofdm4.bin") : l1c_path;
             if (rpc_path == rpc_std) files.rpc = ASSET("dsp_rpc4.bin");

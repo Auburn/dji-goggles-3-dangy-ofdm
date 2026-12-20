@@ -232,6 +232,7 @@ struct s2_dem_bank_meta {
     float    w_sc_ratio;        /* pending Q15 weight scale ratio applied when this bank entered MRC */
     float    g_used;            /* exact g_baked value in W0..W3 when this bank ran MRC_COMBINE */
     int32_t  acc;               /* S2_DEMOD_SLIP: g_dem_acc when its samples were taken */
+    int32_t  ref;               /* g_dem_ref when its samples were taken */
     int8_t   cp_ref_shift;      /* +-2 sample CP-centering ref shift applied to this bank */
     uint8_t  gpre_slot;         /* triple-buffered SHARERAM GPRE slot (0..2) owned by this bank */
     int      use_full[4];
@@ -269,6 +270,37 @@ static uint32_t                g_ap_t_inv, g_ap_t_pre, g_ap_t_slc, g_ap_t_cpw;
 
 #define DEM_SLIP_G(d)          ((float)(d) * 0.006135923151542565f)
 static int32_t g_dem_acc, g_dem_bake_acc, g_dem_wd_acc;
+
+/*
+ * CP centering moves the window and turns the pilot reference along, so the slope g does not tell of it. Weights that
+ * the CP made from banks before such a step still arrive after it, and are 2 samples off then: 5 rad at the edges of
+ * the band, until the next ones. So every request says where the reference was, next to g_dem_acc; the CP hands both
+ * back with the weights, and the DSP turns them by the rest, as after a slip.
+ */
+static int32_t g_dem_ref, g_dem_bake_ref;
+#define DEM_FRAME(ref)         ((int32_t)(((uint32_t)(ref) << 16) | ((uint32_t)g_dem_acc & 0xffffu)))
+
+static inline void s2_dem_frame_of_weights(int32_t frame)
+{
+    g_dem_bake_acc = g_dem_acc + (int16_t)(uint16_t)((uint32_t)frame - (uint32_t)g_dem_acc);
+    g_dem_bake_ref = g_dem_ref + (int16_t)(uint16_t)(((uint32_t)frame >> 16) - (uint32_t)g_dem_ref);
+}
+
+/* The window moves by d samples and the pilot reference with it */
+static inline void s2_demod_centered(int32_t d)
+{
+    g_dem_ref     += d;
+    g_dem_w_dsp_g -= DEM_SLIP_G(d);
+    g_dem_wd_acc  -= d;
+}
+
+/* The newest weights are on their way into the DSP */
+static inline void s2_dem_weights_loaded(void)
+{
+    const int32_t old = g_dem_ref - g_dem_bake_ref;
+    g_dem_w_dsp_g = g_ofdm_dem.g_baked - DEM_SLIP_G(old);
+    g_dem_wd_acc  = g_dem_bake_acc - old;
+}
 
 static inline uint32_t s2_pack_share_q8(const float sh[4])
 {
@@ -310,7 +342,7 @@ static inline void s2_cp_mrc_pull_weights(void)
     g_ap_cp_seen_w_gen      = wg;
     g_dem_w_slot            = mc->w_slot & 1u;
     g_ofdm_dem.g_baked      = mc->w_g_baked;
-    g_dem_bake_acc          = mc->w_bake_acc;
+    s2_dem_frame_of_weights(mc->w_bake_acc);
     float wr                = mc->w_sc_ratio;
     g_dem_w_sc_ratio       *= (wr > 0.0f) ? wr : 1.0f;
     g_ofdm_dem.w_mean_last  = mc->w_mean_last;
@@ -555,6 +587,7 @@ static inline void s2_demod_reset_weights_state(uint32_t ants)
     g_dem_w_sc_ratio = 1.0f;
     g_dem_w_dsp_g    = 0.0f;
     g_dem_bake_acc   = g_dem_wd_acc = g_dem_acc;
+    g_dem_bake_ref   = g_dem_ref;
     g_ap_cp_init_build_sent = 0u;
     s2_cp_mrc_send_reset(ants);
 }
@@ -660,6 +693,7 @@ static void s2_demod_kick_bank_async(volatile struct s2_dsp_rpc_mbox *mb, uint32
     bm->n_syms     = n_syms;
     bm->ap_pending = n_syms;
     bm->acc        = g_dem_acc;
+    bm->ref        = g_dem_ref;
     bm->has_mrc    = 0u;
     bm->w_sc_ratio = 1.0f;
     bm->gpre_slot  = (uint8_t)gs;
@@ -807,8 +841,7 @@ static void s2_demod_kick_bank_async(volatile struct s2_dsp_rpc_mbox *mb, uint32
             g_dem_w_dirty    = 0u;
             bm->w_sc_ratio   = g_dem_w_sc_ratio;
             g_dem_w_sc_ratio = 1.0f;
-            g_dem_w_dsp_g    = g_ofdm_dem.g_baked;
-            g_dem_wd_acc     = g_dem_bake_acc;
+            s2_dem_weights_loaded();
         }
         const int32_t behind = g_dem_acc - g_dem_wd_acc;
         if (g_ofdm_dem.slip && (behind >= 2 || behind <= -2)) {
@@ -885,7 +918,7 @@ static void s2_cp_follow_request(uint32_t gs, const struct s2_dem_bank_meta *bm,
     mc->req_shift_samps = shift;
     mc->req_clip_mask   = g_ofdm_dem.clip_mask;
     mc->req_avg_g       = avg_g;
-    mc->req_bake_acc    = g_dem_acc;
+    mc->req_bake_acc    = DEM_FRAME(bm->ref);
     mc->req_sym_in_end  = g_ofdm_dem.sym_in;
     for (uint32_t f = 0u; f < bm->n_syms; f++) {
         mc->req_sym_idx[f]  = idx[f];
@@ -1061,7 +1094,7 @@ static int s2_demod_ap_process_bank(uint32_t b, uint32_t ants, int allow_sync_wa
         mc->req_freq_khz    = g_ap_csi_freq_khz;
         mc->req_nco_hz      = g_ap_csi_nco_hz;
         mc->req_avg_g       = avg_g;
-        mc->req_bake_acc    = g_dem_acc;
+        mc->req_bake_acc    = DEM_FRAME(bm->ref);
         mc->req_sym_in_end  = g_ofdm_dem.sym_in;
         for (uint32_t f = 0u; f < bm->n_syms; f++) {
             mc->req_sym_idx[f]  = idx_out[f];
@@ -1120,6 +1153,7 @@ static int s2_demod_ap_process_bank(uint32_t b, uint32_t ants, int allow_sync_wa
             g_dem_w_slot            = next_slot;
             g_ofdm_dem.g_baked      = g_ap_mrc_fb.g_baked;
             g_dem_bake_acc          = g_dem_acc;
+            g_dem_bake_ref          = bm->ref;
             g_dem_w_sc_ratio       *= (g_ap_mrc_fb.last_w_ratio > 0.0f) ? g_ap_mrc_fb.last_w_ratio : 1.0f;
             g_ofdm_dem.w_mean_last  = g_ap_mrc_fb.w_mean_last;
             g_ofdm_dem.w_agree_coh  = g_ap_mrc_fb.agree_coh;
@@ -1153,8 +1187,7 @@ static int s2_demod_finish_bootstrap_bank(volatile struct s2_dsp_rpc_mbox *mb, u
         g_dem_w_dirty    = 0u;
         bm->w_sc_ratio   = g_dem_w_sc_ratio;
         g_dem_w_sc_ratio = 1.0f;
-        g_dem_w_dsp_g    = g_ofdm_dem.g_baked;
-        g_dem_wd_acc     = g_dem_bake_acc;
+        s2_dem_weights_loaded();
     }
     for (uint32_t f = 0u; f < bm->n_syms; f++) {
         uint32_t z_sym = DEM_BANK_Z(b) + (f << 12);
@@ -2944,7 +2977,7 @@ static void handle_usb_cmd(const struct s2_usb_cmd *c)
                     cp_anchor_pend = 0;
                     rd_samp = (uint32_t)((int32_t)rd_samp + cp_s) & ring_mask;
                     g_dsp_nco_phase += (uint32_t)cp_s * g_dsp_nco_step;
-                    g_dem_w_dsp_g -= (float)cp_s * (6.283185307f / 1024.0f);
+                    s2_demod_centered(cp_s);
                     g_dem_bank[cur_b].cp_ref_shift = (int8_t)cp_s;
                     pi_slip_cnt++;
                 }

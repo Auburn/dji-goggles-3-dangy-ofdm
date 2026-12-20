@@ -40,6 +40,19 @@ needs about a tenth less time than with the other image (instructions counted in
 the other processors do is unchanged, and so is the way back to the full build on overruns. Only simulated, never run on
 the radio. Test: `../test/cp_follow_test.c` with `-DS2_CP_FOLLOW_FAST=1`.
 
+**Window steps with weights that follow.** Every now and then (up to 55 times in one flight of 4 minutes) the AP moves the FFT
+window by 2 samples to the middle of the prefix, and the pilot reference along with it. Weights that the CP had under way at
+that moment came from before the step and were used as if they came from after it: the phase was wrong by 5 rad at the edges
+of the band until the next weights, 7 banks later, because the CP first spent about 0.3 ms (from the instructions counted) turning a history that only the
+full build reads. Such a picture lost 28 symbols in a row. Now `hook/ap_ofdm.c` sends the place of the reference along with
+every request and gets it back with the weights, so late ones are turned by the rest like after a slip, and
+`hook/cp_ofdm.c` leaves that history alone while following. No setting, it is a fault put right.
+
+The three images with this are `../assets/ap_ofdm4f2.bin`, `cp_ofdm4f2.bin` and `cp_ofdm4g2.bin`, built from these sources
+and to be used together; `follow/` and the images named without the 2 are those before it and remain as they were. Without
+*Weights that follow*, upstream's two images run, which this does not touch. Simulated with the radio chip's own sources,
+not yet flown.
+
 ## Keeping it apart
 
 The files are kept apart from `../hook`, `../dsp` and `../assets`, which the 2-antenna firmware is built from, so that each can be

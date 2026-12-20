@@ -804,9 +804,11 @@ static void cp_mrc_poll_ingest(void *ctx)
         g_follow_shift      = 0;
         g_follow_pub_seq    = seq;
     }
-    if (flags & S2_CP_MRC_REQ_SHIFT_REF) {
+    /* While following, the shift waits with its bank (cp_follow_put), and the full build's history, which takes 0.3 ms
+     * to turn, is not in use. Weights under way stay good: they are published with the place their bank was taken at. */
+    if ((flags & S2_CP_MRC_REQ_SHIFT_REF) && !(flags & S2_CP_MRC_REQ_FOLLOW)) {
         s2_cp_mrc_engine_shift_ref(&g_mrc_eng, g_mrc_ctrl.req_shift_samps);
-        if (!(flags & S2_CP_MRC_REQ_FOLLOW)) cp_follow_shift(&g_follow, g_mrc_ctrl.req_shift_samps);
+        cp_follow_shift(&g_follow, g_mrc_ctrl.req_shift_samps);
         g_mrc_abort_build = 1u;
     }
     if (flags & S2_CP_MRC_REQ_FOLLOW) {
