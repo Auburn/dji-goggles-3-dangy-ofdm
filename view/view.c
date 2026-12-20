@@ -1256,6 +1256,8 @@ static int run_replay(const char *path, uint32_t in_hz, int band_sel, double off
         const uint32_t rate = (band == OFDM_BAND_NARROW) ? 17000000u : RADIO_RATE_OFDM27;
         ofdm_frontend_t *fe = ofdm_dsp_create(band);
         if (!fe) { ofdm_nv12_qa_free(&rctx.qa); if (!is_stdin) fclose(f); return 1; }
+        const char *up = getenv("OFDM_DSP_UPSTREAM");                  /* a recording of "DSP 4 antennas (upstream)" */
+        ofdm_dsp_set_upstream(fe, up && up[0] == '1');
         struct s2_ofdm_sym_pkt pkts[32];
         uint64_t syms = 0u;
         const uint64_t t0 = now_us();
@@ -2308,6 +2310,7 @@ out_screen:
 typedef struct {
     const char *ap, *cp, *l1c, *boot, *rpc;     /* l1c: the standalone L1C firmware instead of DJI's */
     int ants;                                   /* 2, or 4: needs l1c, all four antennas at any setting, 27 MS/s only */
+    int upstream;                               /* "DSP 4 antennas (upstream)": ofdm_dsp_set_upstream */
 } dsp_files_t;
 
 static int dsp_load_files(const dsp_files_t *f) {
@@ -2456,6 +2459,7 @@ static int run_live_dsp(int freq_mhz, int band_sel, int use_nco, int gain_db, in
 
         ofdm_frontend_t *fe = dead ? NULL : ofdm_dsp_create(band);
         if (!dead && !fe) break;
+        ofdm_dsp_set_upstream(fe, files->upstream);
         int div_restart = 0;
         if (!dead) {
             lctx.fe = fe;
@@ -2930,7 +2934,7 @@ int main(int argc, char **argv) {
     ofdm_settings_read(TG_PATH_CONFIG "/" OFDM_SETTINGS_FILE, &set);
     const int picked = ofdm_engine_pick(engine, rf_bw != 0, &set);
     if (picked != OFDM_ENGINE_E3T) {
-        dsp_files_t files = { ap_path, cp_path, use_l1c_lite ? l1c_path : NULL, boot_path, rpc_path, 2 };
+        dsp_files_t files = { ap_path, cp_path, use_l1c_lite ? l1c_path : NULL, boot_path, rpc_path, 2, 0 };
         if (picked == OFDM_ENGINE_DSP4) {       /* its own firmware, unless one was given */
             static char ap_buf[160], cp_buf[160];
             const char *ap_name, *cp_name;
@@ -2948,14 +2952,16 @@ int main(int argc, char **argv) {
             files.l1c = l1c_path == l1c_std ? ASSET("l1c_ofdm4.bin") : l1c_path;
             if (rpc_path == rpc_std) files.rpc = ASSET("dsp_rpc4.bin");
             files.ants = 4;
-        } else if (picked == OFDM_ENGINE_DSP4U) {      /* earlynerd's of 1d34efe, as it is: ant4u/README.md */
-            if (ap_path == ap_std) files.ap = ASSET("ap_ofdm4u.bin");
-            if (cp_path == cp_std) files.cp = ASSET("cp_ofdm4u.bin");
+        } else if (picked == OFDM_ENGINE_DSP4U) {      /* earlynerd's of 67d9f44, as it is: ant4u/README.md */
+            if (ap_path == ap_std) files.ap = ASSET("ap_ofdm4u2.bin");
+            if (cp_path == cp_std) files.cp = ASSET("cp_ofdm4u2.bin");
             files.l1c = l1c_path == l1c_std ? ASSET("l1c_ofdm4u.bin") : l1c_path;
             if (rpc_path == rpc_std) files.rpc = ASSET("dsp_rpc4.bin");    /* his dsp/ is unchanged since 8d7c166 */
             files.ants = 4;
+            files.upstream = 1;
             s2_radio_set_upstream_cal(1);
-            fprintf(stderr, "open_ofdm (s2): 4 antennas, upstream's firmware of 1d34efe unchanged, with its calibration\n");
+            fprintf(stderr, "open_ofdm (s2): 4 antennas, upstream's firmware of 67d9f44 unchanged, with its calibration (%s, %s)\n",
+                    files.ap, files.cp);
         }
         s2_radio_set_opts(&s2_opts);
         return run_live_dsp(freq_mhz, band_sel, use_nco, gain_db, show_osd, &files);

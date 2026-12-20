@@ -17,6 +17,10 @@ uint64_t          ofdm_dsp_row_came(const ofdm_frontend_t *fe);
 /* != 0: the cells of a symbol received badly are marked OFDM_DOUBT_SIGN, for drawing them soft (ofdm_blocks.h soft);
  * 4: and all with how badly, OFDM_SYMBOL_* (ofdm_mode.h), for hiding broken blocks (ofdm_conceal.h) */
 void              ofdm_dsp_set_doubt(ofdm_frontend_t *fe, int on);
+/* 1: "DSP 4 antennas (upstream)", earlynerd's firmware of 67d9f44 (ant4u/): as his view of that commit, the share on the
+ * axes his AP sends (flag 0x20) is used to tell the symbols' kinds, and a picture begun on schedule counts a symbol as
+ * bad from -10.7 dB on instead of -13 dB while the header sequences are known. 0 (the default): unchanged. */
+void              ofdm_dsp_set_upstream(ofdm_frontend_t *fe, int on);
 void              ofdm_dsp_status(const ofdm_frontend_t *fe, ofdm_status_t *out);
 const ofdm_osd_t *ofdm_dsp_osd(const ofdm_frontend_t *fe);
 

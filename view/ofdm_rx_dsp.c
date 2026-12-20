@@ -16,6 +16,8 @@
 
 #define FLY_MAX        30
 #define BAD_SYM        0.05f   /* was 0.016: -18 dB, where the picture is still a good one; noise has its own test (SK_NOISE) */
+#define BAD_SEQ        0.085f  /* -10.7 dB: BAD_SYM while the sequences are known (seq_left), "DSP 4 antennas (upstream)" only */
+#define S2_FLAG_AXES   0x20u   /* upstream's S2_OFDM_SYM_FLAG_AXES (67d9f44): inner_q15 is the signed Q15 share on the axes */
 #define S2_GAP_MOST    4096u
 #define S2_TWICE_MOST  96u     /* 3 chunks, all there are buffers for; more than that in a row is a new count */
 #define S2_LOCK_WINDOW 256u
@@ -441,6 +443,7 @@ struct ofdm_frontend {
     double             verdict_err;
 
     int                seq_on;                          /* 0: as it was (OFDM_SEQ=0 in the environment) */
+    int                upstream;                        /* ofdm_dsp_set_upstream */
     int                seq_left, seq_run, seq_not;      /* SEQ_KEEP; SEQ_FILLs in a row up to this symbol */
     uint64_t           sync_at;                         /* 1 + the last symbol that was SEQ_SYNC; 0: none since the reset */
     int                ph_next, ph_odd, ph_odd_n;       /* the pilot phase due, -1: not known; another one and how often */
@@ -691,6 +694,8 @@ void ofdm_dsp_set_doubt(ofdm_frontend_t *fe, int on) {
     if (fe) __atomic_store_n(&fe->doubt, on, __ATOMIC_RELAXED);
 }
 
+void ofdm_dsp_set_upstream(ofdm_frontend_t *fe, int on) { if (fe) fe->upstream = on != 0; }
+
 void ofdm_dsp_count(const ofdm_frontend_t *fe, ofdm_dsp_count_t *out) { *out = fe->count; }
 
 int ofdm_dsp_last(const ofdm_frontend_t *fe, double *err) { *err = fe->verdict_err; return fe->verdict; }
@@ -791,7 +796,9 @@ void ofdm_dsp_push(ofdm_frontend_t *fe, uint32_t sym_idx, uint8_t ph, uint8_t fl
     }
 
     sk_came(&fe->kinds, s, band_pwr);
-    const shares_t sh = { inner, 0.0f };
+    /* upstream's AP of 67d9f44 says how many points lie on the axes; ours say nothing there (as the E3T frontend uses it) */
+    const int fw_axes = fe->upstream && (flags & S2_FLAG_AXES);
+    const shares_t sh = { inner, fw_axes ? (float)(int16_t)inner_q15 / 32767.0f : 0.0f };
     int picture = sk_picture(&fe->kinds, s, sh), fill = 0, sync = 0;
     const float axes = (float)ax_cnt / (float)g_lay.n_all_data;
     if (fe->seq_on) {
@@ -831,7 +838,8 @@ void ofdm_dsp_push(ofdm_frontend_t *fe, uint32_t sym_idx, uint8_t ph, uint8_t fl
     if (fe->in_frame && s >= fe->frame_start + (uint64_t)m->picture_from) {
         const int noise = inner > SK_NOISE;
         fe->frame_syms++;
-        if (fe->frame_sched && err > (double)BAD_SYM) fe->frame_bad++;
+        const double bad_at = (fe->upstream && fe->seq_left > 0) ? (double)BAD_SEQ : (double)BAD_SYM;
+        if (fe->frame_sched && err > bad_at) fe->frame_bad++;
         if (noise) fe->frame_noise++;
         ps_symbol(&fe->picture, (int)(s - fe->frame_start), picture, sk_quiet(&fe->kinds));
         const place_t at_p = (fe->picture.run < 3) ? PLACE_BEFORE
