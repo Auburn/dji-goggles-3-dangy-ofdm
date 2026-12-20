@@ -30,6 +30,7 @@ typedef struct {
     int dc_frame;   /* 1 = the DC is taken off each radio frame by its own mean (not with the receiver as flown) */
     int pair;       /* 1 = two sums of the antennas, made one per carrier (ofdm_pair.h); with v4 only */
     int ant_fast;   /* 1 = with v4: the four antennas' weights anew every radio frame, not every 2nd */
+    int look_short; /* 1 = with v4: 11 symbols looked ahead instead of 15, for less latency (ofdm_frontend_set_look) */
     int follow;     /* 1 = DSP with 4 antennas: our firmware, whose weights follow (ant4/README.md); 0 = upstream's */
     int follow_fast; /* with follow: the CP image whose forecast fits itself to the motion */
     int read;       /* 1 = the file was there; else all of this is defaults */

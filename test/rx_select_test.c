@@ -51,6 +51,9 @@ int main(void) {
     s = with("rx=v4\r\ndc_frame=0\r\nhide=1\n"); CHECK(s.rx == 2 && s.dc_frame == 0 && s.hide == 1);
     CHECK(s.ant_fast == 0);
     s = with("rx=v4\nant_fast=1\n");             CHECK(s.rx == 2 && s.ant_fast == 1);
+    CHECK(s.look_short == 0);
+    s = with("rx=v4\nlook_short=1\n");           CHECK(s.rx == 2 && s.look_short == 1);
+
     s = with("rx=something\n");                 CHECK(s.rx == 0);
 
     uint64_t now = 0, la = 0, lb = 0;

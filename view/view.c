@@ -231,11 +231,13 @@ static int      g_ground = -1;     /* the craft's OSD: 1 disarmed, 0 not (any mo
 static int      g_cells = 0;       /* the lossless recording may run (cells_rec.h) */
 static int      g_hide = 0;        /* draw blocks received badly softer (ofdm_blocks.h soft) */
 static int      g_div_changed = 0;
-/* The receiver (ofdm_rx.h): OFDM_RX_* | RX_DC | RX_ANT_FAST. Wanted by the settings; run_live changes over to it with a new tune */
+/* The receiver (ofdm_rx.h): OFDM_RX_* | RX_DC | RX_ANT_FAST | RX_LOOK_SHORT. Wanted by the settings; run_live changes over to it with a new tune */
 #define RX_DC 4
 #define RX_PAIR 8                  /* with v4: two sums from the radio, one per carrier; needs the other hook */
 #define RX_ANT_FAST 16
 #define RX_DSP 32                   /* shown, never wanted: the DSP engine runs, which has no choice of receivers */
+#define RX_LOOK_SHORT 64             /* with v4: fewer symbols looked ahead */
+#define LOOK_SHORT 11
 #define RX_SHOW_US 12000000u
 static int      g_rx_want = OFDM_RX_FLOWN;
 static const ofdm_rx_t *g_rx = &OFDM_RX[OFDM_RX_V4];    /* the one whose frontend runs: changed only while none does */
@@ -248,7 +250,8 @@ static uint64_t g_rx_until;        /* us: the HUD has it in place of the mode un
 static int rx_wanted(const ofdm_settings_t *set) {
     return set->rx | (set->rx != OFDM_RX_FLOWN && set->dc_frame ? RX_DC : 0)
                    | (set->rx == OFDM_RX_V4 && set->pair && set->diversity ? RX_PAIR : 0)
-                   | (set->rx == OFDM_RX_V4 && set->ant_fast ? RX_ANT_FAST : 0);
+                   | (set->rx == OFDM_RX_V4 && set->ant_fast ? RX_ANT_FAST : 0)
+                   | (set->rx == OFDM_RX_V4 && set->look_short ? RX_LOOK_SHORT : 0);
 }
 static const char *rx_label(int rx) {
     if (rx == RX_DSP) return "DSP";
@@ -1846,6 +1849,7 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
             break;
         }
         rs.frame_mean = (rx & RX_DC) != 0;
+        if (g_rx == &OFDM_RX[OFDM_RX_V4] && (rx & RX_LOOK_SHORT)) ofdm_frontend_set_look(fe, LOOK_SHORT);
         lctx.fe = fe;
         __atomic_store_n(&lctx.last_frame_us, 0u, __ATOMIC_RELEASE);
         __atomic_store_n(&lctx.shown_frames, 0u, __ATOMIC_RELAXED);
@@ -1916,7 +1920,7 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
         ant = cur_ant;
         int pending_ant_sw = 0, div_restart = 0, radio_dead = 0;
         unsigned strange = 0;       /* frames in a row in a format that this tune is not for */
-        fprintf(stderr, "open_ofdm: receiver %s%s%s\n", g_rx->name, rx & RX_DC ? ", DC per frame" : "",
+        fprintf(stderr, "open_ofdm: receiver %s%s%s%s\n", g_rx->name, rx & RX_DC ? ", DC per frame" : "", rx & RX_LOOK_SHORT ? ", looks ahead less" : "",
                 rx & RX_ANT_FAST && cur_div && first_fmt == IQP_FMT_IQ66_27M && !is_hw27 ? ", antenna weights every frame" : "");
         fprintf(stderr, "open_ofdm: tuned %d MHz (%s, %.2f MS/s %s, %s, nco=%d, gain %d dB, %s antenna %d)\n",
                 freq_mhz, ofdm_band_name(band), (double)r_rate / 1e6, fmt_tag, bw_tag,

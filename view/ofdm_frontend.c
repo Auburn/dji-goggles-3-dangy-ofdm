@@ -3197,6 +3197,12 @@ void ofdm_frontend_set_doubt(ofdm_frontend_t *fe, int on) {
     if (fe) __atomic_store_n(&fe->doubt, on, __ATOMIC_RELAXED);
 }
 
+/* Fewer symbols are looked ahead: every one leaves sooner by as many, and the channel between two of its places is fitted
+ * from less of what comes after. Before the first samples only; 0 and more than it has been made for: as it is. */
+void ofdm_frontend_set_look(ofdm_frontend_t *fe, int symbols) {
+    if (symbols > 0 && symbols < fe->look && fe->ny == 0u) fe->look = symbols;
+}
+
 void ofdm_frontend_status(const ofdm_frontend_t *fe, ofdm_status_t *out) {
     out->locked     = fe->locked && (fe->coast ? fe->gone : fe->bad) < HOLD_SYMS;
     out->conj       = fe->conj;
