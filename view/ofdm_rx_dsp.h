@@ -17,6 +17,16 @@ uint64_t          ofdm_dsp_row_came(const ofdm_frontend_t *fe);
 void              ofdm_dsp_status(const ofdm_frontend_t *fe, ofdm_status_t *out);
 const ofdm_osd_t *ofdm_dsp_osd(const ofdm_frontend_t *fe);
 
+/* Since the start: what went wrong with the number of symbols in a picture, and what was done about it */
+typedef struct {
+    uint64_t short_pics, lost_pics;     /* pictures that ended with cells missing; with more than a row of them */
+    uint64_t saved_pics, kept;          /* pictures with symbols that were kept although they look like none; these symbols */
+    uint64_t gap_pics, filled;          /* pictures with skipped symbols, their place kept; these symbols */
+    uint64_t twice;                     /* symbols that came again, left out */
+    uint64_t ph_odd, ph_turns;          /* symbols whose pilot phase was not the one due; times the count was changed */
+} ofdm_dsp_count_t;
+void ofdm_dsp_count(const ofdm_frontend_t *fe, ofdm_dsp_count_t *out);
+
 extern const ofdm_rx_t OFDM_RX_DSP;
 
 #endif
