@@ -22,6 +22,8 @@ static const char *const RX[] = { "Flown", "v3", "v4", NULL };
 static const char *const OSD_FONT[] = { "Letters only", "With symbols", "Betaflight font", NULL };
 static const char *const WARNINGS[] = { "Off", "Signal and battery", "Recording too", NULL };
 static const char *const CELLS[] = { "Off", "Both", "Lossless only", NULL };
+static const char *const C2D[] = { "Off", "4 strips", "9 strips", "15 strips", NULL };
+static const int C2D_STRIPS[] = { 0, 4, 9, 15 };
 static const char *const ASPECT[] = { "16:9 Fullscreen", "Native (1:1)", "Camera shape", NULL };
 
 void ofdm_settings_read(const char *path, ofdm_settings_t *s) {
@@ -41,6 +43,7 @@ void ofdm_settings_read(const char *path, ofdm_settings_t *s) {
     s->match_first = 0;
     s->lost = 0;
     s->hide = 0;
+    s->c2d = 0;
     s->rec_switch = 0;
     s->cells = 0;
     s->rx = 0;          /* Flown (as mod.json: a setting never changed is not in the file) */
@@ -73,6 +76,7 @@ void ofdm_settings_read(const char *path, ofdm_settings_t *s) {
         else if (!strcmp(line, "panel_rows")) s->panel_rows = on_flag(v, 0);
         else if (!strcmp(line, "match_first")) s->match_first = on_flag(v, 0);
         else if (!strcmp(line, "lost")) s->lost = on_flag(v, 0);
+        else if (!strcmp(line, "c2d")) s->c2d = C2D_STRIPS[choice(v, C2D, 0)];
         else if (!strcmp(line, "hide")) s->hide = on_flag(v, 0);
         else if (!strcmp(line, "rec_switch")) s->rec_switch = on_flag(v, s->rec_switch);
         else if (!strcmp(line, "engine")) s->engine = choice(v, ENGINE, OFDM_ENGINE_E3T);

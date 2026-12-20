@@ -43,4 +43,7 @@ int  screen_own_rate(void);             /* back to the panel's 100 Hz, if it has
 #define SCREEN_H100 2135                /* what those are */
 #define SCREEN_V100 1112
 void screen_close(void);
+void *screen_ion(void);                 /* the HAL's memory device and a buffer's frame, for c2d.c */
+void *screen_frame(screen_buf_t *b);
+int  screen_c2d_test(void);             /* the 2D unit on buffers of its own: no panel, no radio; how fast, and which filter */
 #endif

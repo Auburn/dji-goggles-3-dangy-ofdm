@@ -205,3 +205,17 @@ open_ofdm_view --replay recording.cs16 --rate 40000000 --band narrow --ppm frame
 ## OPENOFDM in Select Aircraft
 
 Like the Analog mod's `ANALOG` row, `aircraft.c` adds an **OPENOFDM** row to the stock Select Aircraft menu (`fw 01.00.1600` only). Selecting it closes the menus and opens this mod's channel list while passing through to existing menu wrappers so stock rows and other mods continue to work. Both mods share the radio; if Analog is active, pressing OPENOFDM only closes the menus. The row currently has no icon.
+
+## The 2D unit (`view/c2d.c`, setting `c2d`)
+
+`/dev/dji_c2d` is reached through `duss_hal_2d_*` in DJI's `libduml_hal.so`. The call's 0xd8-byte structure is read off the
+disassembly of that library and of `libOmxC2dCompositor.so` (firmware 01.00.1600), whose `C2dCompositor::blending()` scales NV12
+the same way. Not known: speed, filter, and whether the kernel keeps the caches in step (so `c2d.c` cleans the source itself).
+
+A strip is there only when all its rows are, but the panel reads it from its top. With the panel at the camera's rate that
+moves the sync, for 720p60 and by calculation, 1.5 ms (15 strips) to 5 ms (4 strips) later, the unit's own time not counted.
+The stretch on the processor holds a row up by hundredths of a millisecond, so no more than that can be won.
+
+`open_ofdm_view c2d-test` tries the unit on memory of its own, without panel and radio: time per strip, whether the strips'
+seams differ from a picture stretched in one go, and what becomes of one bright line and one bright column (the filter).
+It must not run at the same time as a reception.

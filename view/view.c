@@ -69,6 +69,7 @@
 #include "s2_radio.h"
 #include "screen.h"
 #include "upscale.h"
+#include "c2d.h"
 #include "picstream.h"
 #include "genlock.h"
 #include "ofdm_tables.h"
@@ -228,6 +229,7 @@ static int      g_early = 1;       /* hand pictures to the display before their 
 static int      g_lost = 0;        /* tell the pilot that the signal is lost (warn_lost) */
 static int      g_ground = -1;     /* the craft's OSD: 1 disarmed, 0 not (any more), -1 it never said (genlock.h) */
 static int      g_cells = 0;       /* the lossless recording may run (cells_rec.h) */
+static int      g_c2d = 0;         /* strips for the 2D unit (c2d.h), 0: upscale.c */
 static int      g_hide = 0;        /* draw blocks received badly softer (ofdm_blocks.h soft) */
 static int      g_div_changed = 0;
 /* The receiver (ofdm_rx.h): OFDM_RX_* | RX_DC | RX_ANT_FAST. Wanted by the settings; run_live changes over to it with a new tune */
@@ -343,6 +345,7 @@ static void on_hud_settings(const ofdm_settings_t *set) {
     __atomic_store_n(&g_direct, set->direct, __ATOMIC_RELAXED);
     __atomic_store_n(&g_lost, set->lost, __ATOMIC_RELAXED);
     __atomic_store_n(&g_hide, set->hide, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_c2d, set->c2d, __ATOMIC_RELAXED);
     __atomic_store_n(&g_rec_by_osd, set->rec_switch, __ATOMIC_RELAXED);
     __atomic_store_n(&g_cells, set->cells, __ATOMIC_RELAXED);
     if (old != set->diversity) __atomic_store_n(&g_div_changed, 1, __ATOMIC_RELAXED);
@@ -765,6 +768,7 @@ typedef struct {
     live_ctx_t   *ctx;
     screen_buf_t *b;
     int           on, rows, lh, row_us, pushed;
+    int           strip_us;                                    /* the rows come in strips: the last one's first row is there so much later than it would be */
     uint64_t      sync;                                        /* with pushed: when the panel starts to read it */
     double        row, need;                                   /* genlock.h: a row of the panel at the camera's rate, us */
     double        panel;                                       /* the same of the panel as it runs, 0: its 100 Hz (gl_runs) */
@@ -790,10 +794,16 @@ static void pic_row_done(void *vctx, int row) {
     screen_beam(&bm);
     /* at the camera's rate the panel never catches up with the rows, wherever its sync is */
     if (bm.own > 0.0 && e->slow && e->own) { if ((double)beam_sync(&bm, now, 0) < e->from) return; }
-    else if ((bm.own <= 0.0 || e->slow) && !beam_go(&bm, now, now + (uint64_t)((e->rows - 1 - row) * e->row_us))) return;
+    else if ((bm.own <= 0.0 || e->slow) && !beam_go(&bm, now, now + (uint64_t)((e->rows - 1 - row) * e->row_us + e->strip_us))) return;
     e->sync = beam_next(&bm, now);
     e->pushed = 1;
     finish_picture(e->ctx, e->b, NULL, NULL);
+}
+
+/* The 2D unit for pic_job_strips(). What it writes into is always the display's own buffer */
+typedef struct { screen_buf_t *b; } pic_c2d_t;
+static int pic_c2d_run(void *vctx, int w, int from, int to, int dw, int d0, int d1) {
+    return c2d_strip(screen_frame(((pic_c2d_t *)vctx)->b), w, from, to, dw, d0, d1, C2D_WAIT_US);
 }
 
 static void *pic_worker_fn(void *arg) {
@@ -821,6 +831,14 @@ static void *pic_worker_fn(void *arg) {
     ofdm_hide_t hide;
     const int can_hide = ofdm_hide_init(&hide) == 0;
     hide.soft = 1;
+    pic_c2d_t hw_ctx = { NULL };
+    pic_hw_t hw = { .strips = __atomic_load_n(&g_c2d, __ATOMIC_RELAXED), .run = pic_c2d_run, .ctx = &hw_ctx };
+    if (hw.strips) {                                        /* (the screen is open by now, so its memory device is) */
+        pthread_mutex_lock(&w->lctx->screen_mu);
+        if (!w->lctx->screen_ok || c2d_open(screen_ion(), OFDM_MAX_W, OFDM_MAX_H) < 0) hw.strips = 0;
+        else hw.y = c2d_source(&hw.uv, &hw.stride);
+        pthread_mutex_unlock(&w->lctx->screen_mu);
+    }
 
     pthread_t panel_th;
     pthread_mutex_lock(&G.mu);
@@ -904,6 +922,10 @@ static void *pic_worker_fn(void *arg) {
             job.hide = can_hide && __atomic_load_n(&g_hide, __ATOMIC_RELAXED) ? &hide : NULL;
             hide.graded = rx_grades();
             if (!job.hide) hide.units = 0;                  /* turned on again: nothing remembered from before */
+            hw_ctx.b = cur;
+            job.hw = hw.strips && c2d_ok() && cur && cur != &hid && !early.direct && bands && fill ? &hw : NULL;
+            /* the panel reads the last strip from its top, and the unit needs its time: more than a strip's is not allowed for */
+            early.strip_us = job.hw ? (int)((double)(mode->rows / hw.strips + 1) * early.lh * (early.panel > 0.0 ? early.panel : 8.986)) + 1000 : 0;
             if (cur && (bands || !fill)) {
                 ok = pic_job_run(&job, s, cur->y, cur->uv, cur->stride, fill);
                 cpu = __atomic_load_n(&job.cpu_us, __ATOMIC_RELAXED);
@@ -948,6 +970,7 @@ static void *pic_worker_fn(void *arg) {
             if (early.on && early.need > 0.0 && !early.whole) panel_measure(mode, s->t_begin, early.need, (double)early.row_us / early.lh);
             else if (!early.on) { pthread_mutex_lock(&G.mu); G.plain = 1; pthread_mutex_unlock(&G.mu); }
         } else if (cur && cur != &hid && !(early.on && early.pushed)) {       /* handed over already: the display gives it back */
+            if (hw.strips) screen_rows(cur, 0, shown_mode.h);      /* nothing of it may come out of the cache over what the unit writes */
             pthread_mutex_lock(&w->lctx->screen_mu);
             screen_put_back(cur);
             pthread_mutex_unlock(&w->lctx->screen_mu);
@@ -992,6 +1015,13 @@ static void pic_times(pic_worker_t *w, char *out, size_t n) {
     snprintf(out + at, n - at, " usb2pic=%.2f usb2sync=%.2f/%.2fms", w->us_came * c, w->us_shown * c, w->us_shown_max * 1e-3);
     w->n_came = w->us_came = w->us_shown = w->us_shown_max = 0;
     at = strlen(out);
+    if (__atomic_load_n(&g_c2d, __ATOMIC_RELAXED)) {           /* ms a strip: mean/longest, strips, failed */
+        c2d_stats_t cs;
+        c2d_stats(&cs);
+        snprintf(out + at, n - at, " c2d=%s:%.2f/%.2fms/%u/%u", c2d_ok() ? "on" : "off", cs.strips ? cs.us_sum * 1e-3 / cs.strips : 0.0,
+                 cs.us_max * 1e-3, cs.strips, cs.failed);
+        at = strlen(out);
+    }
     snprintf(out + at, n - at, " flip=%.1f/%.1f/%.1fms", ss.flip_min * 1e-3, ss.flips ? ss.flip_sum * 1e-3 / ss.flips : 0.0,
              ss.flip_max * 1e-3);
     pthread_mutex_lock(&G.mu);
@@ -1642,6 +1672,7 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
     __atomic_store_n(&g_aspect, access(cfg_path, F_OK) == 0 ? set.aspect : 0, __ATOMIC_RELAXED);
     __atomic_store_n(&g_early, access(cfg_path, F_OK) == 0 ? set.early : 1, __ATOMIC_RELAXED);
     __atomic_store_n(&g_hide, set.hide, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_c2d, set.c2d, __ATOMIC_RELAXED);
     __atomic_store_n(&g_rec_by_osd, set.rec_switch, __ATOMIC_RELAXED);
     __atomic_store_n(&g_cells, set.cells, __ATOMIC_RELAXED);
     __atomic_store_n(&g_rx_want, rx_wanted(&set), __ATOMIC_RELAXED);
@@ -2675,6 +2706,7 @@ int main(int argc, char **argv) {
     const char *const l1c_std = ASSET("l1c_ofdm.bin"), *const rpc_std = ASSET("dsp_rpc.bin");
     const char *ap_path = ap_std, *cp_path = cp_std, *l1c_path = l1c_std, *rpc_path = rpc_std;
     const char *boot_path = TG_PATH_CURRENT "/mods/open_ofdm/assets/dsp_boot.bin";
+    if (argc >= 2 && strcmp(argv[1], "c2d-test") == 0) return screen_c2d_test();
     if (argc >= 2 && strcmp(argv[1], "stock") == 0) return radio_stock(1) == 0 ? 0 : 1;
     if (argc >= 3 && strcmp(argv[1], "load") == 0) return radio_load(argv[2], &g_stop) == 0 ? 0 : 1;
     if (argc >= 4 && strcmp(argv[1], "load-s2") == 0) return radio_load_s2(argv[2], argv[3], &g_stop) == 0 ? 0 : 1;

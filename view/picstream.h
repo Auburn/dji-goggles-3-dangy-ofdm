@@ -188,12 +188,21 @@ static inline void ps_free(pic_stream_t *p) {
 /* Draws the OSD on rows top..top+n of the shown picture, y = the first of them; y NULL: is there any? */
 typedef int (*pic_over_t)(void *ctx, uint8_t *y, int stride, int top, int n);
 
+/* Something that stretches whole strips, from a buffer of its own into which the rows are decoded (c2d.h); run: -1 = not done */
+typedef struct {
+    uint8_t *y, *uv;
+    int      stride, strips;
+    int    (*run)(void *ctx, int w, int from, int to, int dw, int d0, int d1);
+    void    *ctx;
+} pic_hw_t;
+
 typedef struct {
     pic_over_t      over;                       /* set before the first picture; may be NULL */
     void           *over_ctx;
     void          (*row_done)(void *ctx, int row);      /* after each row, in order; only without a helper */
     void           *row_ctx;
     ofdm_hide_t    *hide;                       /* what is hidden with what was shown before; NULL: nothing */
+    const pic_hw_t *hw;                         /* for the next picture; NULL: none. Only with fill and without a helper */
     pic_slot_t     *s;
     uint8_t        *y, *uv;
     int             stride, fill;               /* fill: the width to stretch to, 0: as it is */
@@ -214,10 +223,61 @@ static inline int bands_ok(const ofdm_mode_t *m) {
     return m->h == m->rows * 8 && lh % 2 == 0 && lh * m->rows >= 1072;
 }
 
+/* A row's cells, as many as came of it */
+static inline size_t pic_row_cells(const pic_slot_t *s, uint32_t v, int r, size_t rc) {
+    const size_t at = (size_t)r * rc;
+    if ((int)(v & 0xffffu) > r) return rc;
+    const size_t left = at < s->n_cells ? s->n_cells - at : 0u;         /* ended short of this row */
+    return left < rc ? left : rc;
+}
+
+/* Luma of a row with OSD: put together in the cache, the screen is slow. 0: there is no OSD on it */
+static inline int pic_row_over(pic_job_t *j, int r, int lh, const uint8_t *by, int stride) {
+    uint8_t oy[1920 * 16] __attribute__((aligned(64)));
+    if (lh > 16 || !j->over || !j->over(j->over_ctx, NULL, 0, r * lh, lh)) return 0;
+    const int dw = j->fill;
+    uint8_t *dy = j->y + (size_t)(r * lh) * (size_t)j->stride;
+    nv12_upscale_planes(by, stride, j->s->mode->w, 8, oy, 1920, dw, lh, NULL, NULL);
+    j->over(j->over_ctx, oy, 1920, r * lh, lh);
+    for (int i = 0; i < lh; i++) memcpy(dy + (size_t)i * (size_t)j->stride, oy + (size_t)i * 1920u, (size_t)dw);
+    return 1;
+}
+
+#define PIC_OVER 4      /* lines of the strip before, for the filter at the seam: 4 -> 6 or 8, so the chroma stays whole */
+
+/* The picture in strips with j->hw. Returns the first row that is not on the screen: the caller goes on from there */
+static inline int pic_job_strips(pic_job_t *j) {
+    const pic_hw_t *const hw = j->hw;
+    pic_slot_t *s = j->s;
+    const ofdm_mode_t *m = s->mode;
+    const size_t rc = ofdm_mode_row_cells(m);
+    const int lh = band_lines(m), n = hw->strips;
+    const uint64_t c0 = ps_clock_us(CLOCK_THREAD_CPUTIME_ID);
+    int from = 0, was_over = 1;                         /* OSD on the row before: that one is not touched again */
+    for (int k = 0; k < n; k++) {
+        const int to = m->rows * (k + 1) / n;
+        for (int r = from; r < to; r++) {
+            const uint32_t v = ps_wait(s, r);
+            if (!v) { __atomic_store_n(&j->dead, 1, __ATOMIC_RELAXED); goto out; }
+            if (j->hide) __atomic_store_n(&j->hide->hurry, (int)(v & 0xffffu) - r > 4, __ATOMIC_RELAXED);
+            ofdm_decode_row_nv12_hide(m, s->cells + (size_t)r * rc, pic_row_cells(s, v, r, rc), r, r, hw->y, hw->uv, hw->stride, j->hide);
+        }
+        const int o = was_over ? 0 : PIC_OVER;
+        if (hw->run(hw->ctx, m->w, 8 * from - o, 8 * to, j->fill, lh * from - o * lh / 8, lh * to)) break;
+        for (int r = from; r < to; r++) {
+            was_over = pic_row_over(j, r, lh, hw->y + (size_t)(8 * r) * (size_t)hw->stride, hw->stride);
+            if (j->row_done) j->row_done(j->row_ctx, r);
+        }
+        from = to;
+    }
+out:
+    __atomic_fetch_add(&j->cpu_us, (uint32_t)(ps_clock_us(CLOCK_THREAD_CPUTIME_ID) - c0), __ATOMIC_RELAXED);
+    return from;
+}
+
 static inline void pic_job_rows(pic_job_t *j, int helper) {
     uint8_t by[BAND_STRIDE * 8] __attribute__((aligned(64)));
     uint8_t buv[BAND_STRIDE * 4] __attribute__((aligned(64)));
-    uint8_t oy[1920 * 16] __attribute__((aligned(64)));      /* rows with OSD are put together here: the screen is slow */
     pic_slot_t *s = j->s;
     const ofdm_mode_t *m = s->mode;
     const size_t rc = ofdm_mode_row_cells(m);
@@ -232,11 +292,7 @@ static inline void pic_job_rows(pic_job_t *j, int helper) {
         /* rows come in fours (ps_row): with more than that waiting, catching up goes before mending */
         if (j->hide) __atomic_store_n(&j->hide->hurry, (int)(v & 0xffffu) - r > 4, __ATOMIC_RELAXED);
         const size_t at = (size_t)r * rc;
-        size_t nc = rc;
-        if ((int)(v & 0xffffu) <= r) {                      /* ended short of this row */
-            const size_t left = at < s->n_cells ? s->n_cells - at : 0u;
-            if (left < rc) nc = left;
-        }
+        const size_t nc = pic_row_cells(s, v, r, rc);
         if (!j->fill) {
             ofdm_decode_row_nv12_hide(m, s->cells + at, nc, r, r, j->y, j->uv, j->stride, j->hide);
             if (j->over) j->over(j->over_ctx, j->y + (size_t)(r * 8) * (size_t)j->stride, j->stride, r * 8, 8);
@@ -246,10 +302,7 @@ static inline void pic_job_rows(pic_job_t *j, int helper) {
         const int lh = band_lines(m), dw = j->fill;
         ofdm_decode_row_nv12_hide(m, s->cells + at, nc, r, 0, by, buv, BAND_STRIDE, j->hide);
         uint8_t *dy = j->y + (size_t)(r * lh) * (size_t)j->stride, *duv = j->uv + (size_t)(r * lh / 2) * (size_t)j->stride;
-        if (lh <= 16 && j->over && j->over(j->over_ctx, NULL, 0, r * lh, lh)) {
-            nv12_upscale_planes(by, BAND_STRIDE, m->w, 8, oy, 1920, dw, lh, NULL, NULL);
-            j->over(j->over_ctx, oy, 1920, r * lh, lh);
-            for (int i = 0; i < lh; i++) memcpy(dy + (size_t)i * (size_t)j->stride, oy + (size_t)i * 1920u, (size_t)dw);
+        if (pic_row_over(j, r, lh, by, BAND_STRIDE)) {
             nv12_upscale_planes(NULL, BAND_STRIDE, m->w, 8, NULL, j->stride, dw, lh, buv, duv);
         } else {
             nv12_upscale(by, buv, BAND_STRIDE, m->w, 8, dy, duv, j->stride, dw, lh);
@@ -313,6 +366,7 @@ static inline int pic_job_run(pic_job_t *j, pic_slot_t *s, uint8_t *y, uint8_t *
     j->gen++;
     pthread_cond_signal(&j->go);
     pthread_mutex_unlock(&j->mu);
+    if (j->hw && fill && !j->have_helper) __atomic_store_n(&j->next, pic_job_strips(j), __ATOMIC_RELAXED);
     pic_job_rows(j, 0);
     pthread_mutex_lock(&j->mu);
     while (j->busy) pthread_cond_wait(&j->done, &j->mu);

@@ -25,6 +25,7 @@ typedef struct {
     int warnings;   /* WARNINGS_* (hud_warn.h) */
     int rec_switch; /* 1 = the OSD's "&0".."&9" is the pilot's record switch */
     int cells;      /* 0 = off, else a recording is also, or only, made as it was received (cells_rec.h) */
+    int c2d;        /* strips that the goggles' 2D unit stretches the picture in (c2d.h), 0 = the processor does it */
     int hide;       /* 1 = badly received blocks are drawn softer, from this picture alone */
     int rx;         /* OFDM_RX_* (ofdm_rx.h): 0 = as flown, 1 = v3, 2 = v4 */
     int dc_frame;   /* 1 = the DC is taken off each radio frame by its own mean (not with the receiver as flown) */
