@@ -37,6 +37,7 @@
 #define CP_OP_OFDM27_IQ88     3u            /* 30.72 MS/s ring -> 27.00 MS/s IQ88 (2 bytes/sample) */
 #define CP_OP_OFDM27_IQ66     4u            /* 30.72 MS/s ring -> 27.00 MS/s IQ66 (3 bytes / 2 samples) */
 #define CP_OP_OFDM27_MRC4_IQ66 5u           /* 30.72 MS/s 4-ant SHARERAM -> tiled MRC4 -> 27.00 MS/s IQ66 */
+#define CP_OP_PAIR55         6u            /* 30.72 MS/s 4-ant SHARERAM -> two sums, 5 bits a part (cp_hook_pair.c only) */
 #define CP_OP_OFDM27_IQ66_S4  CP_OP_OFDM27_MRC4_IQ66
 
 typedef struct {

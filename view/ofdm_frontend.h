@@ -55,6 +55,14 @@ void            ofdm_frontend_push_iq88_direct(ofdm_frontend_t *fe, ofdm_resampl
 void            ofdm_frontend_push_iq66_direct(ofdm_frontend_t *fe, ofdm_resampler_t *rs,
                                               const uint8_t *iq66, size_t pairs, unsigned shift,
                                               ofdm_frame_cb_t on_frame, void *ctx);
+#if defined(__aarch64__)
+/* A frame of IQP_FMT_PAIR55: the antennas' two sums as ofdm_pair_resample gives them, and the weights at the head of the
+ * payload; made one per carrier (ofdm_pair.h). The only kind of samples a front end gets once it has had one. Not 0: no
+ * memory. */
+struct iqp_pair_prelude;
+int             ofdm_frontend_push_pair(ofdm_frontend_t *fe, const struct iqp_pair_prelude *w, const ofdm_cf16_t *a, const ofdm_cf16_t *b,
+                                        size_t n, ofdm_frame_cb_t on_frame, void *ctx);
+#endif
 /* Feed a pre-demodulated 480-byte Sparrow2 Phase C symbol packet directly into frame timing,
  * Viterbi OSD datalink, and 16-QAM cell descrambling (bypassing host resampler/FFT/equalizer). */
 void            ofdm_frontend_push_s2_pkt(ofdm_frontend_t *fe, uint32_t sym_idx, uint8_t ph, uint8_t flags,
@@ -63,8 +71,9 @@ void            ofdm_frontend_push_s2_pkt(ofdm_frontend_t *fe, uint32_t sym_idx,
                                          ofdm_frame_cb_t on_frame, void *ctx);
 /* Optional streaming per-row callback fired from the equalizer thread as each macroblock row completes. */
 void            ofdm_frontend_set_row_cb(ofdm_frontend_t *fe, ofdm_row_cb_t on_row, void *ctx);
-/* With each cell whether to doubt it (ofdm_mode.h OFDM_DOUBT_*), for ofdm_blocks.h's hiding. May change at any time. */
-void            ofdm_frontend_set_doubt(ofdm_frontend_t *fe, int on);
+/* With each cell whether to doubt it (ofdm_mode.h OFDM_DOUBT_*), for ofdm_blocks.h's hiding (1) or, its sign only and
+ * cheaper, for its softening (2). May change at any time. */
+void            ofdm_frontend_set_doubt(ofdm_frontend_t *fe, int on);     /* 3 (v4 only): graded, OFDM_GRADE_* */
 /* The equalizer on a thread of its own (frames are then delivered on it); drain waits until it has caught up. */
 int             ofdm_frontend_start_thread(ofdm_frontend_t *fe);
 void            ofdm_frontend_drain(ofdm_frontend_t *fe);

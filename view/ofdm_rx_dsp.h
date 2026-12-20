@@ -1,0 +1,20 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* The host's half of the DSP engine, see ofdm_rx_dsp.c. Its ofdm_frontend_t is its own: never pass it to another receiver. */
+#ifndef OFDM_RX_DSP_H
+#define OFDM_RX_DSP_H
+#include "ofdm_rx.h"
+
+ofdm_frontend_t  *ofdm_dsp_create(ofdm_band_t band);
+void              ofdm_dsp_destroy(ofdm_frontend_t *fe);
+/* One demodulated symbol (hook/s2/s2_usb_proto.h, struct s2_ofdm_sym_pkt); rows and frames come on the caller's thread. */
+void              ofdm_dsp_push(ofdm_frontend_t *fe, uint32_t sym_idx, uint8_t ph, uint8_t flags,
+                                uint16_t inner_q15, uint16_t evm_q15, float band_pwr,
+                                const int16_t dl_iq[6], const uint8_t nib[448],
+                                ofdm_frame_cb_t on_frame, void *ctx);
+void              ofdm_dsp_set_row_cb(ofdm_frontend_t *fe, ofdm_row_cb_t on_row, void *ctx);
+void              ofdm_dsp_status(const ofdm_frontend_t *fe, ofdm_status_t *out);
+const ofdm_osd_t *ofdm_dsp_osd(const ofdm_frontend_t *fe);
+
+extern const ofdm_rx_t OFDM_RX_DSP;
+
+#endif

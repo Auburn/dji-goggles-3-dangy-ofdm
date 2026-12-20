@@ -17,21 +17,41 @@ static int choice(const char *v, const char *const *labels, int dflt) {
 static const char *const HUD_SIDE[] = { "Off", "Left", "Right", "Center", NULL };
 static const char *const HUD_VPOS[] = { "Bottom", "Middle", "Top", NULL };
 static const char *const HUD_SIZE[] = { "Small", "Medium", "Large", "Extra large", NULL };
-static const char *const ASPECT[] = { "16:9 Fullscreen", "Native (1:1)", NULL };
+static const char *const ENGINE[] = { "E3T", "DSP", "DSP 4 antennas", NULL };
+static const char *const RX[] = { "Flown", "v3", "v4", NULL };
+static const char *const OSD_FONT[] = { "Letters only", "With symbols", "Betaflight font", NULL };
+static const char *const WARNINGS[] = { "Off", "Signal and battery", "Recording too", NULL };
+static const char *const CELLS[] = { "Off", "Both", "Lossless only", NULL };
+static const char *const ASPECT[] = { "16:9 Fullscreen", "Native (1:1)", "Camera shape", NULL };
 
 void ofdm_settings_read(const char *path, ofdm_settings_t *s) {
+    s->engine = OFDM_ENGINE_E3T;
     s->osd = 1;
+    s->osd_font = 0;
+    s->warnings = 0;
     s->hud_side = 3;    /* Center */
     s->hud_vpos = 2;    /* Top */
     s->hud_size = 1;    /* Medium */
     s->diversity = 1;   /* Quad (4 antennas) */
     s->aspect = 0;      /* 16:9 Fullscreen */
     s->early = 1;
+    s->match = 0;
+    s->direct = 0;
+    s->match_first = 0;
+    s->lost = 0;
     s->hide = 0;
     s->rec_switch = 0;
+    s->cells = 0;
+    s->rx = 0;          /* Flown (as mod.json: a setting never changed is not in the file) */
+    s->dc_frame = 1;
+    s->pair = 0;
+    s->ant_fast = 0;
+    s->follow = 0;
+    s->read = 0;
     if (!path || !*path) return;
     FILE *f = fopen(path, "r");
     if (!f) return;
+    s->read = 1;
     char line[128];
     while (fgets(line, sizeof line, f)) {
         line[strcspn(line, "\r\n")] = 0;
@@ -39,14 +59,31 @@ void ofdm_settings_read(const char *path, ofdm_settings_t *s) {
         if (!v) continue;
         *v++ = 0;
         if (!strcmp(line, "osd")) s->osd = on_flag(v, 1);
+        else if (!strcmp(line, "osd_font")) s->osd_font = choice(v, OSD_FONT, 0);
+        else if (!strcmp(line, "warnings")) s->warnings = choice(v, WARNINGS, 0);
         else if (!strcmp(line, "hud_side")) s->hud_side = choice(v, HUD_SIDE, 3);
         else if (!strcmp(line, "hud_vpos")) s->hud_vpos = choice(v, HUD_VPOS, 2);
         else if (!strcmp(line, "hud_size")) s->hud_size = choice(v, HUD_SIZE, 1);
         else if (!strcmp(line, "diversity")) s->diversity = !strncmp(v, "Single", 6) ? 0 : 1;
         else if (!strcmp(line, "early")) s->early = on_flag(v, 1);
+        else if (!strcmp(line, "match")) s->match = on_flag(v, 0);
+        else if (!strcmp(line, "direct")) s->direct = on_flag(v, 0);
+        else if (!strcmp(line, "match_first")) s->match_first = on_flag(v, 0);
+        else if (!strcmp(line, "lost")) s->lost = on_flag(v, 0);
         else if (!strcmp(line, "hide")) s->hide = on_flag(v, 0);
         else if (!strcmp(line, "rec_switch")) s->rec_switch = on_flag(v, s->rec_switch);
+        else if (!strcmp(line, "engine")) s->engine = choice(v, ENGINE, OFDM_ENGINE_E3T);
+        else if (!strcmp(line, "cells")) s->cells = choice(v, CELLS, 0);
+        else if (!strcmp(line, "rx")) s->rx = choice(v, RX, 0);
+        else if (!strcmp(line, "dc_frame")) s->dc_frame = on_flag(v, 1);
+        else if (!strcmp(line, "pair")) s->pair = on_flag(v, 0);
+        else if (!strcmp(line, "ant_fast")) s->ant_fast = on_flag(v, 0);
+        else if (!strcmp(line, "follow")) s->follow = on_flag(v, 0);
         else if (!strcmp(line, "aspect")) s->aspect = choice(v, ASPECT, 0);
     }
     fclose(f);
+}
+
+int ofdm_engine_pick(int cli, int raw_bw, const ofdm_settings_t *s) {
+    return cli >= 0 ? cli : raw_bw ? OFDM_ENGINE_E3T : s->engine;
 }

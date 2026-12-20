@@ -16,7 +16,9 @@
 ## What works
 
 - Live video at 720p60, full screen in 16:9
-- The flight controller's OSD (letters and numbers, no icons yet)
+- **New:** three ways to receive, chosen in the settings: `E3T`, `DSP` and `DSP 4 antennas`
+- **New:** the display can run in step with the camera, for less latency
+- The flight controller's OSD, on request with Betaflight's symbols
 - Channel list and channel scan
 - Recording on the goggles, also by a switch on your radio
 - Leave the mod and the normal DJI radio is back
@@ -27,17 +29,31 @@
 - **Recordings:** some pictures are missing (41 to 49 fps instead of 60) and the files play 8 to 12 % too slow. [`tools/dvrfix.py`](tools/README.md) repairs that on a computer.
 - **Other video modes** than 720p60 were only tried with a simulated transmitter.
 
+## Which settings?
+
+Everything new is **off** until you turn it on. The settings are in the mod's page on the goggles.
+
+| You want | Reception engine | Also turn on |
+|---|---|---|
+| **The safest choice** (default) | `E3T` | nothing |
+| **The least latency** | `DSP 4 antennas` | *Weights that follow*, *Panel at camera rate* |
+| **Distance** | `E3T` | try *Receiver* `v4` |
+
+- **`E3T`**, by yi5, works in the goggles' main processor. It has the most flights.
+- **`DSP`**, by earlynerd, works in the radio chip itself, which is faster. `DSP` uses 2 antennas. `DSP 4 antennas` uses all 4 and comes from a branch that earlynerd has not finished. Both are experimental and have flown here only a few times.
+- A new engine is used the next time you open a channel: press **BACK**, then open the channel again.
+
+[All settings explained](docs/SETTINGS.md)
+
 ## How good is it?
 
 **Latency**, from the light in front of the camera to the picture in the goggles:
 
-| | Latency |
-|---|---|
-| Goggles 3 with this mod | about 38 ms |
-| Goggles 3 with the new display mode ([`testing`](https://github.com/fpvdangy/dji-goggles-3-dangy-ofdm/tree/testing) branch, only flown briefly indoors) | about 32 ms |
-| The video system's own goggles | about 25 ms (few measurements) |
+![Latency: E3T 35 ms, with the display at the camera's rate 29 ms, DSP 22 to 23 ms, newest DSP run 17 ms, the system's own goggles 22 ms](media/latency.png)
 
-**Broken picture**, both goggles on the same flights:
+The runs come from several sessions, and the lowest row had another setup than the others, so do not read too much into small differences. [Details](docs/MEASUREMENTS.md#latency-of-the-engines)
+
+**Broken picture**, both goggles on the same flights, with the first version of this mod (`E3T`):
 
 | Flight | Goggles 3 with this mod | The system's own goggles |
 |---|---|---|
@@ -47,6 +63,10 @@
 | 3.5" quad, long range | 22.2 % | 1.5 % |
 
 These are small tests from December 2026. Both goggles were only about 1 m apart, but the antennas were different, so take them as a rough guide. [How it was measured](docs/MEASUREMENTS.md)
+
+## Help testing
+
+Do you have Goggles 3, and maybe the system's own goggles too? Then you can help a lot: [what to test and with which settings](docs/TESTING.md).
 
 ## Install
 
@@ -78,6 +98,8 @@ pnpm install
 ./tg dev push open_ofdm --experimental
 ```
 
+With a newer tinkerglass see [INSTALL.md](INSTALL.md).
+
 ## Use
 
 1. On the goggles, open **Apps → OpenOFDM**.
@@ -108,15 +130,18 @@ If nothing is recorded, look for `record switch on` / `off` in `open_ofdm.log`. 
 
 | Area | What |
 |---|---|
-| Reception | New weights and output level for the 4-antenna combiner (`hook/ap_mrc4.h`); timing that no longer locks tens of samples off after a gap in the signal |
-| Speed | The host decoder keeps up with `720p60` at 27 MS/s (`view/ofdm_frontend.c`, `view/ofdm_blocks.c`) |
-| Latency | Pictures are decoded while they arrive (`view/picstream.h`) and handed to the display ahead of the beam (`view/beam.h`, setting **Early display**) |
-| Picture | 16:9 full screen (`view/upscale.c`, setting **Picture**) |
-| Recording | The goggles' own recorder, by its Record button or a switch of the radio (`record.c`, `view/rec_switch.h`, setting **Record by radio switch**, off by default) |
-| Start | The last channel opens by itself after power-on (setting **Open at power-on**, off by default) |
+| Engines | earlynerd's DSP engines with 2 and 4 antennas can be chosen in the settings; for 4 antennas optionally with weights that follow the motion (`ant4/`) |
+| Reception with E3T | Two new receivers, `v3` and `v4`, next to the flown one; the radio is started again when its data stops |
+| Latency | The panel in step with the camera (`view/genlock.h`, setting **Panel at camera rate**) |
+| Recording | True frame times, all 60 pictures, or a lossless recording: all off by default and hardly tested |
+| OSD | Betaflight's symbols or its whole font; warnings for a weak signal, the battery and a missing recording |
+| Scan | Marks the transmitter's own channel instead of a neighbour that is as loud |
+
+The first version brought the 4-antenna combiner, full speed at `720p60`, decoding while the picture arrives, 16:9 full screen, recording by a switch, and opening at power-on.
 
 ## For developers
 
+- [Settings](docs/SETTINGS.md): every setting, and how well it was tested
 - [Technical notes](docs/TECHNICAL.md): how reception works, log fields, command line, tests
 - [Measurements](docs/MEASUREMENTS.md): how the numbers above came about
 - [Tools](tools/README.md): repair recordings, put two recordings side by side, measure latency
@@ -129,7 +154,8 @@ If nothing is recorded, look for `record switch on` / `off` in `open_ofdm.log`. 
 - **OpenOFDM OFDM / DataLink / Block decoder & synthetic TX:** [Auburn/fpvDROID](https://github.com/Auburn/fpvDROID) and [gilankpam/kepyur](https://github.com/gilankpam/kepyur) (`GPL-2.0`).
 - **Tinkerglass mod platform, original Sparrow2 hook & Goggles 3 display:** [earlynerd/tinkerglass-mod-open-ofdm](https://github.com/earlynerd/tinkerglass-mod-open-ofdm), [tinkerglass](https://github.com/tinkerglass-org/tinkerglass) (`mods/analog`), and [OpenDJI](https://github.com/LAP87/OpenDJI).
 - **License:** `AGPL-3.0-or-later` (see `mod.json`, [LICENSE](LICENSE), [NOTICE](NOTICE) and [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES)). The decoder files in `view/ofdm_*` are ported from fpvDROID and kepyur; those projects state `GPL-2.0`.
-- **This repository** is a **modified version** of [earlynerd/tinkerglass-mod-open-ofdm](https://github.com/earlynerd/tinkerglass-mod-open-ofdm), based on its commit `b24f479` and changed in December 2026.
+- **This repository** is a **modified version** of [earlynerd/tinkerglass-mod-open-ofdm](https://github.com/earlynerd/tinkerglass-mod-open-ofdm), based on its commit `b24f479` and changed in December 2026. Its DSP engine is the one of the later commit `3edb1b3`, with 4 antennas the one of the unfinished branch `phase-d/4ant-mrc-preflight`, commit `8d7c166` ([`ant4/`](ant4/README.md)).
+- **OSD font:** from [betaflight-configurator](https://github.com/betaflight/betaflight-configurator) (`GPL-3.0`).
 
 ### Legal
 

@@ -308,6 +308,7 @@ static const uint8_t *g3h_glyph_strokes(char ch, float *out_adv)
     static const uint8_t G_G[] = { P(8,2),P(6,0),P(2,0),P(0,2),P(0,10),P(2,12),P(6,12),P(8,10),P(8,6),P(5,6), END };
     static const uint8_t G_H[] = { P(0,0),P(0,12), BRK, P(8,0),P(8,12), BRK, P(0,6),P(8,6), END };
     static const uint8_t G_I[] = { P(2,0),P(6,0), BRK, P(4,0),P(4,12), BRK, P(2,12),P(6,12), END };
+    static const uint8_t G_K[] = { P(0,0),P(0,12), BRK, P(8,0),P(0,7), BRK, P(3,5),P(8,12), END };
     static const uint8_t G_L[] = { P(0,0),P(0,12),P(7,12), END };
     static const uint8_t G_M[] = { P(0,12),P(0,0),P(4,7),P(8,0),P(8,12), END };
     static const uint8_t G_N[] = { P(0,12),P(0,0),P(8,12),P(8,0), END };
@@ -317,7 +318,9 @@ static const uint8_t *g3h_glyph_strokes(char ch, float *out_adv)
     static const uint8_t G_S[] = { P(8,2),P(6,0),P(2,0),P(0,2),P(0,4),P(2,6),P(6,6),P(8,8),P(8,10),P(6,12),P(2,12),P(0,10), END };
     static const uint8_t G_T[] = { P(0,0),P(8,0), BRK, P(4,0),P(4,12), END };
     static const uint8_t G_U[] = { P(0,0),P(0,10),P(2,12),P(6,12),P(8,10),P(8,0), END };
+    static const uint8_t G_W[] = { P(0,0),P(2,12),P(4,5),P(6,12),P(8,0), END };
     static const uint8_t G_X[] = { P(0,0),P(8,12), BRK, P(8,0),P(0,12), END };
+    static const uint8_t G_Y[] = { P(0,0),P(4,6),P(8,0), BRK, P(4,6),P(4,12), END };
     static const uint8_t G_Z[] = { P(0,0),P(8,0),P(0,12),P(8,12), END };
     static const uint8_t G_d[] = { P(7,0),P(7,12), BRK, P(7,6),P(5,4),P(2,4),P(0,6),P(0,10),P(2,12),P(5,12),P(7,10), END };
     static const uint8_t G_m[] = { P(0,12),P(0,4), BRK, P(0,6),P(2,4),P(4,6),P(4,12), BRK, P(4,6),P(6,4),P(8,6),P(8,12), END };
@@ -354,6 +357,7 @@ static const uint8_t *g3h_glyph_strokes(char ch, float *out_adv)
     case 'G': return G_G;
     case 'H': return G_H;
     case 'I': *out_adv = 7.4f; return G_I;
+    case 'K': return G_K;
     case 'L': *out_adv = 9.4f; return G_L;
     case 'M': *out_adv = 11.4f; return G_M;
     case 'N': return G_N;
@@ -363,7 +367,9 @@ static const uint8_t *g3h_glyph_strokes(char ch, float *out_adv)
     case 'S': return G_S;
     case 'T': return G_T;
     case 'U': return G_U;
+    case 'W': *out_adv = 11.4f; return G_W;
     case 'X': return G_X;
+    case 'Y': return G_Y;
     case 'Z': return G_Z;
     case 'd': *out_adv = 9.8f; return G_d;
     case 'm': *out_adv = 11.2f; return G_m;

@@ -31,6 +31,8 @@ typedef struct {
     uint32_t have;
     uint32_t ref;             /* strongest antenna: for the display only, the output's phase does not hang on it */
     uint32_t rf_peak;         /* max(|I|, |Q|) across all 4 chains on 12-bit (int8 << 4) scale */
+    uint32_t peak1;           /* with fast: the last block's alone, rf_peak being that of the last two */
+    uint32_t fast;            /* weights every frame (ap_mrc4_frame): half the lines and one turn a block */
     uint32_t out;             /* antennas left out because they clip, a bit each */
     uint32_t out_pow;         /* mean I^2 (= Q^2) of the combined 16-bit output */
 } ap_mrc4_t;
@@ -56,6 +58,8 @@ static inline void ap_mrc4_reset(ap_mrc4_t *m)
     m->have    = 0u;
     m->ref     = 2u;
     m->rf_peak = 0u;
+    m->peak1   = 0u;
+    m->fast    = 0u;
     m->out     = 0u;
     m->out_pow = 0u;
     ap_mrc4_pack_weights(m);
@@ -118,17 +122,17 @@ typedef struct {
     uint32_t peak8;
 } ap_mrc4_cov_t;
 
-/* The 4 x 4 covariance over AP_MRC4_RECS records spread evenly over the block, whole cache lines at a time (neighbours'
+/* The 4 x 4 covariance over AP_MRC4_RECS records (half of them with fast) spread evenly over the block, whole cache lines at a time (neighbours'
  * noise is as good as independent). 2 * 64 * 2 * 128^2 < 2^22. */
 static inline void ap_mrc4_cov(const uint32_t *ring_base, uint32_t ring_len, uint32_t rd_bytes, uint32_t n_in,
-                               ap_mrc4_cov_t *c)
+                               uint32_t fast, ap_mrc4_cov_t *c)
 {
-    const uint32_t step = (((n_in - 8u) / AP_MRC4_LINES) & ~3u) * 8u;
+    const uint32_t step = (((n_in - 8u) / (AP_MRC4_LINES >> fast)) & ~3u) * 8u;
     int32_t p0 = 0, p1 = 0, p2 = 0, p3 = 0;
     uint32_t pk0 = 0u, pk1 = 0u, cl01 = 0u, cl23 = 0u;
     for (uint32_t k = 0u; k < 6u; k++) c->re[k] = c->im[k] = 0;
     uint32_t off = (rd_bytes & ~31u) + 32u;
-    for (uint32_t l = 0u; l < AP_MRC4_LINES; l++, off += step) {
+    for (int32_t left = (int32_t)(AP_MRC4_LINES >> fast); left > 0; left--, off += step) {
         while (off >= ring_len) off -= ring_len;
         const uint32_t *s = ring_base + (off >> 2);
         for (uint32_t r = 0u; r < 4u; r++, s += 2) {
@@ -176,16 +180,22 @@ static __attribute__((noinline, unused)) void ap_mrc4_update(ap_mrc4_t *m, const
 {
     if (ring_len == 0u || n_in < 5u * AP_MRC4_LINES) return;    /* a stub before a pause: the last block's weights do */
 
+    const uint32_t fast = m->fast, recs = AP_MRC4_RECS >> fast;
     ap_mrc4_cov_t c;
-    ap_mrc4_cov(ring_base, ring_len, rd_bytes, n_in, &c);
+    ap_mrc4_cov(ring_base, ring_len, rd_bytes, n_in, fast, &c);
     m->rf_peak = c.peak8 << 4;
+    if (fast) {                 /* over two blocks: the gain control's levels are for the peak of 64 records */
+        const uint32_t peak = m->rf_peak;
+        if (m->peak1 > peak) m->rf_peak = m->peak1;
+        m->peak1 = peak;
+    }
 
     /* An antenna is left out only when half of its records clip and another has 1/64 of its power, until less than a
      * quarter do: clipping that is rarer costs less than the antenna, and one that goes in and out costs most. */
     uint32_t best = 0u;
     int32_t clean = 0;
     for (uint32_t a = 0u; a < 4u; a++) {
-        const uint32_t lim = (m->out >> a) & 1u ? AP_MRC4_RECS / 4u : AP_MRC4_RECS / 2u;
+        const uint32_t lim = (m->out >> a) & 1u ? recs / 4u : recs / 2u;
         if (c.clip[a] >= lim) m->out |= 1u << a;
         else                  m->out &= ~(1u << a);
         if (!((m->out >> a) & 1u) && c.p[a] > clean) clean = c.p[a];
@@ -206,7 +216,7 @@ static __attribute__((noinline, unused)) void ap_mrc4_update(ap_mrc4_t *m, const
     for (uint32_t k = 0u; k < 6u; k++) { c.re[k] >>= sh; c.im[k] >>= sh; }
 
     int32_t *const vr = m->vr, *const vi = m->vi;
-    uint32_t lambda = 0u, turns = 2u;
+    uint32_t lambda = 0u, turns = 2u - fast;                    /* one a frame will do: each starts from the last one's */
     if (!m->have) {
         for (uint32_t a = 0u; a < 4u; a++) { vr[a] = (a == best) ? 16384 : 0; vi[a] = 0; }
         turns = 8u;
@@ -250,14 +260,50 @@ static __attribute__((noinline, unused)) void ap_mrc4_update(ap_mrc4_t *m, const
         const uint32_t up = us + sh;
         lambda = up >= 14u ? (uint32_t)len << (up - 14u) : (uint32_t)len >> (14u - up);
     }
-    /* lambda <= 4 * 64 * 2 * 128^2 = 2^23; 8 lambda / (2 * 64) * 89^2 < 2^32 */
-    m->out_pow = ((lambda << 3) / (2u * AP_MRC4_RECS)) * (uint32_t)(AP_MRC4_NORM * AP_MRC4_NORM) >> 3;
+    /* lambda <= 4 * 64 * 2 * 128^2 = 2^23; 8 lambda / (2 * 64) * 89^2 < 2^32 (and with half the records half of both) */
+    m->out_pow = ((lambda << 3) >> (7u - fast)) * (uint32_t)(AP_MRC4_NORM * AP_MRC4_NORM) >> 3;
     for (uint32_t a = 0u; a < 4u; a++) {
         m->wr[a] = (int16_t)((vr[a] * AP_MRC4_NORM + 8192) >> 14);
         m->wi[a] = (int16_t)((-vi[a] * AP_MRC4_NORM + 8192) >> 14);
     }
     m->have = 1u;
     ap_mrc4_pack_weights(m);
+}
+
+/* The halves of packed int16 pairs' sums */
+static inline uint32_t ap_mrc4_shadd16(uint32_t a, uint32_t b)
+{
+#if defined(__ARM_FEATURE_DSP) && __ARM_FEATURE_DSP
+    uint32_t r;
+    __asm__("shadd16 %0, %1, %2" : "=r"(r) : "r"(a), "r"(b));
+    return r;
+#else
+    const int32_t lo = ((int32_t)(int16_t)a + (int16_t)b) >> 1, hi = ((int32_t)(int16_t)(a >> 16) + (int16_t)(b >> 16)) >> 1;
+    return ((uint32_t)lo & 0xffffu) | ((uint32_t)hi << 16);
+#endif
+}
+/* [-hi | -lo] of packed int16 above -32768 */
+static inline uint32_t ap_mrc4_neg16(uint32_t a)
+{
+    return (a ^ 0xffffffffu) + 0x00010001u - ((a & 0xffffu) ? 0u : 0x00010000u);
+}
+
+/* With fast, every frame: two sets of weights for what the two cores combine anyway: m's own, from the frame's second half, are the
+ * CP's for that half, and w_ap, half way there from the frame before's, the AP's for the first half. Neither is older
+ * than its samples, and the step the receiver's equaliser sees is half as high. joined: the frame goes on where the last
+ * one ended. Weights that stay what they are give w_ap = m's, bit for bit. */
+static inline void ap_mrc4_frame(ap_mrc4_t *m, const uint32_t *ring_base, uint32_t ring_len, uint32_t rd_bytes,
+                                 uint32_t adv, uint32_t joined, uint32_t w_ap[6])
+{
+    const uint32_t half = adv >> 1;
+    if (!m->have) joined = 0u;
+    if (!joined) m->peak1 = 0u;                                 /* a pause is how the gain changes: not the level before it */
+    const uint32_t o[4] = { m->wr01, m->wr23, m->wi01, m->wi23 };
+    ap_mrc4_update(m, ring_base, ring_len, (rd_bytes + half * 8u) % ring_len, adv - half + 3u);
+    const uint32_t w[4] = { m->wr01, m->wr23, m->wi01, m->wi23 };
+    for (uint32_t i = 0u; i < 4u; i++) w_ap[i] = joined ? ap_mrc4_shadd16(o[i], w[i]) : w[i];
+    w_ap[4] = ap_mrc4_neg16(w_ap[2]);
+    w_ap[5] = ap_mrc4_neg16(w_ap[3]);
 }
 
 /* The frame's shift (2..6, the packer takes shift + 4 of the 16-bit sum) by the output's power rather than by its largest

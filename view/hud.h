@@ -8,6 +8,7 @@
 #define OFDM_OVERLAY_HUD_H
 
 #include "g3_analog_hud.h"
+#include "hud_warn.h"
 #include "settings.h"
 #include "tg_popup.h"
 
@@ -22,6 +23,7 @@ typedef struct {
     char mode_tag[8];       /* "720P", "540P", "1080", or "OFDM" */
     int batt_pct;           /* 0..100 or -1 */
     int batt_charging;      /* 0 or 1 */
+    int armed, rec_switch;  /* warn_in_t (hud_warn.h) */
 } hud_in_t;
 
 #define HUD_BATTERY_MISSED 7
@@ -36,7 +38,7 @@ typedef struct { int db, evm10, ant_db[4]; } hud_shown_t;
 void hud_params(const hud_in_t *in, const ofdm_settings_t *set, hud_shown_t *shown, g3h_params_t *out);
 
 typedef struct { char path[256]; tg_popup_hdr *map; size_t len; } hud_out_t;
-int  hud_publish(hud_out_t *o, const g3h_cache_t *c);
+int  hud_publish(hud_out_t *o, const hud_card_t *c);
 
 typedef void (*hud_sample_fn)(hud_in_t *in);
 typedef void (*hud_settings_fn)(const ofdm_settings_t *set);

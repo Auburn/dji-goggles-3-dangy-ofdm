@@ -394,7 +394,7 @@ int radio_load(const char *path, const volatile int *stop) {
     char cp_path[320];
     const char *slash = strrchr(path, '/');
     if (slash) {
-        snprintf(cp_path, sizeof cp_path, "%.*scp_hook.bin", (int)(slash + 1 - path), path);
+        snprintf(cp_path, sizeof cp_path, "%.*s%s", (int)(slash + 1 - path), path, strstr(slash, "_pair") ? "cp_hook_pair.bin" : "cp_hook.bin");
         if (access(cp_path, R_OK) == 0) {
             cp = slurp(cp_path, CP_HOOK_MAX, &cp_n);
             if (cp && cp_n < 4) { free(cp); cp = NULL; cp_n = 0; }
@@ -435,12 +435,21 @@ static const struct { const char *part, *file; } STAGE_S2[] = {
     { "modem-sparrow-l1c",    SET  "l1c.img"        },
 };
 
-/* Band 4 expansion with base_khz = 5470500 (0x00537924) so NF = 0x08ec + (mhz - 5470) puts
- * LO at mhz + 0.5 MHz and the lock-free +500 kHz atomic RXDFE NCO centers the channel off DC. */
+/* Band 4 expansion with base_khz = 5470000 + LO offset (default 5470000 = 0x00537730, placing receiver DC
+ * leakage in the empty bin-0 hole) so NF = 0x08ec + (mhz - 5470) puts LO at mhz + offset. */
+#define BAND_S2_BASE_AT 0x71047088u
+static int g_s2_lo_khz = S2_LO_KHZ_DEFAULT;
+int radio_set_s2_lo_khz(int khz) {
+    if (khz < 0 || khz > 500) return -1;
+    g_s2_lo_khz = khz;
+    return 0;
+}
+int radio_s2_lo_khz(void) { return g_s2_lo_khz; }
+
 static const struct { uint32_t addr, val; } BAND_S2[] = {
     { 0x71047078u, 0x00000000u },
     { 0x71047084u, 0x0adf08ecu },
-    { 0x71047088u, 0x00537924u },
+    { BAND_S2_BASE_AT, 0x00537924u },
     { 0x71047090u, 0x00000000u },
     { 0x710493f4u, 0x00000888u },
     { 0x710493f8u, 0x000008ecu },
@@ -502,12 +511,13 @@ static int start_s2(const uint8_t *ap, size_t ap_n, const uint8_t *cp, size_t cp
         }
     }
 
-    /* Expand L1C Band 4 to 5470.5..5969.5 MHz (NF 0x08ec..0x0adf). */
+    /* Expand L1C Band 4 to 5470+(lo_khz/1000)..5969+(lo_khz/1000) MHz (NF 0x08ec..0x0adf). */
     if (word_is(tty, 0x71047084u, 0x0a8009ebu)) {
         for (size_t i = 0; i < sizeof BAND_S2 / sizeof *BAND_S2; i++) {
-            if (set_word(tty, BAND_S2[i].addr, BAND_S2[i].val) < 0) goto out;
+            const uint32_t v = (BAND_S2[i].addr == BAND_S2_BASE_AT) ? (5470000u + (uint32_t)g_s2_lo_khz) : BAND_S2[i].val;
+            if (set_word(tty, BAND_S2[i].addr, v) < 0) goto out;
         }
-        fprintf(stderr, "radio: expanded L1C Band 4 to 5470.5..5969.5 MHz\n");
+        fprintf(stderr, "radio: expanded L1C Band 4 (LO +%d kHz above channel)\n", g_s2_lo_khz);
     } else {
         fprintf(stderr, "radio: L1C Band 4 signature not matched, keeping stock table\n");
     }
@@ -537,7 +547,7 @@ out:
 int radio_load_s2(const char *ap_path, const char *cp_path, const volatile int *stop) {
     size_t ap_n = 0, cp_n = 0;
     uint8_t *ap = slurp(ap_path, 163840u, &ap_n);
-    uint8_t *cp = ap ? slurp(cp_path, 32768u, &cp_n) : NULL;
+    uint8_t *cp = ap ? slurp(cp_path, 65536u, &cp_n) : NULL;
     if (!ap || !cp) { free(ap); free(cp); return -1; }
     ap_n = (ap_n + 3u) & ~(size_t)3u;
     cp_n = (cp_n + 3u) & ~(size_t)3u;
@@ -568,7 +578,9 @@ static const struct { const char *part, *file; } STAGE_S2_LITE[] = {
     { "modem-sparrow-scp", SET "scp.img"      },
 };
 
-static int start_s2_lite(const uint8_t *ap, size_t ap_n, const uint8_t *l1c, size_t l1c_n) {
+static int start_s2_lite(const uint8_t *ap, size_t ap_n,
+                         const uint8_t *l1c, size_t l1c_n,
+                         const uint8_t *cp, size_t cp_n) {
     char o[1024];
     int fd = usb_wait(0x2ca3, 0x0040, 8000);
     if (fd < 0) return fail("it did not come up after the reset");
@@ -630,6 +642,10 @@ static int start_s2_lite(const uint8_t *ap, size_t ap_n, const uint8_t *l1c, siz
     }
 
     if (stopped()) goto out;
+    if (cp && cp_n >= 256u) {
+        if (stage_ram_bin(fd, tty, "cp_ofdm", cp, cp_n, 0x70000000u) < 0) goto out;
+    }
+    if (stopped()) goto out;
     if (stage_ram_bin(fd, tty, "ap_ofdm", ap, ap_n, 0x00000400u) < 0) goto out;
 
     tcflush(tty, TCIFLUSH);
@@ -637,7 +653,8 @@ static int start_s2_lite(const uint8_t *ap, size_t ap_n, const uint8_t *l1c, siz
         fail("chain 0x400 write failed");
         goto out;
     }
-    fprintf(stderr, "radio: chained into standalone ap_ofdm @ 0x400 (L1C AMT Lite mode)\n");
+    fprintf(stderr, "radio: chained into standalone ap_ofdm @ 0x400 (L1C AMT Lite%s mode)\n",
+            (cp && cp_n >= 256u) ? " + CP MRC" : "");
     r = 0;
 out:
     if (tty >= 0) close(tty);
@@ -645,25 +662,33 @@ out:
     return r;
 }
 
-int radio_load_s2_lite(const char *ap_path, const char *l1c_path, const volatile int *stop) {
-    size_t ap_n = 0, l1c_n = 0;
+int radio_load_s2_lite_cp(const char *ap_path, const char *l1c_path, const char *cp_path,
+                          const volatile int *stop) {
+    size_t ap_n = 0, l1c_n = 0, cp_n = 0;
     uint8_t *ap = slurp(ap_path, 163840u, &ap_n);
     uint8_t *l1c = ap ? slurp(l1c_path, 65536u, &l1c_n) : NULL;
-    if (!ap || !l1c) { free(ap); free(l1c); return -1; }
+    uint8_t *cp = NULL;
+    if (ap && l1c && cp_path && cp_path[0]) {
+        cp = slurp(cp_path, 65536u, &cp_n);
+        if (!cp) { free(ap); free(l1c); return -1; }       /* without it there is no 4-antenna combining */
+    }
+    if (!ap || !l1c) { free(ap); free(l1c); free(cp); return -1; }
     ap_n = (ap_n + 3u) & ~(size_t)3u;
     l1c_n = (l1c_n + 3u) & ~(size_t)3u;
+    if (cp) cp_n = (cp_n + 3u) & ~(size_t)3u;
     g_stop = stop;
     if (ap_n < 1024u || l1c_n < 256u) {
-        free(ap); free(l1c);
+        free(ap); free(l1c); free(cp);
         return fail("invalid ap_ofdm/l1c_ofdm image sizes (%zu / %zu)", ap_n, l1c_n);
     }
     if (agent(0, AGENT_MS) < 0) {
-        free(ap); free(l1c);
+        free(ap); free(l1c); free(cp);
         return fail("the stock service does not stop");
     }
-    int r = reset(2000) < 0 ? -1 : start_s2_lite(ap, ap_n, l1c, l1c_n);
+    int r = reset(2000) < 0 ? -1 : start_s2_lite(ap, ap_n, l1c, l1c_n, cp, cp_n);
     free(ap);
     free(l1c);
+    free(cp);
     if (r < 0 || stopped()) return -1;
 
     int fd = usb_wait(0x1209, 0x5332, 8000);
@@ -671,4 +696,8 @@ int radio_load_s2_lite(const char *ap_path, const char *l1c_path, const volatile
     close(fd);
     fprintf(stderr, "radio: standalone Sparrow2 L1C AMT Lite USB 3.0 (1209:5332) ready\n");
     return 0;
+}
+
+int radio_load_s2_lite(const char *ap_path, const char *l1c_path, const volatile int *stop) {
+    return radio_load_s2_lite_cp(ap_path, l1c_path, NULL, stop);
 }

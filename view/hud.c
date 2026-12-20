@@ -135,8 +135,12 @@ void hud_params(const hud_in_t *in, const ofdm_settings_t *set, hud_shown_t *sho
     settle(&shown->db, in->signal_db, 1);
     settle(&shown->evm10, in->evm_db_x10, 10);
     out->sig_db = shown->db;
-    const int bars = shown->evm10 < -165 ? 4 : shown->evm10 < -135 ? 3 : shown->evm10 < -105 ? 2 : 1;
+    int bars = shown->evm10 < -165 ? 4 : shown->evm10 < -135 ? 3 : shown->evm10 < -105 ? 2 : 1;
     out->quality = shown->evm10 < -135 ? 3 : shown->evm10 < -105 ? 2 : 1;
+    if (set->rx == 2 && set->engine == OFDM_ENGINE_E3T) {     /* v4: by how much of the picture is wrong (hud_warn.h) */
+        bars = hud_link_bars(shown->evm10);
+        out->quality = bars > 2 ? 3 : bars;
+    }
     uint32_t active_pwr = 0u;
     for (int a = 0; a < 4; a++) {
         if ((in->ants >> a) & 1u) {
@@ -165,37 +169,37 @@ static void hud_withdraw(hud_out_t *o) {
     }
 }
 
-int hud_publish(hud_out_t *o, const g3h_cache_t *c) {
-    if (!c->main_valid) {
+int hud_publish(hud_out_t *o, const hud_card_t *c) {
+    if (!c->valid) {
         const int u = unlink(o->path);
         if (u < 0 && errno != ENOENT) return -1;
         if (o->map) { munmap(o->map, o->len); o->map = NULL; return 1; }
         return u == 0 ? 1 : 0;
     }
     tg_popup_hdr *m = o->map;
-    if (m && m->x == c->main_x && m->y == c->main_y && m->w == c->main_w && m->h == c->main_h)
-        return hud_popup_write_card(m, c->main_px, c->main_w, 1);
+    if (m && m->x == c->x && m->y == c->y && m->w == c->w && m->h == c->h)
+        return hud_popup_write_card(m, c->px, c->w, 1);
     char tmp[300];
     snprintf(tmp, sizeof tmp, "%s.new", o->path);
-    const size_t len = sizeof(tg_popup_hdr) + (size_t)c->main_w * (size_t)c->main_h * 4u;
+    const size_t len = sizeof(tg_popup_hdr) + (size_t)c->w * (size_t)c->h * 4u;
     const int fd = open(tmp, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
     if (fd < 0) {
-        if (o->map && !c->last_main.cvbs_ok) hud_withdraw(o);
+        if (o->map && !c->quiet) hud_withdraw(o);
         return -1;
     }
     m = posix_fallocate(fd, 0, (off_t)len) == 0 ? mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;
     close(fd);
     if (m == MAP_FAILED) {
         unlink(tmp);
-        if (o->map && !c->last_main.cvbs_ok) hud_withdraw(o);
+        if (o->map && !c->quiet) hud_withdraw(o);
         return -1;
     }
-    *m = (tg_popup_hdr){ .magic = TG_POPUP_MAGIC, .x = c->main_x, .y = c->main_y, .w = c->main_w, .h = c->main_h };
-    hud_popup_write_card(m, c->main_px, c->main_w, 1);
+    *m = (tg_popup_hdr){ .magic = TG_POPUP_MAGIC, .x = c->x, .y = c->y, .w = c->w, .h = c->h };
+    hud_popup_write_card(m, c->px, c->w, 1);
     if (rename(tmp, o->path) < 0) {
         munmap(m, len);
         unlink(tmp);
-        if (o->map && !c->last_main.cvbs_ok) hud_withdraw(o);
+        if (o->map && !c->quiet) hud_withdraw(o);
         return -1;
     }
     if (o->map) munmap(o->map, o->len);
@@ -221,6 +225,18 @@ static void run_path(char *out, size_t n, const char *name) {
     snprintf(out, n, "%s/%s", root && *root ? root : TG_PATH_RUN, name);
 }
 
+/* Does the goggles' recorder run? record.c tells; -1: not known */
+static int recorder_runs(void) {
+    const char *dir = getenv("TG_RUN_DIR");
+    char path[300];
+    snprintf(path, sizeof path, "%s/" RECORDER_FILE, dir && *dir ? dir : "/tmp");
+    FILE *f = fopen(path, "re");
+    if (!f) return -1;
+    const int c = fgetc(f);
+    fclose(f);
+    return warn_rec(c == EOF ? -1 : c - '0');
+}
+
 static void *run(void *arg) {
     (void)arg;
     const struct sched_param sp = { 0 };
@@ -236,11 +252,15 @@ static void *run(void *arg) {
     ofdm_settings_t set;
     hud_shown_t shown = { 0 };
     hud_battery_t batt = HUD_BATTERY_NONE;
+    warn_t warn = { 0 };
+    unsigned warned = 0;
+    long card_mb = -2;
     for (unsigned tick = 0;; tick++) {
         if (tick % 5 == 0) {
             ofdm_settings_read(R.config, &set);
             if (R.on_settings) R.on_settings(&set);
         }
+        if (set.warnings == WARNINGS_ALL && tick % 25 == 0) card_mb = warn_card("/proc/mounts");
         if (tick % 10 == 0) hud_battery_look(&batt, TG_PATH_BLACKBOX_LOG);
         hud_in_t in;
         g3h_params_t p;
@@ -249,13 +269,20 @@ static void *run(void *arg) {
         in.batt_charging = batt.charging;
         hud_params(&in, &set, &shown, &p);
         g3h_update_cache(&g_cache, &p);
-        const int published = hud_publish(&out, &g_cache) >= 0;
+        const warn_in_t wi = { .level = set.warnings, .locked = in.locked, .evm10 = in.evm_db_x10, .armed = in.armed, .rec_switch = in.rec_switch,
+                               .rec = set.warnings == WARNINGS_ALL ? recorder_runs() : -1, .card_mb = card_mb,
+                               .batt_pct = in.batt_pct, .batt_charging = in.batt_charging };
+        const unsigned w = warn_step(&warn, &wi);
+        if (w != warned) fprintf(stderr, "hud: warnings 0x%02x (evm %.1f, armed %d, switch %d, recorder %d, card %ld MB, battery %d)\n", w,
+                                 wi.evm10 * 0.1, wi.armed, wi.rec_switch, wi.rec, wi.card_mb, wi.batt_pct);
+        warned = w;
+        const hud_card_t card = warn_card_draw(&g_cache, w);
+        const int published = hud_publish(&out, &card) >= 0;
         __atomic_store_n(&g_battery, published && g_cache.main_valid && batt.pct >= 0, __ATOMIC_RELAXED);
         if (wait_quit()) break;
     }
     __atomic_store_n(&g_battery, 0, __ATOMIC_RELAXED);
-    g_cache.main_valid = 0;
-    hud_publish(&out, &g_cache);
+    hud_publish(&out, &(hud_card_t){ 0 });
     return NULL;
 }
 

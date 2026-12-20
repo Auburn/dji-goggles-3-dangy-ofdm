@@ -35,6 +35,7 @@ typedef struct {
     ofdm_osd_t         osd;        /* valid with PS_DONE, as n_cells and t_done are */
     size_t             n_cells;
     uint64_t           t_done;
+    uint64_t           t_begin;
     uint32_t           word;       /* rows here | PS_DONE | PS_ABORT */
     int                waiters;
 } pic_slot_t;
@@ -104,6 +105,7 @@ static inline void ps_begin(pic_stream_t *p, const ofdm_mode_t *mode) {
         if (s->cells) {
             s->mode = mode;
             s->n_cells = 0;
+            s->t_begin = ps_clock_us(CLOCK_MONOTONIC);
             __atomic_store_n(&s->word, 0u, __ATOMIC_SEQ_CST);
             p->begun = q;
             p->open = s;
@@ -118,7 +120,7 @@ static inline void ps_row(pic_stream_t *p, int row, const uint8_t *cells, size_t
     if (!s || s->mode != mode || (uint32_t)row != __atomic_load_n(&s->word, __ATOMIC_RELAXED)) return;
     memcpy(s->cells + (size_t)row * n, cells, n);
     __atomic_store_n(&s->word, (uint32_t)row + 1u, __ATOMIC_SEQ_CST);
-    if ((row + 1) % 4 == 0) ps_wake(s);
+    if (row == 0 || (row + 1) % 4 == 0) ps_wake(s);       /* the first: at the camera's rate it hands the picture over */
 }
 
 static inline void ps_end(pic_stream_t *p, const uint8_t *cells, size_t n, const ofdm_mode_t *mode, const ofdm_osd_t *osd) {
@@ -192,7 +194,7 @@ typedef struct {
     ofdm_hide_t    *hide;                       /* what is hidden with what was shown before; NULL: nothing */
     pic_slot_t     *s;
     uint8_t        *y, *uv;
-    int             stride, fill;
+    int             stride, fill;               /* fill: the width to stretch to, 0: as it is */
     int             next, dead;                 /* atomic */
     pthread_mutex_t mu;
     pthread_cond_t  go, done;
@@ -202,9 +204,12 @@ typedef struct {
     uint32_t        cpu_us;                     /* atomic: both threads, this picture */
 } pic_job_t;
 
-/* rows of 8 lines that come to a whole number of panel lines (720 -> 12, 1080 -> 8) */
+/* panel lines a row of 8 lines is stretched to: 720 -> 12, 1080 -> 8, 536 -> 16 (then 1072 in all: 4 stay black above
+ * and below) */
+static inline int band_lines(const ofdm_mode_t *m) { return 8 * 1080 / m->h; }
 static inline int bands_ok(const ofdm_mode_t *m) {
-    return m->h == m->rows * 8 && (8 * 1080) % m->h == 0 && (4 * 1080) % m->h == 0;
+    const int lh = band_lines(m);
+    return m->h == m->rows * 8 && lh % 2 == 0 && lh * m->rows >= 1072;
 }
 
 static inline void pic_job_rows(pic_job_t *j, int helper) {
@@ -222,6 +227,8 @@ static inline void pic_job_rows(pic_job_t *j, int helper) {
         if (r >= lim || __atomic_load_n(&j->dead, __ATOMIC_RELAXED)) break;
         const uint32_t v = ps_wait(s, r);
         if (!v) { __atomic_store_n(&j->dead, 1, __ATOMIC_RELAXED); break; }
+        /* rows come in fours (ps_row): with more than that waiting, catching up goes before mending */
+        if (j->hide) __atomic_store_n(&j->hide->hurry, (int)(v & 0xffffu) - r > 4, __ATOMIC_RELAXED);
         const size_t at = (size_t)r * rc;
         size_t nc = rc;
         if ((int)(v & 0xffffu) <= r) {                      /* ended short of this row */
@@ -234,16 +241,16 @@ static inline void pic_job_rows(pic_job_t *j, int helper) {
             if (j->row_done && !j->have_helper) j->row_done(j->row_ctx, r);
             continue;
         }
-        const int lh = 8 * 1080 / m->h;
+        const int lh = band_lines(m), dw = j->fill;
         ofdm_decode_row_nv12_hide(m, s->cells + at, nc, r, 0, by, buv, BAND_STRIDE, j->hide);
         uint8_t *dy = j->y + (size_t)(r * lh) * (size_t)j->stride, *duv = j->uv + (size_t)(r * lh / 2) * (size_t)j->stride;
         if (lh <= 16 && j->over && j->over(j->over_ctx, NULL, 0, r * lh, lh)) {
-            nv12_upscale_planes(by, BAND_STRIDE, m->w, 8, oy, 1920, 1920, lh, NULL, NULL);
+            nv12_upscale_planes(by, BAND_STRIDE, m->w, 8, oy, 1920, dw, lh, NULL, NULL);
             j->over(j->over_ctx, oy, 1920, r * lh, lh);
-            for (int i = 0; i < lh; i++) memcpy(dy + (size_t)i * (size_t)j->stride, oy + (size_t)i * 1920u, 1920u);
-            nv12_upscale_planes(NULL, BAND_STRIDE, m->w, 8, NULL, j->stride, 1920, lh, buv, duv);
+            for (int i = 0; i < lh; i++) memcpy(dy + (size_t)i * (size_t)j->stride, oy + (size_t)i * 1920u, (size_t)dw);
+            nv12_upscale_planes(NULL, BAND_STRIDE, m->w, 8, NULL, j->stride, dw, lh, buv, duv);
         } else {
-            nv12_upscale(by, buv, BAND_STRIDE, m->w, 8, dy, duv, j->stride, 1920, lh);
+            nv12_upscale(by, buv, BAND_STRIDE, m->w, 8, dy, duv, j->stride, dw, lh);
         }
         if (j->row_done && !j->have_helper) j->row_done(j->row_ctx, r);
     }
@@ -293,7 +300,7 @@ static inline void pic_job_stop(pic_job_t *j) {
 
 /* 1 = the whole picture is in y/uv, 0 = it was given up. Neither thread touches the slot or the buffer afterwards. */
 static inline int pic_job_run(pic_job_t *j, pic_slot_t *s, uint8_t *y, uint8_t *uv, int stride, int fill) {
-    if (fill) nv12_upscale_prepare(s->mode->w, 1920);
+    if (fill) nv12_upscale_prepare(s->mode->w, fill);
     pthread_mutex_lock(&j->mu);
     while (j->busy) pthread_cond_wait(&j->done, &j->mu);     /* woke up late for the last one */
     if (j->hide) ofdm_hide_mode(j->hide, s->mode);

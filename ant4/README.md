@@ -1,0 +1,37 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+# 4-antenna firmware of the DSP engine
+
+`assets/` and `dsp/` are unchanged copies, `hook/` is a changed one, from
+[earlynerd/tinkerglass-mod-open-ofdm](https://github.com/earlynerd/tinkerglass-mod-open-ofdm), branch
+`phase-d/4ant-mrc-preflight`, commit `8d7c166` (AGPL-3.0-or-later; files marked so are MIT). That branch is not finished.
+Only the files that the 4-antenna firmware is built from are here. To see what was changed, compare `hook/` with that commit.
+
+## Changed here
+
+**Weights that follow.** In motion the reflections change all the time, and differently for every carrier. With this change
+the CP corrects the channel of every antenna with each bank of 4 symbols, instead of building the weights anew from time to
+time, and publishes new weights about every third bank.
+
+| File | Change |
+|---|---|
+| `hook/s2/s2_cp_follow.h` | new: the channel at the 112 comb places, its forecast, and weights from it |
+| `hook/cp_ofdm.c` | copies a bank at once, works on it afterwards, publishes into the buffer nobody reads |
+| `hook/ap_ofdm.c` | hands every bank to the CP instead of asking for builds; keeps the pilot reference over a gain step; overruns switch back to the full build |
+| `hook/s2/s2_ofdm_demod.h` | while following: slicing level from the pilots of the symbol itself |
+| `hook/s2/s2_track_guard.h`, `s2_usb_proto.h` | which bits are given up on overruns; the name of the bit |
+| `follow/ap_ofdm.bin`, `follow/cp_ofdm.bin` | built from these sources with the NDK compiler (`--toolchain ndk`) |
+
+The setting **Weights that follow** (off by default) picks `follow/`; otherwise upstream's own two images in `assets/` run, byte for byte. With the images of `follow/`, `--track 15` (the default) follows and `--track 11` is upstream's way. No new registers, nothing in `dsp/` is changed.
+Experimental: simulated, and flown once. Test: `../test/cp_follow_test.c`.
+
+## Keeping it apart
+
+The files are kept apart from `../hook`, `../dsp` and `../assets`, which the 2-antenna firmware is built from, so that each can be
+replaced by itself. `../view` uses `hook/s2/s2_usb_proto.h`, `s2_cp_mrc.h` and
+`s2_l1c_amt_lite.h` from here for both.
+
+`python3 ant4/dsp/build_dsp.py` rebuilds `assets/dsp_*.bin`. `python3 ant4/hook/build_ap_ofdm.py --toolchain ndk` builds the images that belong
+into `follow/`, but writes them to `assets/`: move them and restore upstream's.
+
+The package knows file names only, no directories, so it takes the copies `../assets/ap_ofdm4.bin`, `cp_ofdm4.bin` and
+`dsp_rpc4.bin` (the same as `assets/` here), `ap_ofdm4f.bin` and `cp_ofdm4f.bin` (the same as `follow/`). `dsp_boot.bin` is the same file for both.

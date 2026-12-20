@@ -11,7 +11,11 @@
 #include "cp_offload.h"
 #include "ap_mrc4.h"
 #define CP_OFDM27_NEED_S8
+#define CP_OFDM27_HOT __attribute__((aligned(8)))
 #include "cp_ofdm27.h"
+#ifdef HOOK_PAIR
+#include "ap_pair.h"
+#endif
 
 #define REG32(addr) (*(volatile uint32_t *)(uintptr_t)(addr))
 
@@ -25,7 +29,9 @@
 #define DWT_LAR       0xe0001fb0u
 
 static cp_ofdm27_t g_ofdm27 __attribute__((aligned(32)));
+#ifndef HOOK_PAIR
 static uint32_t   g_cp_tile[304] __attribute__((aligned(32)));
+#endif
 
 /* Clean+invalidate entire 8 KiB L1D (64 sets x 4 ways = 256 ops) */
 static __attribute__((noinline)) CP_OFDM27_OPT_SIZE void cp_dcache_flush_all(void)
@@ -117,6 +123,19 @@ void cp_hook_idle(void)
                         c->out_peak = pk;
                         c->out_rd   = out_rd;
                     }
+#ifdef HOOK_PAIR
+                } else if (op == CP_OP_PAIR55) {
+                    if (c->ring_base && c->dst_addr && c->ring_len > 0u && c->n_out > 0u) {
+                        uint32_t w[5];
+                        for (uint32_t i = 0u; i < 5u; i++) w[i] = c->mrc_w[i];
+                        cp_mpu_r10_set(1);
+                        ap_pair_pack(w, c->mrc_ph, (const uint32_t *)(uintptr_t)c->ring_base, c->ring_len, c->in_rd, c->n_out,
+                                     (uint8_t *)(uintptr_t)c->dst_addr, (uint32_t *)0);
+                        cp_mpu_r10_set(0);
+                        cp_dcache_flush_all();
+                    }
+                }
+#else
                 } else if (op == CP_OP_OFDM27_MRC4_IQ66) {
                     const uint32_t *const ring_base = (const uint32_t *)(uintptr_t)c->ring_base;
                     uint8_t *const dst              = (uint8_t *)(uintptr_t)c->dst_addr;
@@ -139,6 +158,7 @@ void cp_hook_idle(void)
                         c->out_rd   = 0u;
                     }
                 }
+#endif
                 c->last_cycles = REG32(DWT_CYCCNT) - t0;
                 c->cp_heartbeat++;
                 __asm__ volatile("dsb sy" ::: "memory");

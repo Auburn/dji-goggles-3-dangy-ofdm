@@ -5,7 +5,10 @@
 
 #define OFDM_SETTINGS_FILE "open_ofdm.conf"
 
+enum { OFDM_ENGINE_E3T, OFDM_ENGINE_DSP /* 2 antennas */, OFDM_ENGINE_DSP4 /* 4 antennas */ };
+
 typedef struct {
+    int engine;     /* OFDM_ENGINE_*: where the signal is demodulated; read once, at the start */
     int osd;        /* 1 = show Betaflight MSP DisplayPort OSD */
     int hud_side;   /* G3H_SIDE_*: 0=Off, 1=Left, 2=Right, 3=Center */
     int hud_vpos;   /* G3H_VPOS_*: 0=Bottom, 1=Middle, 2=Top */
@@ -13,10 +16,26 @@ typedef struct {
     int diversity;  /* 1 = Quad (4 antennas), 0 = Single (strongest) */
     int aspect;     /* 0 = 16:9 fullscreen (stretched to 1920x1080), 1 = native 1:1 */
     int early;      /* 1 = pictures go to the display while their last rows are still being written */
+    int match;      /* 1 = the panel refreshes at the camera's rate (genlock.h) */
+    int direct;     /* 1 = rows are written into the picture that is on the panel */
+    int lost;       /* 1 = SIGNAL LOST on the last picture after 0.3 s, and only a whole picture ends it */
+    int match_first; /* with match: the panel is set before the pictures are shown and the recorder starts (panel_first.h) */
+    int osd_font;   /* OSD_FONT_* (osd_font.h): 1 = Betaflight's symbols, 2 = its letters too */
+    int warnings;   /* WARNINGS_* (hud_warn.h) */
     int rec_switch; /* 1 = the OSD's "&0".."&9" is the pilot's record switch */
-    int hide;       /* 1 = badly received blocks are shown as in the picture before */
+    int cells;      /* 0 = off, else a recording is also, or only, made as it was received (cells_rec.h) */
+    int hide;       /* 1 = badly received blocks are drawn softer, from this picture alone */
+    int rx;         /* OFDM_RX_* (ofdm_rx.h): 0 = as flown, 1 = v3, 2 = v4 */
+    int dc_frame;   /* 1 = the DC is taken off each radio frame by its own mean (not with the receiver as flown) */
+    int pair;       /* 1 = two sums of the antennas, made one per carrier (ofdm_pair.h); with v4 only */
+    int ant_fast;   /* 1 = with v4: the four antennas' weights anew every radio frame, not every 2nd */
+    int follow;     /* 1 = DSP with 4 antennas: our firmware, whose weights follow (ant4/README.md); 0 = upstream's */
+    int read;       /* 1 = the file was there; else all of this is defaults */
 } ofdm_settings_t;
 
 void ofdm_settings_read(const char *path, ofdm_settings_t *s);
+/* The engine to start: the command line's (OFDM_ENGINE_*, -1: not given) before the settings'; raw_bw: --bw was given,
+ * which only the raw stream of E3T has. */
+int ofdm_engine_pick(int cli, int raw_bw, const ofdm_settings_t *s);
 
 #endif /* OFDM_SETTINGS_H */

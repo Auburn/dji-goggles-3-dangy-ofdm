@@ -1,0 +1,47 @@
+# Settings
+
+Everything new is off by default. "Flown" means a few flights by one pilot with one pair of Goggles 3.
+
+## Reception
+
+| Setting | Default | What it does | Tested |
+|---|---|---|---|
+| **Reception engine** | `E3T` | `E3T` (by yi5): in the goggles' main processor, 4 antennas. `DSP` (by earlynerd): in the radio chip, 2 antennas. `DSP 4 antennas`: the same with all 4, wide band only. Used the next time a channel is opened | `E3T` flown most, both `DSP` a few times |
+| **Weights that follow** | Off | Only `DSP 4 antennas`. The radio chip corrects about every 0.5 ms how it combines the antennas, so that the picture holds in fast motion. Used the next time a channel is opened | One flight indoors, and the bench |
+| **Receiver** | `Flown` | Only `E3T`. `v3`: new gain control and a surer lock. `v4`: also a better channel estimation, and it holds its lock through a fade | `v4` a few flights; `v3` simulated |
+| **DC per radio frame** | On | Only `v3` and `v4`. Removes the receiver's own offset in every radio frame, for weak signals | Gain simulated |
+| **Faster antenna weights** | Off | Only `v4` with 4 antennas. New weights every 0.8 ms instead of 1.6 ms | Simulated |
+| **Combine per carrier** | Off | Only `v4` with 4 antennas, wide band. Finds the best mix of the antennas for every carrier | Simulated, **never run on the radio** |
+| **Antennas** | Quad | All 4 antennas or only the strongest. No effect on the `DSP` engines | Flown |
+| **RF Band** | Auto | `Wide` for 720p60 | Wide flown |
+
+## Picture
+
+| Setting | Default | What it does | Tested |
+|---|---|---|---|
+| **Panel at camera rate** | Off | Runs the panel at 60 Hz in step with the camera instead of 100 Hz: about 6 ms less latency. The panel goes black for a moment when it changes | Bench and a few short flights |
+| **Set the panel first** | Off | Lets a recording wait until the panel is set, as the panel cannot change while a recording runs | Simulated |
+| **Early display** | On | Hands the picture over before its last rows are written | Flown |
+| **Write into the shown picture** | Off | Writes every row straight into the picture on the panel | Bench only, no clear gain |
+| **Picture** | 16:9 | Full screen, 1:1, or the camera's own shape | 16:9 flown |
+| **Soften broken blocks** | Off | Only `E3T`. Draws broken blocks soft instead of as coloured flashes. Wires and branches can vanish in a soft spot | Not tried live |
+| **Signal lost warning** | Off | Writes `SIGNAL LOST` on a picture that stands still | Not tried live |
+| **Warnings** | Off | Weak signal, battery, no recording | Not tried live |
+| **OSD characters** | Letters only | Adds Betaflight's symbols, or uses its whole font | Not tried live |
+
+## Recording and start
+
+| Setting | Default | What it does | Tested |
+|---|---|---|---|
+| **Record by radio switch** | Off | See the [README](../README.md#record-with-a-switch-on-your-radio) | Flown |
+| **Recordings at true speed** | Off | Writes the true frame times into the finished file | Hardly |
+| **Record all 60 pictures** | Off | With *Panel at camera rate* a recording gets only 30 pictures a second, with this all 60 | Not tried live |
+| **Lossless recording** | Off | Writes the received pictures as they are, 620 MB a minute. [`tools/cells.c`](../tools/README.md) makes a video of them | Computer only |
+| **Open at power-on** | Off | Opens the last channel after power-on. Does nothing with the `DSP` engines | Flown with `E3T` |
+| **Open what the scan finds** | Off | Opens the channel when the scan finds a single transmitter | Not tried live |
+
+## Known problems
+
+- **Panel at camera rate** can settle on a moment that is several milliseconds later than it has to be, above all when it was set right after the start. The picture is fine, only the gain in latency is smaller.
+- **With a weak signal** the `DSP` engines lose the picture earlier than `E3T` (simulated). Use `E3T` for distance.
+- **A `DSP` engine that does not start** shows a message and brings the DJI radio back. `E3T` is not tried in its place.

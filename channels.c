@@ -20,6 +20,7 @@
 #include "tg_ui.h"
 #include "tgc.h"
 #include "view/ofdm_channels.h"
+#include "view/scan_pick.h"
 
 #define NUM_CH OFDM_NUM_CH
 
@@ -39,6 +40,7 @@ typedef struct {
     int dbm;
     int hit;        /* 0 = none, 1 = OFDM narrow (17M), 2 = OFDM wide (27M) */
     int scanned;
+    double side;    /* scan_pick.h */
 } ch_row_t;
 
 /* the two band pages, column by column as the goggles show them; a label not in OFDM_CH is below the radio's range */
@@ -68,10 +70,11 @@ static void save_freq(const char *conf_path, const char *label, int freq_mhz) {
     tgc_write_atomic(conf_path, out, strlen(out), 0644);
 }
 
-static void read_mod_cfg(const char *cfg_path, char *band, size_t blen, int *gain, int *osd) {
+static void read_mod_cfg(const char *cfg_path, char *band, size_t blen, int *gain, int *osd, int *open_found) {
     snprintf(band, blen, "auto");
     *gain = 12;
     *osd = 1;
+    *open_found = 0;
     char buf[1024];
     if (!cfg_path || tgc_read(cfg_path, buf, sizeof buf) < 0) return;
     if (strstr(buf, "band=Wide")) snprintf(band, blen, "wide");
@@ -81,6 +84,7 @@ static void read_mod_cfg(const char *cfg_path, char *band, size_t blen, int *gai
     if (gp) *gain = atoi(gp + 5);
     const char *op = strstr(buf, "osd=");
     if (op) *osd = atoi(op + 4);
+    *open_found = strstr(buf, "scan_open=1") != NULL;
 }
 
 /* rows[] in OFDM_CH order; returns how many channels the file had */
@@ -92,10 +96,10 @@ static int load_rows(ch_row_t rows[NUM_CH], const char *scan_path) {
     for (char *p = buf; *p;) {
         char *eol = strchr(p, '\n');
         if (eol) *eol = 0;
-        char lbl[16]; int fq = 0, dbm = -120, hit = 0; double c17 = 0, c27 = 0;
-        if (sscanf(p, "%15s %d %d %lf %lf %d", lbl, &fq, &dbm, &c17, &c27, &hit) >= 3) {
+        char lbl[16]; int fq = 0, dbm = -120, hit = 0; double c17 = 0, c27 = 0, side = SCAN_NO_SIDE;
+        if (sscanf(p, "%15s %d %d %lf %lf %d %lf", lbl, &fq, &dbm, &c17, &c27, &hit, &side) >= 3) {
             int i = ofdm_ch_index(fq);
-            if (i >= 0) { rows[i] = (ch_row_t){ .dbm = dbm, .hit = hit, .scanned = 1 }; got++; }
+            if (i >= 0) { rows[i] = (ch_row_t){ .dbm = dbm, .hit = hit, .scanned = 1, .side = side }; got++; }
         }
         if (!eol) break;
         p = eol + 1;
@@ -121,6 +125,7 @@ typedef struct {
     int col, row;           /* grid cell */
     int saved_freq, gain;
     const char *band;       /* "narrow" / "wide" */
+    int open_found;         /* setting: a single transmitter found is opened */
     int scanning, done, total;
     char status[80];
 } view_t;
@@ -248,8 +253,9 @@ static void grid_to_channel(view_t *v, int ch) {
                 if (ch_of_label(PAGE[p][c][r]) == ch) { v->page = p; v->focus = 1; v->col = c; v->row = r; return; }
 }
 
-/* The scan in a child; its results file grows a line a channel (open_ofdm_view scan writes <out>.tmp as it goes) */
-static void do_scan(tg_ui *ui, view_t *v, ch_row_t rows[NUM_CH], const char *scan_path) {
+/* The scan in a child; its results file grows a line a channel (open_ofdm_view scan writes <out>.tmp as it goes).
+ * Returns the channel to open right away, -1: none. */
+static int do_scan(tg_ui *ui, view_t *v, ch_row_t rows[NUM_CH], const char *scan_path) {
     char tmp[300], gain_s[16];
     snprintf(tmp, sizeof tmp, "%s.tmp", scan_path);
     snprintf(gain_s, sizeof gain_s, "%d", v->gain);
@@ -260,29 +266,43 @@ static void do_scan(tg_ui *ui, view_t *v, ch_row_t rows[NUM_CH], const char *sca
         execl(bin, "open_ofdm_view", "scan", "--gain", gain_s, "--out", scan_path, (char *)NULL);
         _exit(127);
     }
-    if (pid < 0) { snprintf(v->status, sizeof v->status, "Scan failed to start"); return; }
+    if (pid < 0) { snprintf(v->status, sizeof v->status, "Scan failed to start"); return -1; }
     v->scanning = 1; v->done = 0; v->total = NUM_CH;
     for (int i = 0; i < NUM_CH; i++) rows[i] = (ch_row_t){ .dbm = -120 };
-    int st = 0;
+    int st = 0, whole = 0;      /* whole: it ran to its end; if not, the file may be an earlier scan's */
     for (;;) {
         pid_t w = waitpid(pid, &st, WNOHANG);
         v->done = load_rows(rows, tmp);
         snprintf(v->status, sizeof v->status, "Scanning %d / %d", v->done, NUM_CH);
         draw(ui, v, rows);
-        if (w == pid || w < 0) break;
+        if (w == pid || w < 0) { whole = w == pid && WIFEXITED(st) && WEXITSTATUS(st) == 0; break; }
         int k = tg_ui_key(ui, 150);
         if (k == TG_UI_BACK || k == TG_UI_EXIT) { kill(pid, SIGTERM); waitpid(pid, &st, 0); break; }
     }
     v->scanning = 0;
     const int got = load_rows(rows, scan_path);
     v->done = got;
-    int found = 0, best = -1;
-    for (int i = 0; i < NUM_CH; i++)
-        if (rows[i].hit) { found++; if (best < 0 || rows[i].dbm > rows[best].dbm) best = i; }
+    int found = 0, sole = 0;
+    scan_hit_t h[NUM_CH];
+    for (int i = 0; i < NUM_CH; i++) {
+        h[i] = (scan_hit_t){ OFDM_CH[i].freq_mhz, rows[i].dbm, rows[i].hit, rows[i].side };
+        found += rows[i].hit != 0;
+    }
+    const int best = scan_pick(h, NUM_CH, &sole);
     if (!got) snprintf(v->status, sizeof v->status, "Scan stopped");
     else if (!found) snprintf(v->status, sizeof v->status, "Scanning done: no OpenOFDM signal found");
+    else if (sole) snprintf(v->status, sizeof v->status, "Scanning done: one transmitter, on %s", OFDM_CH[best].label);
     else snprintf(v->status, sizeof v->status, "Scanning done: %d OpenOFDM found", found);
     if (best >= 0) grid_to_channel(v, best);
+    if (!whole || !sole || got < NUM_CH || !v->open_found) return -1;
+    for (int left = 30; left > 0; left--) {                 /* 3 s: OK now, any other key not at all */
+        snprintf(v->status, sizeof v->status, "Found %s, opens in %d s. BACK: stay here", OFDM_CH[best].label, (left + 9) / 10);
+        if (left % 10 == 0) draw(ui, v, rows);
+        const int k = tg_ui_key(ui, 100);
+        if (k == TG_UI_OK) break;
+        if (k != TG_UI_NONE) { snprintf(v->status, sizeof v->status, "Scanning done: one transmitter, on %s", OFDM_CH[best].label); return -1; }
+    }
+    return best;
 }
 
 int main(int argc, char **argv) {
@@ -297,10 +317,10 @@ int main(int argc, char **argv) {
         snprintf(scan_path, sizeof scan_path, "/tmp/open_ofdm-scan.txt");
     }
 
-    char band[16]; int gain = 12, osd = 1;
-    read_mod_cfg(cfg_file, band, sizeof band, &gain, &osd);
+    char band[16]; int gain = 12, osd = 1, open_found = 0;
+    read_mod_cfg(cfg_file, band, sizeof band, &gain, &osd, &open_found);
     view_t v = { .saved_freq = conf_path[0] ? read_saved_freq(conf_path) : TG_OPEN_OFDM_DEFAULT_FREQ,
-                 .gain = gain, .band = band, .total = NUM_CH };
+                 .gain = gain, .band = band, .total = NUM_CH, .open_found = open_found };
     ch_row_t rows[NUM_CH];
     v.done = load_rows(rows, scan_path);
     snprintf(v.status, sizeof v.status, v.done ? "Last scan" : "Scan Ready");
@@ -326,7 +346,7 @@ int main(int argc, char **argv) {
             else if (k == TG_UI_DOWN && v.side < 2) v.side++;
             else if (k == TG_UI_BACK) break;
             else if (k == TG_UI_OK || k == TG_UI_RIGHT) {
-                if (v.side == 0) { if (k == TG_UI_OK) do_scan(ui, &v, rows, scan_path); }
+                if (v.side == 0) { if (k == TG_UI_OK) launch = do_scan(ui, &v, rows, scan_path); }
                 else { v.page = v.side - 1; grid_enter(&v); }
             }
             if (v.side > 0) v.page = v.side - 1;      /* the band under the cursor is shown */
@@ -342,8 +362,9 @@ int main(int argc, char **argv) {
     if (ui) tg_ui_close(ui);
 
     if (launch < 0) return 0;
-    if (rows[launch].hit == 1) snprintf(band, sizeof band, "narrow");
-    else if (rows[launch].hit == 2) snprintf(band, sizeof band, "wide");
+    /* Of the scan's guess only "wide" is handed on, and not over the setting: the viewer tests for narrow itself, more
+     * carefully than one short look, and a wrong one here would hold for the whole flight */
+    if (rows[launch].hit == 2 && !strcmp(band, "auto")) snprintf(band, sizeof band, "wide");
     if (conf_path[0]) save_freq(conf_path, OFDM_CH[launch].label, OFDM_CH[launch].freq_mhz);
 
     char freq_s[16], gain_s[16], osd_s[8];

@@ -77,7 +77,10 @@ static struct {
     pthread_mutex_t mu;
     screen_stats_t st;
     beam_t beam;
+    beam_other_t other;                 /* the refresh it may have instead */
+    double given;                       /* the last one that we gave it */
     int lease;
+    volatile int own;                   /* the panel has, or may have, a timing of ours: never leave it so */
 } S = { .mu = PTHREAD_MUTEX_INITIALIZER, .lease = -1 };
 static int g_hal_init = 0;
 
@@ -157,6 +160,8 @@ static void lease_give(void) {
 }
 
 /* ---- the plane ---- */
+/* The panel runs at the other refresh: with ours it has to be put back in the end */
+static void beam_note(int swapped) { if (swapped && S.beam.own > 0.0) S.own = 1; }
 /* Frames come back in order, but the ones the display skipped do not come back at all: when
  * one returns, everything queued before it is free too. */
 static int on_pop(void *inst, int8_t plane, void *fb, void *user) {
@@ -169,7 +174,7 @@ static int on_pop(void *inst, int8_t plane, void *fb, void *user) {
         struct timespec t;
         clock_gettime(CLOCK_MONOTONIC, &t);
         const uint64_t now = (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u;
-        beam_seen(&S.beam, now);
+        beam_note(beam_both(&S.beam, &S.other, now));
         if (S.last && S.last->state == QUEUED) {
             const uint32_t us = (uint32_t)(now - S.last->t_push);
             S.st.flips++; S.st.flip_sum += us;
@@ -233,6 +238,7 @@ static int timing_set(int h, int v) {
     memcpy(w, NTSC, sizeof NTSC);
     w[T_H] = (uint32_t)h; w[T_V] = (uint32_t)v;
     w[T_VSYNC] = (uint32_t)v - 16; w[T_VSYNC_END] = (uint32_t)v - 14;
+    S.own = 1;
     if (H.timing_set(S.disp, w)) return -1;
     S.h = h; S.v = v;
     return 0;
@@ -246,7 +252,32 @@ static int timing_set(int h, int v) {
 #define MODE_PANEL 0u                   /* the panel's default: it reads as 2026 then, 100 Hz */
 static int mode_set(uint32_t mode) { uint32_t w[64] = { mode }; return H.mode_set(S.disp, w); }
 
+/* A crash must not leave the panel in MODE_OWN either (a SIGKILL still does: timing_open() of the next start mends it) */
+static const int CRASH[] = { SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT };
+static struct sigaction g_crash_old[sizeof CRASH / sizeof *CRASH];
+static void on_crash(int sig) {
+    if (S.own && S.disp) {
+        S.own = 0;
+        signal(SIGALRM, SIG_DFL);
+        alarm(2);                       /* DJI's library may hang here: then we are gone all the same */
+        (void)mode_set(MODE_PANEL);
+        (void)H.output(S.disp, 1);
+    }
+    for (size_t i = 0; i < sizeof CRASH / sizeof *CRASH; i++) sigaction(CRASH[i], &g_crash_old[i], NULL);
+    raise(sig);
+}
+static void crash_guard(void) {
+    static int done;
+    if (done) return;
+    done = 1;
+    struct sigaction a;
+    memset(&a, 0, sizeof a);
+    a.sa_handler = on_crash;
+    for (size_t i = 0; i < sizeof CRASH / sizeof *CRASH; i++) sigaction(CRASH[i], &a, &g_crash_old[i]);
+}
+
 static void timing_open(void) {
+    crash_guard();
     uint32_t w[64] = { 0 };
     S.h = S.v = 0;
     S.mode = H.mode_get(S.disp, w) || w[0] == MODE_OWN ? MODE_PANEL : w[0];
@@ -281,6 +312,24 @@ int screen_start(void) {
     for (int i = 0; i < 5 && (r = H.output(S.disp, 1)) != 0; i++) usleep(2000);
     if (r) fprintf(stderr, "screen: the panel does not start again: %d\n", r);
     return r ? -1 : 0;
+}
+
+void screen_rhythm(double own) {
+    pthread_mutex_lock(&S.mu);
+    if (own > 0.0) S.given = own;
+    S.beam = (beam_t){ .own = own };
+    S.other = (beam_other_t){ .b = { .own = own > 0.0 ? 0.0 : S.given } };
+    pthread_mutex_unlock(&S.mu);
+}
+
+int screen_own_rate(void) {
+    if (!S.disp || !S.own) return 0;
+    const int r = mode_set(MODE_PANEL);
+    if (r) return -1;                   /* S.own stays: screen_close() tries again */
+    S.own = 0;
+    S.h = S.v = 0;
+    screen_rhythm(0.0);
+    return 0;
 }
 
 int screen_open(int w, int h, int (*wait)(void)) {
@@ -378,6 +427,26 @@ void screen_rows(screen_buf_t *b, int row0, int row1) {
 
 int screen_vsync(void) { return H.wait_sync(S.disp) ? -1 : 0; }
 
+int screen_is_ours(void) { return S.own; }
+
+int screen_refresh(void) { return S.own && S.beam.own > 0.0 ? (int)(S.beam.own + 0.5) : 10000; }
+
+int screen_tick(void) {
+    uint64_t at[2];
+    const int n = S.given > 0.0 ? 2 : 1;                        /* which refresh it has: two in a row */
+    for (int i = 0; i < n; i++) {
+        if (screen_vsync() < 0) return -1;
+        struct timespec t;
+        clock_gettime(CLOCK_MONOTONIC, &t);
+        at[i] = (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u;
+    }
+    pthread_mutex_lock(&S.mu);
+    beam_seen(&S.beam, at[0]);
+    if (n > 1) beam_note(beam_vote(&S.beam, &S.other, at[1], (double)(at[1] - at[0])));
+    pthread_mutex_unlock(&S.mu);
+    return 0;
+}
+
 void screen_beam(beam_t *b) {
     pthread_mutex_lock(&S.mu);
     *b = S.beam;
@@ -393,7 +462,10 @@ void screen_stats(screen_stats_t *s) {
 
 void screen_close(void) {
     if (S.disp) {
-        if (S.h && mode_set(S.mode)) fprintf(stderr, "screen: the panel keeps our timing\n");
+        if (S.own || S.h) {
+            if (mode_set(S.mode)) fprintf(stderr, "screen: the panel keeps our timing\n");
+            else S.own = 0;
+        }
         if (S.plane >= 0) H.release_plane(S.disp, S.plane);
         H.display_close(S.dev, &S.disp);
     }

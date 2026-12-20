@@ -6,14 +6,14 @@ OpenOFDM 5.8 GHz digital FPV receiver for **DJI Goggles 3** (`fw 01.00.1600`), b
 
 ```text
 OpenOFDM VTX ))) Sparrow2 O4 radio (wideband 33 MHz RX LPF + ChFIR bypass + HW DCOC + HW +500 kHz NCO + HW IQMC)
-                 ├─ [--engine s2: Phase C standalone] ap_ofdm.bin + cp_ofdm.bin (or WIP --l1c-lite l1c_ofdm.bin)
+                 ├─ [Reception engine DSP, --engine s2] ap_ofdm.bin + cp_ofdm.bin (or WIP --l1c-lite l1c_ofdm.bin)
                  │    + clean-room CEVA-XC DSP (dsp_boot.bin, dsp_rpc.bin)
                  │    └─ 2-ant MRC FFT1024 + tracking + EQ + 16-QAM slicing on Sparrow2
                  │         └─ USB 3.0 (1209:5332, 12.27 MB/s, 480 B/sym) ─► open_ofdm_view (framing + OSD + NV12 IDCT) ─► VIDEO0
-                 └─ [Default: --engine hook] radio_hook.bin + cp_hook.bin (IQ66/IQ44 raw stream ─► host OFDM)
+                 └─ [Reception engine E3T (default), --engine hook] radio_hook.bin + cp_hook.bin (IQ66/IQ44 raw stream ─► host OFDM)
 ```
 
-Status: **alpha / WIP**. Live `720p60` from real transmitters works on physical Goggles 3 through the raw-IQ hook (`--engine hook --bw 27`, what `auto` takes). The other modes were only tested against `fpvDROID`'s synthetic transmitter. Phase C (`--engine s2`) does not give a picture yet: AP and DSP take about 4.2 ms for a chunk that lasts 1.25 ms.
+Status: **alpha / WIP**. Live `720p60` from real transmitters works on physical Goggles 3 with all three engines: `E3T` (`--engine hook`, the default), `DSP` (`--engine s2`) and `DSP 4 antennas` (`--engine s2-4ant`, from an unfinished upstream branch). Both DSP engines have flown only a few times. The other video modes were only tested against `fpvDROID`'s synthetic transmitter.
 
 ## Architecture & How Reception Works
 
@@ -31,18 +31,27 @@ Based on `Auburn/fpvDROID` and `gilankpam/kepyur`:
 
 #### Phase C On-Chip Standalone Receiver (`--engine s2`)
 
-Not fast enough for a live picture yet, so `auto` does not take it.
+Chosen with the setting **Reception engine: DSP** or `--engine s2`. From upstream commit `3edb1b3`; tracking and restart rules there were ported from lukdmine's Sparrow2 DSP work. Everything from the picture's cells on (display, OSD, recording switch) is shared with the other engine. **Scan Now** always uses the raw-IQ hook. The signal level it shows is not on the scale of the other engine.
 
 When `ap_ofdm.bin`, `cp_ofdm.bin` (or `l1c_ofdm.bin` with `--l1c-lite`), `dsp_boot.bin`, and `dsp_rpc.bin` are present, `open_ofdm_view` moves the entire OFDM front-end, pilot tracking, and 2-antenna MRC demodulation onto Sparrow2 — leaving the Goggles 3 Cortex-A55 host doing only lightweight frame assembly, Viterbi OSD, and NV12 IDCT:
 
 - **Standalone bare-metal AP + CP firmware** (`hook/ap_ofdm.c`, `hook/cp_ofdm.c`, `hook/s2/*.h`): replaces stock `ap.img`, `cp.img`, and `dsp.img` in volatile RAM (strictly receive-only, zero flash writes, stock O4 cleanly restored on exit). Configures the wideband 33 MHz RX analog LPF, RXDFE Channel FIR bypass, hardware DCOC/IQMC, lock-free atomic `+500 kHz` RXDFE NCO, native 27.000 MS/s RXDFE rate, and Band 4 expansion (`5470.5–5969.5 MHz`).
 - **2-bank overlapped AP + CEVA-XC DSP demodulator** (`hook/s2/s2_ofdm_demod.h`): runs fused 2-antenna `OP_OFDM_FFT1024_2ANT`, subcarrier gather, 16-wide Q15 MRC combining (`OP_OFDM_MRC_COMBINE`), and linear phase-slope derotation + 16-QAM slicing (`OP_OFDM_ROT_SLICE`) directly on Sparrow2's CEVA-XC DSP while AP concurrently executes pilot tracking, autonomous AGC/CP/NCO (`hook/s2/s2_auto_fe.h`), and incremental MRC weight updates.
-- **Zero-copy USB 3.0 SuperSpeed streaming** (`hook/s2/s2_dwc3.h`, `view/s2_radio.c`, `1209:5332`): streams compact `480 B/symbol` `struct s2_ofdm_sym_pkt` chunks (`15,360 B` = 32 symbols = `12.27 MB/s @ 27 MS/s`) directly into `ofdm_frontend_push_s2_pkt()` → `ofdm_decode_frame_nv12()` → `VIDEO0`.
+- **Zero-copy USB 3.0 SuperSpeed streaming** (`hook/s2/s2_dwc3.h`, `view/s2_radio.c`, `1209:5332`): streams compact `480 B/symbol` `struct s2_ofdm_sym_pkt` chunks (`15,360 B` = 32 symbols = `12.27 MB/s @ 27 MS/s`) directly into `ofdm_dsp_push()` (`view/ofdm_rx_dsp.c`) → `ofdm_decode_frame_nv12()` → `VIDEO0`.
 - **WIP standalone L1C AMT Lite (`--l1c-lite`, `hook/l1c_ofdm.c`, `hook/l1c/*`):** opt-in clean-room Band 4 receive-only AFE/PLL/RFIC/RXDFE driver replacing stock `l1c.img` + `cp.img` entirely (5.8 GHz FEM RX LNA sequencer, Bank 2/9 shared RX bias with TX strictly disabled, 33 MHz analog LPF `cap=0x74`, 44-step Band 4 gain table, exact 27.000 MS/s RXDFE ring). Stock `l1c.img` + `cp_ofdm.bin` remains the default while live OpenOFDM VTX testing is completed.
 
-#### Raw-IQ Hook (`--engine hook`, what `auto` takes)
+#### The same with 4 antennas (`--engine s2-4ant`)
 
-`--engine auto`, `--engine hook` or any explicit `--bw 20|27|27cp|30` takes the original `radio_hook.bin` + `cp_hook.bin` raw-IQ streaming path with OFDM demodulation on the Cortex-A55 host:
+Chosen with the setting **Reception engine: DSP 4 antennas**. Its firmware is in [`ant4/`](../ant4/README.md), apart from the 2-antenna one: upstream's branch with one change, weights that follow a moving aircraft. It is off unless the setting **Weights that follow** is on (experimental, flown once so far); otherwise upstream's own images run. Nothing of DJI's firmware runs on the radio chip then: the L1C processor runs upstream's own `l1c_ofdm.c` (4 antennas, 8 bits), the DSP combines all 4 for each carrier, and the CP works out the weights. Wide band only. All of it is loaded into RAM; a reset brings the O4 radio back.
+
+Changed for both DSP engines in this version, on the host's side:
+
+- **Fresher weights:** `S2_DEMOD_TRACK_REFRESH` level 1 (`track=13`) with 2 antennas, so a weight is made from 8 symbols instead of 32 and twice as often. `--track 12` is upstream's default. With 4 antennas 15 is the default, as upstream since 8d7c166. The firmware goes back to level 0 by itself if it does not keep up.
+- **Weak pictures are shown:** a picture was thrown away when more than half of its symbols were worse than -18 dB; now -13 dB. Noise is still told apart.
+
+#### Raw-IQ Hook (engine `E3T`, `--engine hook`, the default)
+
+The setting **Reception engine: E3T**, `--engine hook` or, without `--engine`, any explicit `--bw 20|27|27cp|30` takes the original `radio_hook.bin` + `cp_hook.bin` raw-IQ streaming path with OFDM demodulation on the Cortex-A55 host:
 
 - **Wideband (`720p60`, `540p90`, `1080p30`):** `hook/hook.c` dynamically unlocks the strictly RX-only wideband path in L1C ITCM (`fw 01.00.1600`, signature-verified with `rc_cal` bounds checks and restored to stock on exit):
   - **Door 1 (RFIC analog baseband LPF):** widens RX-only `bw=5` multiplier (`0x0002127f` → `0x00014000`, `fc ≈ ±16.5 MHz`, ~33 MHz passband, `-0.87 dB` at `±11.72 MHz`).
@@ -53,10 +62,19 @@ When `ap_ofdm.bin`, `cp_ofdm.bin` (or `l1c_ofdm.bin` with `--l1c-lite`), `dsp_bo
 
 ### 3. Clean-Room CEVA-XC DSP Toolchain (`dsp/`)
 
-`dsp/` contains a 100% clean-room Python CEVA-XC macro-assembler (`ceva_asm.py`), strict-timing scalar+vector simulator (`ceva_sim.py`), and kernel builder (`build_dsp.py`) that reproducibly generates `assets/dsp_boot.bin` (`576 B`) and `assets/dsp_rpc.bin` (`47,104 B`) with zero proprietary firmware inputs:
+`dsp/` contains a 100% clean-room Python CEVA-XC macro-assembler (`ceva_asm.py`), strict-timing scalar+vector simulator (`ceva_sim.py`), and kernel builder (`build_dsp.py`) that reproducibly generates `assets/dsp_boot.bin` (`576 B`) and `assets/dsp_rpc.bin` (`50,976 B`) with zero proprietary firmware inputs:
 
 - **25 persistent DMEM-mailbox RPC opcodes** (`hook/dsp_offload.h`): 16-wide SIMD Radix-4 FFT `64..2048` (`fft1024`: `8.34 µs`, `78.8 dB` tone SFDR, `61.2 dB` OFDM SQNR on Goggles 3 silicon), `IFFT1024`, 128-bit hardware `DDMA_IN`/`DDMA_OUT`, `CMUL_CONJ`, `CP_PROD`, `POWER`, `VAVG`, `CONJ`, `VSHL3_16`, `VADD16`, `DEINT_W0`/`2ANT`, plus Phase C OpenOFDM kernels (`OFDM_GATHER`, `OFDM_MRC_COMBINE`, `OFDM_ROT_SLICE`, `EXEC_BATCH`, `OFDM_FFT1024_2ANT`, and phase-continuous 2-antenna Q15 complex NCO `OFDM_NCO_MIX_2ANT` at `~1.37 µs/sym` with 0° ANT2–ANT3 skew).
 - **L1C-safe quiet SHARERAM staging:** stages bootstrap at `0x73340000` and container at `0x73350000` (inside the quiet window `0x732f0000..0x733bffff`, disjoint from L1C's `0x73200000..0x732effff` RXDMA). Once booted (`~400 µs`), the DSP runs entirely from internal PMEM/DMEM (`0x72000000`) and never reads SHARERAM staging again.
+
+## Using It
+
+1. **Choose your band mode:** In mod settings, **RF Band** defaults to **Auto** (detects Wide `720p60`/`540p90`/`1080p30` at 27 MS/s vs Narrow `540p60` at 17 MS/s), or can be locked to **Wide** or **Narrow**.
+2. **Open the channel picker:** Go to **Apps → OpenOFDM** (or the experimental **OPENOFDM** row in **Select Aircraft**). The picker shows a sidebar with **Scan Now**, **Raceband**, and **Lowband**, and the channel grid (`R1–R4 | R5–R8 | E1 F1 F2 F4`, or `L1–L4 | L5–L8`) with signal bars and detected narrow/wide status marks. `L1–L3` are below Sparrow2's 5470 MHz lower bound and appear dimmed.
+3. **Controls & HUD:**
+   - **UP / DOWN** steps channels live; **BACK** exits and restores the stock O4 radio.
+   - Before video locks, the status screen displays acquisition progress (**RF → SYNC → LOCK → VIDEO**), signal level, and diagnostic hints.
+   - Over video: flight controller **MSP DisplayPort OSD** (alphanumeric characters and basic punctuation; custom Betaflight glyph icons are not yet drawn) plus a configurable reception HUD strip (active antenna, channel, signal level, mode, link bars, and goggles battery).
 
 ## Troubleshooting & Logs
 
@@ -66,12 +84,16 @@ When `ap_ofdm.bin`, `cp_ofdm.bin` (or `l1c_ofdm.bin` with `--l1c-lite`), `dsp_bo
 
 | Field | Meaning | Look for |
 |---|---|---|
+| `rt` | Symbols that arrived of those sent in that time | ~100 %; lower = the radio chip does not keep up |
 | `chunks/2s` | 32-symbol demodulated chunks received in 2 s | ~1600 at 27 MS/s (~1000 at 17 MS/s); `0` = USB stream stalled |
+| `lost`, `skips`, `resets` | Symbols missing between packets, symbols skipped to catch up, restarts of the demodulator | `0` with a steady signal; each retune and loss of signal resets it |
+| `revived` | Restarts of the radio after its stream stopped | `0` |
+| `pic/2s`, `late` | Pictures shown in 2 s; of those, with a row drawn after the panel read it | ~120 at 60 fps; `0` |
 | `rdrop` | Host USB ring drops | Should stay `0` |
 | `locked`, `mode` | Demod lock state and detected OpenOFDM mode | `locked=1`, e.g. `720p60`, `540p90`, `540p60` |
 | `frames`, `shown` | Frames decoded vs displayed on `VIDEO0` | `shown` close to `frames`; `rep` counts skipped slots if picture decode lags |
 | `drop`, `evm` | Dropped frames and error vector magnitude | `evm` below `-14 dB` is clean; `-10 dB` is blocky |
-| `ap_ovr`, `ap_avg` (on stop) | Sparrow2 AP/DSP timing summary | `ap_ovr=0`; `ap_avg` well under symbol budget (`39.1 µs` @ 27 MS/s) |
+| `ap_ovr`, `ap_avg` (on stop) | Sparrow2 AP/DSP timing summary | `ap_ovr=0`; `ap_avg` under the time a chunk lasts (`1252 µs` @ 27 MS/s) |
 
 ### Raw-IQ Hook (default)
 
@@ -91,6 +113,8 @@ When `ap_ofdm.bin`, `cp_ofdm.bin` (or `l1c_ofdm.bin` with `--l1c-lite`), `dsp_bo
 ## Build, CLI & Testing
 
 ### Build and RAM-install with Tinkerglass
+
+The steps from nothing to the goggles are in [INSTALL.md](../INSTALL.md), with how to make the file of a release.
 
 ```sh
 # Build the tinkerglass bundle with open_ofdm (aarch64 binaries + Cortex-M7 firmware images)
@@ -156,7 +180,9 @@ for f in tables fft; do c++ -std=c++20 -O2 -w -c -I"$FP/dsp/hdz" "$FP/dsp/hdz/$f
 c++ -std=c++20 -O2 -w -Iview -I"$FP/tools" -I"$FP/dsp" -I"$FP" -I"$FP/dsp/hdz" test/test_ofdm_e2e.cpp /tmp/ofdm/*.o -o /tmp/ofdm/e2e && /tmp/ofdm/e2e
 ```
 
-One case is known to fail in this version, so the run ends with `RESULT: FAIL`: `Sparrow2 CP 27.0M IQ66 720p60 -500kHz+bw5` (`bar_ok=9/13`, one colour bar is off by 8 steps where 6 are allowed). Whether it also fails in the original was not checked.
+This runs the receiver `v4`. For `Flown` or `v3`, add `"-DRX_NAME(x)=ofdm_flown_##x" -include view/ofdm_rx_names.h` (or `ofdm_v3_##x`) to the last `c++`. All three end with `RESULT: ALL PASS`.
+
+The rules that need no radio have small tests of their own in `test/` (`agc`, `band_memo`, `engine_select`, `cp_follow`, `genlock`, `panel_first`, `rx_select`, `pair`, `mrc4`, `mend`, `record`, `record_stop`, `record_cells`, `cells`, `rec_times`, `movtime`, `hud_warn`, `osd_font`, `osd_text`, `scan_pick`, `one_view`, `revive`, `s2_stop`); the first lines of most say how to build them. `genlock_test.c` simulates the way from the air to the panel.
 
 ### Offline Capture & Replay
 
@@ -170,6 +196,10 @@ OFDM_DUMP=/tmp/r.bin open_ofdm_view --engine hook -f 5658 --band narrow --gain 0
 open_ofdm_view --replay /tmp/r.bin --band narrow
 open_ofdm_view --replay recording.cs16 --rate 40000000 --band narrow --ppm frame0.ppm
 ```
+
+### Tools for recordings
+
+[`tools/`](../tools/README.md) has four programs for the computer: `dvrfix.py` brings a recording back to a steady 60 fps, `sidebyside.py` puts two recordings of the same flight next to each other, and `latency.py` and `latency_spill.py` measure the latency from a phone's slow-motion clip.
 
 ## OPENOFDM in Select Aircraft
 

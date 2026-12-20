@@ -5,7 +5,7 @@
   "name": "OpenOFDM",
   "version": "0.1.0",
   "summary": "OpenOFDM 5.8 GHz digital FPV receiver using the goggles' own Sparrow2 radio.",
-  "description": "Receives and decodes 5.8 GHz OFDM digital FPV video directly on DJI Goggles 3 using the onboard Sparrow2 O4 radio (no external receiver module), with on-chip Sparrow2 Phase C demodulation (AP + CEVA-XC DSP) and a legacy raw-IQ hook fallback. Based on fpvDROID/kepyur's OFDM decoder and OpenDJI/tinkerglass's Sparrow2 receive hook. Alpha: Goggles 3 with firmware 01.00.1600 only.",
+  "description": "Receives and decodes 5.8 GHz OFDM digital FPV video directly on DJI Goggles 3 using the onboard Sparrow2 O4 radio (no external receiver module), demodulating either raw samples on the goggles' main processor (E3T, the default) or on the radio chip itself (DSP, experimental: AP + CEVA-XC DSP). Based on fpvDROID/kepyur's OFDM decoder and OpenDJI/tinkerglass's Sparrow2 receive hook. Alpha: Goggles 3 with firmware 01.00.1600 only.",
   "authors": [{ "name": "0x796935" }],
   "license": "AGPL-3.0-or-later",
   "links": {
@@ -16,7 +16,7 @@
   "default": false,
   "maturity": "alpha",
   "capabilities": [
-    "restarts the goggles' O4 radio with a receive-only Cortex-M7 hook in RAM while OpenOFDM is active, and restores DJI's stock firmware on exit",
+    "restarts the goggles' O4 radio in RAM with a receive-only Cortex-M7 hook (E3T engine) or a receive-only standalone demodulator (DSP engine) while OpenOFDM is active, and restores DJI's stock firmware on exit",
     "streams demodulated OFDM symbol packets (Phase C on-chip AP + CEVA-XC DSP) or 27.00 MS/s IQ66 / 20.48 MS/s IQ44 samples over USB and decodes OFDM digital FPV video in real time",
     "supports quad-antenna OFDM switched diversity (monitors all 4 receivers on Sparrow2 with hysteresis)",
     "decodes OpenOFDM 720p60, 540p60, 540p90, and 1080p30 video with live MSP DisplayPort OSD",
@@ -28,9 +28,9 @@
     "adds an OPENOFDM row to the stock Select Aircraft menu, which opens the channel list",
     "adds an OpenOFDM channel selector to the tinkerglass console's Apps and a status row on Home"
   ],
-  "assets": ["assets/icon.rgba", "assets/dsp_boot.bin", "assets/dsp_rpc.bin"],
+  "assets": ["assets/icon.rgba", "assets/dsp_boot.bin", "assets/dsp_rpc.bin", "assets/ap_ofdm.bin", "assets/ap_ofdm4.bin", "assets/cp_ofdm4.bin", "assets/dsp_rpc4.bin", "assets/ap_ofdm4f.bin", "assets/cp_ofdm4f.bin"],
   "build": {
-    "preload": { "src": ["entry.c", "clip_poll.c", "stock_ui.c", "aircraft.c", "record.c"] },
+    "preload": { "src": ["entry.c", "clip_poll.c", "stock_ui.c", "aircraft.c", "record.c", "rec_times.c", "movtime.c"] },
     "bins": {
       "channels": { "src": ["channels.c"], "use": ["ui"] },
       "open_ofdm_view": {
@@ -42,12 +42,62 @@
     "images": {
       "radio_hook.bin": { "src": "hook/hook.c", "ld": "hook/hook.ld", "max": 24576 },
       "cp_hook.bin": { "src": "hook/cp_hook.c", "ld": "hook/cp_hook.ld", "max": 6912 },
-      "ap_ofdm.bin": { "src": "hook/ap_ofdm.c", "ld": "hook/ap_ofdm.ld", "max": 163840 },
+      "radio_hook_pair.bin": { "src": "hook/hook_pair.c", "ld": "hook/hook.ld", "max": 24576 },
+      "cp_hook_pair.bin": { "src": "hook/cp_hook_pair.c", "ld": "hook/cp_hook.ld", "max": 6912 },
       "cp_ofdm.bin": { "src": "hook/cp_ofdm.c", "ld": "hook/cp_ofdm.ld", "max": 32768 },
-      "l1c_ofdm.bin": { "src": "hook/l1c_ofdm.c", "ld": "hook/l1c_ofdm.ld", "max": 65536 }
+      "l1c_ofdm.bin": { "src": "hook/l1c_ofdm.c", "ld": "hook/l1c_ofdm.ld", "max": 65536 },
+      "l1c_ofdm4.bin": { "src": "ant4/hook/l1c_ofdm.c", "ld": "ant4/hook/l1c_ofdm.ld", "max": 65536 }
     }
   },
   "config": {
+    "engine": {
+      "type": "enum",
+      "label": "Reception engine",
+      "default": "E3T",
+      "options": ["E3T", "DSP", "DSP 4 antennas"],
+      "live": true,
+      "help": "Where the signal is demodulated. E3T, by yi5: in the goggles' main processor, from raw samples of 4 antennas; the default. DSP, by earlynerd: in the radio chip itself, with 2 antennas. DSP 4 antennas: the same with all 4, wide band only. Both DSP engines are experimental and have flown here only a few times. Takes effect the next time a channel is opened: leave with BACK and open it again. If a DSP engine does not start, a message says so; nothing else is tried in its place. Receiver, DC per radio frame and Soften broken blocks work with E3T only; with DSP, RF Band Auto means Wide, and Open at power-on does nothing."
+    },
+    "rx": {
+      "type": "enum",
+      "label": "Receiver",
+      "default": "Flown",
+      "options": [
+        "Flown",
+        "v3",
+        "v4"
+      ],
+      "live": true,
+      "help": "Flown is the receiver with the most flights, the one of the first version. v3 has a new gain control, a surer lock and picture starts found deeper in noise. v4 also has a better channel estimation and holds its lock through a fade. v4 has flown only a few times, v3 not yet. A change tunes anew: the picture is gone for a second or two, so change it on the ground."
+    },
+    "follow": {
+      "type": "bool",
+      "label": "Weights that follow (DSP 4 antennas)",
+      "default": false,
+      "live": true,
+      "help": "Experimental, flown once. Only with DSP 4 antennas: the radio chip keeps correcting how it combines the antennas, meant for fast motion. Loads a changed version of the firmware into the radio's RAM; off: the original one, unchanged. Takes effect the next time a channel is opened: leave with BACK and open it again."
+    },
+    "dc_frame": {
+      "type": "bool",
+      "label": "DC per radio frame",
+      "default": true,
+      "live": true,
+      "help": "With v3 and v4: takes the receiver's own offset off every radio frame instead of following it slowly. Meant for weak signals. Flown never does it. A change tunes anew, as with Receiver."
+    },
+    "pair": {
+      "type": "bool",
+      "label": "Combine per carrier",
+      "default": false,
+      "live": true,
+      "help": "Experimental, only simulated, never run on the radio. With v4, Quad and the wide band: the radio sends two sums of the four antennas instead of one and the best mix is found for every carrier, which should help behind trees and walls. Takes twice the USB data and more of the processor. The radio is loaded anew at a change, about 8 seconds without a picture: never in flight."
+    },
+    "ant_fast": {
+      "type": "bool",
+      "label": "Faster antenna weights",
+      "default": false,
+      "live": true,
+      "help": "Only with v4 and all four antennas: the radio weighs the antennas anew every 0.8 ms instead of every 1.6 ms. Meant for fast flying behind obstacles. Simulated only, not flown yet. A change tunes anew, as with Receiver."
+    },
     "at_start": {
       "type": "bool",
       "label": "Open at power-on",
@@ -67,9 +117,9 @@
       "type": "enum",
       "label": "Picture",
       "default": "16:9 Fullscreen",
-      "options": ["16:9 Fullscreen", "Native (1:1)"],
+      "options": ["16:9 Fullscreen", "Native (1:1)", "Camera shape"],
       "live": true,
-      "help": "16:9 Fullscreen stretches the picture over the whole panel, as the goggles these transmitters are made for show a 16:9 camera (720p60 arrives squeezed to 960x720). Native shows it pixel for pixel in the middle."
+      "help": "16:9 Fullscreen stretches the picture over the whole panel, as the goggles these transmitters are made for show a 16:9 camera (720p60 arrives squeezed to 960x720). Native shows it pixel for pixel in the middle. Camera shape is as high as Fullscreen, but 4:3 with black sides for a 4:3 camera (as the transmitter reports it) and for the 540 modes."
     },
     "early": {
       "type": "bool",
@@ -78,12 +128,40 @@
       "live": true,
       "help": "Hands a picture to the display while its last rows are still being written, timed to be ahead of the panel: up to one refresh (10 ms) less latency. Turn it off if the bottom of the picture tears."
     },
-    "hide": {
+    "match": {
       "type": "bool",
-      "label": "Hide broken blocks",
+      "label": "Panel at camera rate",
       "default": false,
       "live": true,
-      "help": "Shows a block of the picture that was received badly as it was in the picture before, for up to a tenth of a second, instead of a coloured flash. Costs more computing time than 720p60 leaves: the picture can stutter."
+      "help": "Experimental. The panel is set to the camera's 60 Hz, in step with it: less latency and even motion. The picture goes black for a moment then: after 20 seconds of clear picture the first time, about 2 seconds after the picture once the camera's rate is known, and once more about 4 seconds after a new battery. Never in flight if Betaflight's OSD element Disarmed is on the screen: the panel is then set only while it says DISARMED. Needs Early display and a stretched Picture; for 720p60, 1080p30 and 540p60, the last two only simulated. DJI's recorder gets only 30 pictures a second meanwhile, or all 60 with Record all 60 pictures."
+    },
+    "match_first": {
+      "type": "bool",
+      "label": "Set the panel first",
+      "default": false,
+      "live": true,
+      "help": "Not flown yet. For Panel at camera rate, which has no effect while DJI's recorder runs. A recording asked for while the panel is about to be set starts right after it, 6 seconds later at the latest (the link bar says WAIT). While the OSD says DISARMED, the first 2 or 3 seconds of a known camera are kept back, so that the picture does not go black once it is there, and a recording that runs already is interrupted once for about a second and goes on in a new file. In flight nothing of this happens: the panel stays at 100 Hz and the recording goes on."
+    },
+    "direct": {
+      "type": "bool",
+      "label": "Write into the shown picture",
+      "default": false,
+      "live": true,
+      "help": "Experimental, bench-tested only. Every row goes into the picture that is on the panel as soon as it is decoded. Meant to lower the latency, which was not measured for this alone. At the panel's own 100 Hz fast motion then shows a moving tear line; with Panel at camera rate it does not. Needs Early display and 16:9 Fullscreen."
+    },
+    "lost": {
+      "type": "bool",
+      "label": "Signal lost warning",
+      "default": false,
+      "live": true,
+      "help": "Not flown yet. Writes SIGNAL LOST on the last picture when nothing new came for 0.3 seconds, as a picture that stands still can pass for a live one. Afterwards the first picture is shown only once it is whole: with a very weak signal that can take longer than without this setting."
+    },
+    "hide": {
+      "type": "bool",
+      "label": "Soften broken blocks",
+      "default": false,
+      "live": true,
+      "help": "Draws a block of the picture that was received badly soft and in the colour around it, instead of as a coloured flash. Receiver v4 first tries to repair it. Nothing old is shown, but thin things such as wires and branches can vanish in a soft spot: the link is bad there."
     },
     "rec_switch": {
       "type": "bool",
@@ -92,6 +170,28 @@
       "live": true,
       "help": "Starts and stops the goggles' recorder by the sign &0 .. &9 in the flight controller's OSD (Betaflight: AUX value). The sign comes with the picture: leave it off when you watch other pilots."
     },
+    "rec_all": {
+      "type": "bool",
+      "label": "Record all 60 pictures",
+      "default": false,
+      "live": true,
+      "help": "Experimental, not tested on the goggles yet. While the panel runs at the camera's 60 Hz (Panel at camera rate), a recording gets every picture instead of every second one, as DJI does it with an aircraft of 60 fps. Only for a recording begun after the panel has changed its rate. Changes one value in DJI's media service while a recording of ours runs. Nothing changes at the panel's own 100 Hz."
+    },
+    "rec_times": {
+      "type": "bool",
+      "label": "Recordings at true speed",
+      "default": false,
+      "live": true,
+      "help": "Once a recording is over, its file gets frame times that add up to the time it really took: DJI's own make it play too slow. Only the times are written, never the pictures. Off by default: it changes the finished file on the SD card and has hardly been tested."
+    },
+    "cells": {
+      "type": "enum",
+      "label": "Lossless recording",
+      "default": "Off",
+      "options": ["Off", "Both", "Lossless only"],
+      "live": true,
+      "help": "Writes every received picture to the SD card as it came off the air: all 60 a second, at their true times, not encoded again. Both: next to the goggles' own recording. Lossless only: instead of it. The same Record button and switch start it. Needs 620 MB a minute and a fast card; the files (folder OpenOFDM) do not play in the goggles, tools/cells.c turns them into a video on a computer. Not flown yet."
+    },
     "osd": {
       "type": "bool",
       "label": "OpenOFDM OSD",
@@ -99,16 +199,39 @@
       "live": true,
       "help": "Decode and display the flight controller's MSP DisplayPort OSD from the OpenOFDM data link."
     },
+    "osd_font": {
+      "type": "enum",
+      "label": "OSD characters",
+      "default": "Letters only",
+      "options": ["Letters only", "With symbols", "Betaflight font"],
+      "live": true,
+      "help": "With symbols adds Betaflight's own signs to the large letters: battery, link quality, arrows, horizon, cross hairs, units. Betaflight font has its smaller letters as well. Letters only leaves the signs out."
+    },
+    "warnings": {
+      "type": "enum",
+      "label": "Warnings",
+      "default": "Off",
+      "options": ["Off", "Signal and battery", "Recording too"],
+      "live": true,
+      "help": "Signal and battery: WEAK SIGNAL when more than about a tenth of the picture is wrong, and the goggles' battery at 15 %. Recording too: NO REC when the radio's record switch is on, or the quad is armed, and nothing is recorded, and when the SD card is missing or nearly full. Armed is known only if the OSD has Betaflight's element Disarmed."
+    },
+    "scan_open": {
+      "type": "bool",
+      "label": "Open what the scan finds",
+      "default": false,
+      "live": true,
+      "help": "When Scan Now finds a single transmitter, its channel opens after 3 seconds. With a second one about as strong on another channel, the strongest is marked and you choose."
+    },
     "gain": {
       "type": "int",
-      "label": "RF Gain",
+      "label": "RF gain at the start",
       "default": 12,
       "min": 0,
       "max": 35,
       "step": 1,
       "unit": " dB",
       "live": true,
-      "help": "Receiver gain in dB (0 = automatic/low, 12 = typical bench, up to 35 dB for weak signals)."
+      "help": "What the receiver begins with, and what the scan uses. Once a channel is open the gain follows the signal by itself, so there is normally nothing to change here."
     },
     "diversity": {
       "type": "enum",

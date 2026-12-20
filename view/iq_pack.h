@@ -40,6 +40,7 @@
 #define IQP_FMT_IQ44_27M 7u   /* OpenOFDM wideband: bw=5 CP-resampled (30.72 -> 27.00 MS/s) 4+4-bit I/Q */
 #define IQP_FMT_IQ88_27M 8u   /* OpenOFDM wideband: bw=5 CP-resampled (30.72 -> 27.00 MS/s) 8+8-bit I/Q */
 #define IQP_FMT_IQ66_27M 9u   /* OpenOFDM wideband: 27.00 MS/s (native RXDFE or CP-resampled) 6+6-bit packed I/Q */
+#define IQP_FMT_PAIR55   10u  /* OpenOFDM wideband: two sums of the four antennas, 30.72 MS/s, 5+5 bits each: ofdm_pair.h */
 #define IQP_FMT_MASK     0x0fu
 #define IQP_FMT_ANT(f)   (((f) >> 4) & 3u)   /* in a frame header's fmt: which antenna, with ant mask 0x0f */
 #define IQP_FMT_PAUSE    0x80u   /* in a frame header's fmt: `lost` holds a receiver pause */
@@ -103,6 +104,7 @@ struct iqp_frame_hdr {
 #define IQP_F_OFDM30         0x00200000u   /* OpenOFDM 30.72 MS/s direct IQ44 at bw=5 tap=1 (stride=2 words/sample) */
 #define IQP_F_OFDM27_CP      0x00400000u   /* OpenOFDM 27.00 MS/s CP-offloaded polyphase IQ66 at bw=5 */
 #define IQP_F_ANT_SLOW      0x00800000u   /* OFDM 4-antenna switched diversity: long dwell + 3 dB hysteresis */
+#define IQP_F_MRC_FAST      0x01000000u   /* with the four antennas combined: new weights every radio frame, not every 2nd */
 #define IQP_F_WIDE_RF       0x10000000u   /* RX-only wideband unlock at bw=5 (RFIC LPF 33 MHz + RXDFE ChFIR bypass) */
 #define IQP_F_NCO_500K      0x20000000u   /* Hardware RXDFE +500 kHz NCO (centers X.5 MHz LO grid on integer-MHz OpenOFDM) */
 #define IQP_F_OFDM27_HW      0x40000000u   /* Native RXDFE hardware 27.000 MS/s fractional resampler at bw=5 (0% CP load) */
@@ -443,9 +445,17 @@ static inline __attribute__((always_inline)) uint32_t iqp_sat6(int32_t v)
 #endif
 }
 
+/* IQP_FMT_PAIR55: the payload starts with this, then two samples are 5 bytes, from the lowest bit on the first one's Q of
+ * sum a, Q of b, I of a, I of b, 5 bits each, and the second's. A sum is the antennas' samples times
+ * w[sum][antenna][re, im]; only their ratios matter. */
+struct iqp_pair_prelude { int16_t w[2][4][2]; };
+
 static inline uint32_t iqp_payload_bytes(uint32_t fmt, uint32_t n)
 {
     const uint32_t f = fmt & IQP_FMT_MASK;
+#ifndef IQP_NO_PAIR     /* a hook without it: not a byte of its image to spare */
+    if (f == IQP_FMT_PAIR55)   return (n >> 1) * 5u + (uint32_t)sizeof(struct iqp_pair_prelude);
+#endif
     if (f == IQP_FMT_IQ8X4)    return n * 8u;
     if (f == IQP_FMT_PH8X2)    return n * 2u + IQP_PH8X2_PRELUDE;
     if (f == IQP_FMT_IQ88_27M) return n * 2u;
@@ -458,6 +468,9 @@ static inline uint32_t iqp_frame_bytes(uint32_t fmt, uint32_t n)
     const uint32_t f = fmt & IQP_FMT_MASK;
     const uint32_t raw = iqp_payload_bytes(f, n) + (uint32_t)sizeof(struct iqp_frame_hdr);
     if (f == IQP_FMT_IQ66_27M) return (raw + 1023u) & ~1023u;
+#ifndef IQP_NO_PAIR
+    if (f == IQP_FMT_PAIR55)   return (raw + 1023u) & ~1023u;
+#endif
     return raw;
 }
 

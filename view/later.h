@@ -14,13 +14,13 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-enum { LATER_STATUS, LATER_LOG, LATER_READ, LATER_N };
+enum { LATER_STATUS, LATER_LOG, LATER_READ, LATER_RATES, LATER_N };
 
 static struct {
     sem_t sem;
     pthread_t th;
     int running, quit;
-    struct { int full, append; void (*call)(void); char path[300], text[768]; } f[LATER_N];
+    struct { int full, append; void (*call)(void); char path[300], text[1280]; } f[LATER_N];
 } g_later;
 
 #define LATER_APPEND_MAX (2 << 20)

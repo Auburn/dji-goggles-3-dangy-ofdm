@@ -90,7 +90,7 @@ static void on_frame_check(void *vctx, const uint8_t *cells, size_t n_cells, con
         {191,0,191},   {191,0,0},   {0,0,191},   {0,0,0}
     };
     int y = mode->h / 4;
-    int ok = 1;
+    int ok = 1, compared = 0;
     for (int b = 0; b < 8; b++) {
         int x = b * (mode->w / 8) + (mode->w / 16);
         const uint8_t *p = &ctx->rgbx[(size_t(y) * size_t(mode->w) + size_t(x)) * 4u];
@@ -103,6 +103,15 @@ static void on_frame_check(void *vctx, const uint8_t *cells, size_t n_cells, con
                             ctx->frames, b, p[0], p[1], p[2], exp_rgb[b][0], exp_rgb[b][1], exp_rgb[b][2]);
             ok = 0;
         }
+        /* NV12 has one colour for 2x2 pixels, so it can only be compared where RGBX has the same four: in a block broken by
+         * a bit error the colour changes from pixel to pixel */
+        int lo[3] = { 255, 255, 255 }, hi[3] = { 0, 0, 0 };
+        for (int k = 0; k < 4; k++) {
+            const uint8_t *q = &ctx->rgbx[(size_t((y & ~1) + (k >> 1)) * size_t(mode->w) + size_t((x & ~1) + (k & 1))) * 4u];
+            for (int c = 0; c < 3; c++) { lo[c] = std::min(lo[c], int(q[c])); hi[c] = std::max(hi[c], int(q[c])); }
+        }
+        if (hi[0] - lo[0] > 4 || hi[1] - lo[1] > 4 || hi[2] - lo[2] > 4) continue;
+        compared++;
         const double yn = double(ctx->nv12_y[size_t(y) * size_t(stride) + size_t(x)]);
         const double cbn = double(ctx->nv12_uv[size_t(y / 2) * size_t(stride) + size_t(x & ~1)]) - 128.0;
         const double crn = double(ctx->nv12_uv[size_t(y / 2) * size_t(stride) + size_t(x & ~1) + 1]) - 128.0;
@@ -116,6 +125,7 @@ static void on_frame_check(void *vctx, const uint8_t *cells, size_t n_cells, con
             ctx->row_mismatches++;
         }
     }
+    if (compared < 6) ctx->row_mismatches++;     /* too much of the picture broken to say anything about NV12 */
     if (ok) ctx->bar_checks_ok++;
 }
 
@@ -862,7 +872,7 @@ static int run_cp_s4_continuity_test() {
     return pass ? 0 : 1;
 }
 
-static int run_sparrow2_mrc4_e2e_test(const char *label, bool clip_ant0) {
+static int run_sparrow2_mrc4_e2e_test(const char *label, bool clip_ant0, bool fast) {
     kp::hdztx::Options opt;
     opt.mode = &hdz::k720p60;
     opt.offset_hz = -15500.0;
@@ -927,6 +937,7 @@ static int run_sparrow2_mrc4_e2e_test(const char *label, bool clip_ant0) {
 
     ap_mrc4_t mrc;
     ap_mrc4_reset(&mrc);
+    mrc.fast = fast;
 
     ofdm_frontend_t *fe = ofdm_frontend_create(27000000u, 0.0, 8, OFDM_BAND_WIDE);
     ofdm_resampler_t rs;
@@ -943,7 +954,9 @@ static int run_sparrow2_mrc4_e2e_test(const char *label, bool clip_ant0) {
     uint32_t rd_bytes = 0u, ph = 0u, shift = 99u;
     while (in_cursor < n3072) {
         const uint32_t adv = FR27 + (ph + 31u * FR27) / 225u;
-        ap_mrc4_update(&mrc, ring.data(), RING_BYTES, rd_bytes, adv + 3u);
+        uint32_t w_half[6];
+        if (fast) ap_mrc4_frame(&mrc, ring.data(), RING_BYTES, rd_bytes, adv, in_cursor > RING_SAMPLES, w_half);
+        else      ap_mrc4_update(&mrc, ring.data(), RING_BYTES, rd_bytes, adv + 3u);
         shift = ap_mrc4_pick_shift(&mrc, shift);
 
         const uint32_t n_ap   = ((FR27 * 12u / 25u) & ~63u) + 32u;
@@ -952,7 +965,7 @@ static int run_sparrow2_mrc4_e2e_test(const char *label, bool clip_ant0) {
         const uint32_t ph_cp  = (ph + 31u * n_ap) % 225u;
         const uint32_t rd_cp  = (rd_bytes + adv_ap * 8u) % RING_BYTES;
 
-        (void)cp_ofdm27_mrc4_iq66_tiled(&mrc.wr01, ring.data(), RING_BYTES, rd_bytes, ph, n_ap,
+        (void)cp_ofdm27_mrc4_iq66_tiled(fast ? w_half : &mrc.wr01, ring.data(), RING_BYTES, rd_bytes, ph, n_ap,
                                            shift + 4u, pkt.data(), tile, out_tile);
         (void)cp_ofdm27_mrc4_iq66_tiled(&mrc.wr01, ring.data(), RING_BYTES, rd_cp, ph_cp, n_cp,
                                        shift + 4u, pkt.data() + (n_ap >> 1) * 3u, tile, nullptr);
@@ -1336,8 +1349,10 @@ int main(int argc, char **argv) {
     fail |= run_sparrow2_cp27_packed_test("Sparrow2 CP 27.0M IQ66 720p60 -500kHz+bw5",  hdz::k720p60, OFDM_BAND_WIDE, 0x99, -515500.0, 28.0, true);
     fail |= run_sparrow2_cp27_packed_test("Sparrow2 CP 27.0M IQ66 720p60 Quad Switch",   hdz::k720p60, OFDM_BAND_WIDE, 0x99,  -15500.0,  0.0, true, true);
     fail |= run_cp_s4_continuity_test();
-    fail |= run_sparrow2_mrc4_e2e_test("Sparrow2 MRC4 + CP S4 720p60 Wide", false);
-    fail |= run_sparrow2_mrc4_e2e_test("Sparrow2 MRC4 + CP S4 1-Ant Clip",  true);
+    fail |= run_sparrow2_mrc4_e2e_test("Sparrow2 MRC4 + CP S4 720p60 Wide", false, false);
+    fail |= run_sparrow2_mrc4_e2e_test("Sparrow2 MRC4 + CP S4 1-Ant Clip",  true, false);
+    fail |= run_sparrow2_mrc4_e2e_test("Sparrow2 MRC4 every frame", false, true);
+    fail |= run_sparrow2_mrc4_e2e_test("Sparrow2 MRC4 every frame 1-Ant Clip", true, true);
     /* Sparrow2 native RXDFE 27.000 MS/s + HW +500 kHz NCO -> direct IQ66 (0% CP load) */
     fail |= run_sparrow2_hw27_iq66_test("Sparrow2 HW 27.0M IQ66 720p60 +NCO",   hdz::k720p60, OFDM_BAND_WIDE, 0x99, -15500.0, false);
     fail |= run_sparrow2_hw27_iq66_test("Sparrow2 HW 27.0M IQ66 720p60 Mirror", hdz::k720p60, OFDM_BAND_WIDE, 0x99, -15500.0, true);

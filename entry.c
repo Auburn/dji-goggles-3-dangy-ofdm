@@ -37,9 +37,10 @@ static int view_running(void) {
     return held;
 }
 
-/* The battery the overlay shows; *record: the pilot's switch, -1 not known */
-static int read_hud_battery(int *record) {
+/* The battery the overlay shows; *record: the pilot's switch, -1 not known; *refresh: the panel's, us, 0 not known */
+static int read_hud_battery(int *record, int *refresh) {
     *record = -1;
+    *refresh = 0;
     if (!g_status[0]) return 0;
     int fd = open(g_status, O_RDONLY | O_CLOEXEC);
     if (fd < 0) return 0;
@@ -50,6 +51,8 @@ static int read_hud_battery(int *record) {
     buf[n] = 0;
     const char *p = strstr(buf, "\nrecord=");
     if (p) *record = atoi(p + 8);
+    p = strstr(buf, "\nrefresh=");
+    if (p) *refresh = atoi(p + 9);
     p = strstr(buf, "hud_battery=");
     return p ? atoi(p + 12) : 0;
 }
@@ -80,6 +83,12 @@ static void open_at_power_on(int on) {
     char v[8] = "";
     g_host->cfg_get(NULL, "at_start", v, sizeof v);
     if (v[0] != '1' || on || !first_of_boot()) return;
+    char engine[24] = "";
+    g_host->cfg_get(NULL, "engine", engine, sizeof engine);
+    if (!strncmp(engine, "DSP", 3)) {       /* experimental: switching the goggles off and on must lead to the O4 radio */
+        TG_LOG(g_host, TG_INFO, "power-on: not opened, a DSP engine is set");
+        return;
+    }
     const int r = ofdm_open_last();
     TG_LOG(g_host, r < 0 ? TG_WARN : TG_INFO, "power-on: %s", r > 0 ? "opening the last channel" :
            r == 0 ? "not opened, analog has the radio" : "the launch request cannot be written");
@@ -99,10 +108,10 @@ static void *worker(void *arg) {
     }
     for (;;) {
         const int on = view_running();
-        int sw = -1;
-        const int batt = on ? read_hud_battery(&sw) : 0;
+        int sw = -1, refresh = 0;
+        const int batt = on ? read_hud_battery(&sw, &refresh) : 0;
         ofdm_stock_ui_set(on, batt);
-        ofdm_record_step(on, sw);
+        ofdm_record_step(on, sw, refresh);
         open_at_power_on(on);
         usleep(250 * 1000);
     }
@@ -116,6 +125,7 @@ int tg_mod_init(const tg_host *h) {
     if (h->path(TG_PATH_KIND_RUN, NULL, run, sizeof run) > 0) {
         snprintf(g_lock, sizeof g_lock, "%s/view.lock", run);
         snprintf(g_status, sizeof g_status, "%s/status", run);
+        ofdm_record_files(run);
     }
     char data[200] = "";
     if (h->path(TG_PATH_KIND_DATA, NULL, data, sizeof data) > 0)
@@ -123,10 +133,11 @@ int tg_mod_init(const tg_host *h) {
     ofdm_clip_poll_start(h);
     ofdm_aircraft_start(h);
 
-    char band[32] = "", gain[16] = "";
+    char band[32] = "", gain[16] = "", rx[16] = "";
     h->cfg_get(NULL, "band", band, sizeof band);
     h->cfg_get(NULL, "gain", gain, sizeof gain);
-    TG_LOG(h, TG_INFO, "ready (band=%s, gain=%s dB)", band, gain);
+    h->cfg_get(NULL, "rx", rx, sizeof rx);
+    TG_LOG(h, TG_INFO, "ready (receiver %s, band=%s, gain=%s dB)", rx, band, gain);
 
     pthread_t th;
     pthread_attr_t a;
@@ -141,8 +152,9 @@ int tg_mod_init(const tg_host *h) {
 __attribute__((visibility("default")))
 void tg_mod_changed(int what) {
     if (!g_host || !(what & TG_CHANGED_CONFIG)) return;
-    char band[32] = "", gain[16] = "";
+    char band[32] = "", gain[16] = "", rx[16] = "";
     g_host->cfg_get(NULL, "band", band, sizeof band);
     g_host->cfg_get(NULL, "gain", gain, sizeof gain);
-    TG_LOG(g_host, TG_INFO, "config updated (band=%s, gain=%s dB)", band, gain);
+    g_host->cfg_get(NULL, "rx", rx, sizeof rx);
+    TG_LOG(g_host, TG_INFO, "config updated (receiver %s, band=%s, gain=%s dB)", rx, band, gain);
 }
