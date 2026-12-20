@@ -304,8 +304,12 @@ static void timing_open(void) {
 int screen_timing(int *h, int *v) { *h = S.h; *v = S.v; return S.h ? 0 : -1; }
 
 int screen_stop(int h, int v) {
+    if (h != S.h || v != S.v || !S.own) {
+        if (timing_set(h, v)) return -1;
+        usleep(60000);
+    }
     H.wait_sync(S.disp);
-    return H.output(S.disp, 0) || timing_set(h, v) ? -1 : 0;
+    return H.output(S.disp, 0) ? -1 : 0;
 }
 
 int screen_start(void) {
