@@ -42,6 +42,21 @@ r = fr.row(fr.groups(fr.read_log(old), False)[0], 0)
 assert r[5] == '-18.0' and r[6] == '-' and r[11] == '-', r
 out = subprocess.run([sys.executable, fr.__file__, path, old, '--lines'], capture_output=True, text=True, check=True).stdout
 assert 'DSP4' in out and '2 recordings' in out and '1 runs' in out
+assert 'radio chip' not in out                      # a firmware that does not tell: as before
+RX = ('open_ofdm (s2): rxlog n=%d gain=+8..+14dB steps=1 lna=1 rms=30/28/31/29 share=25/25/25/25%% coh=%d/620 time=1(-2) cfo=-140..+5Hz '
+      'nco=+0Hz age=14/40 cp=%d/210us builds=%d ovr=0 clip=2 follow=1/1 nofollow=0%% guard=0 track=15 restarts=0 skips=0 '
+      'proc=900/900us ap=450us dsp=450us bursts=2 untold=0 longest=28\n')
+BURST = ('open_ofdm (s2): burst t=0.01s len=%s bad=28 lost=0 worst=-5.2dB gain=%s time=%s db=+14>+8 coh=900>900 rms=1/1/1/1>1/1/1/1 '
+         'share=1/1/1/1>1/1/1/1 age=1>2 cfo=+0>+0Hz clip=0>0 lna=+1 ovr=+0 restarts=+0 follow=1>1\n')
+new = write([a[0], RX % (1600, 900, 160, 1000), BURST % ('28', 'yes/1@-2', 'no'), BURST % ('25569+', 'no', 'yes/1@+3(-2)'), a[1],
+             RX % (800, 600, 190, 500)])
+g = fr.groups(fr.read_log(new), False)
+assert fr.row(g[0], 0) == fr.row(fr.groups(fr.read_log(write(a[:2])), False)[0], 0)
+r = dict(zip(fr.RX_HEAD, fr.rx_row(g[0], 0)))
+assert r['gain'] == '+8..+14' and r['steps'] == '2' and r['coh'] == '800' and r['least'] == '620', r
+assert r['cp us'] == '170' and r['cfo'] == '140' and r['bursts'] == '4' and r['told'] == '2' and r['w/ gain'] == '1' and r['w/ time'] == '1', r
+assert 'radio chip' in subprocess.run([sys.executable, fr.__file__, new, '--lines'], capture_output=True, text=True, check=True).stdout
+os.unlink(new)
 os.unlink(path)
 os.unlink(old)
 print('report ok')

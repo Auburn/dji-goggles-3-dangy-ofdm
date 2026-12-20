@@ -40,6 +40,18 @@ needs about a tenth less time than with the other image (instructions counted in
 the other processors do is unchanged, and so is the way back to the full build on overruns. Only simulated, never run on
 the radio. Test: `../test/cp_follow_test.c` with `-DS2_CP_FOLLOW_FAST=1`.
 
+**Extra reception log.** The same as *Weights that follow*, but the AP also tells its state (gain, levels, shares, age of the
+weights, timing, time used) in the packets' spare word, 32 of them a chunk. The receiver works as without it.
+
+| File | Change |
+|---|---|
+| `hook/s2/s2_rxlog.h` | new: the block's layout, for both sides, and the AP's part of it |
+| `hook/ap_ofdm.c` | `S2_RXLOG_*`; without `S2_RXLOG` the image is the same byte for byte |
+| `hook/build_ap_ofdm.py` | target `ap-log` |
+| `follow/ap_ofdm_log.bin` | built with `--toolchain ndk --target ap-log`; runs with either CP image of `follow/` |
+
+Never run on the radio. The viewer's part is `../view/rxlog.h`. Test: `../test/rxlog_test.c`.
+
 ## Keeping it apart
 
 The files are kept apart from `../hook`, `../dsp` and `../assets`, which the 2-antenna firmware is built from, so that each can be
@@ -50,5 +62,5 @@ replaced by itself. `../view` uses `hook/s2/s2_usb_proto.h`, `s2_cp_mrc.h` and
 into `follow/`, but writes them to `assets/`: move them and restore upstream's.
 
 The package knows file names only, no directories, so it takes the copies `../assets/ap_ofdm4.bin`, `cp_ofdm4.bin` and
-`dsp_rpc4.bin` (the same as `assets/` here), `ap_ofdm4f.bin`, `cp_ofdm4f.bin` and `cp_ofdm4g.bin` (the same as `ap_ofdm.bin`,
-`cp_ofdm.bin` and `cp_ofdm_fast.bin` in `follow/`). `dsp_boot.bin` is the same file for both.
+`dsp_rpc4.bin` (the same as `assets/` here), `ap_ofdm4f.bin`, `cp_ofdm4f.bin`, `cp_ofdm4g.bin` and `ap_ofdm4fl.bin` (the same as
+`ap_ofdm.bin`, `cp_ofdm.bin`, `cp_ofdm_fast.bin` and `ap_ofdm_log.bin` in `follow/`). `dsp_boot.bin` is the same file for both.

@@ -437,6 +437,8 @@ struct ofdm_frontend {
     double             evm_sum;                        /* the mean of 4: each is of 40 carriers only */
     int                evm_n;
     int                doubt;                           /* ofdm_dsp_set_doubt */
+    int                verdict;                         /* ofdm_dsp_last */
+    double             verdict_err;
 
     int                seq_on;                          /* 0: as it was (OFDM_SEQ=0 in the environment) */
     int                seq_left, seq_run, seq_not;      /* SEQ_KEEP; SEQ_FILLs in a row up to this symbol */
@@ -677,6 +679,8 @@ void ofdm_dsp_set_doubt(ofdm_frontend_t *fe, int on) {
 
 void ofdm_dsp_count(const ofdm_frontend_t *fe, ofdm_dsp_count_t *out) { *out = fe->count; }
 
+int ofdm_dsp_last(const ofdm_frontend_t *fe, double *err) { *err = fe->verdict_err; return fe->verdict; }
+
 const ofdm_osd_t *ofdm_dsp_osd(const ofdm_frontend_t *fe) {
     return &fe->dl.osd;
 }
@@ -702,6 +706,7 @@ void ofdm_dsp_push(ofdm_frontend_t *fe, uint32_t sym_idx, uint8_t ph, uint8_t fl
                    ofdm_frame_cb_t on_frame, void *ctx) {
     if (!fe || !nib) return;
     uint32_t gap = 0;
+    fe->verdict = -1;
 
     if (flags & 4u) { /* S2_OFDM_SYM_FLAG_LOCK_RESET */
         fe->in_frame     = 0;
@@ -790,6 +795,8 @@ void ofdm_dsp_push(ofdm_frontend_t *fe, uint32_t sym_idx, uint8_t ph, uint8_t fl
         if (fe->seq_left > 0) picture = !(fill || sync);
     }
     const double err = (double)evm_q15 / 32768.0;
+    fe->verdict = !good || (picture && err > (double)BAD_SYM) ? 1 : picture ? 0 : -1;
+    fe->verdict_err = picture ? err : 0.0;
     if (picture) {                                          /* (bad ones too, they are what the picture shows) */
         fe->evm_sum += err;
         if (++fe->evm_n == 4) { ls_evm(&fe->evm_seen, fe->evm_sum / 4.0); fe->evm_sum = 0.0; fe->evm_n = 0; }

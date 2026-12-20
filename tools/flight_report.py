@@ -7,7 +7,8 @@
 A recording goes from "record switch on" to "record switch off" (Record by radio switch); the log has a line every two
 seconds, so its ends are that coarse. Without the switch, or with --all, every run of an engine on a channel is one row.
 --lines prints the two-second lines as well. Logs from before the figures q, bad and odd came in show "-" there; "evm"
-is a single look every two seconds and no measure of a flight. Needs nothing but Python 3.8."""
+is a single look every two seconds and no measure of a flight. With the setting "Extra reception log" a second table
+tells what the radio chip said about itself. Needs nothing but Python 3.8."""
 import argparse
 import math
 import re
@@ -44,6 +45,30 @@ def read_line(line):
     return d
 
 
+def read_rxlog(line):
+    """The radio chip's own figures of two seconds (view/rxlog.h), or None."""
+    m = re.match(r'open_ofdm \(s2\): rxlog n=(\d+) gain=([+-]\d+)\.\.([+-]\d+)dB ', line)
+    if not m:
+        return None
+    d = {'blocks': int(m[1]), 'gain_lo': int(m[2]), 'gain_hi': int(m[3])}
+    for key in ('steps', 'lna', 'time', 'builds', 'ovr', 'nofollow', 'restarts', 'skips', 'bursts', 'untold', 'longest'):
+        d[key] = value(line, key)
+    for key, names in (('coh', ('coh', 'coh_lo')), ('age', ('age', 'age_max')), ('cp', ('cp', 'cp_max')), ('proc', ('proc', 'proc_max')),
+                       ('rms', ('rms0', 'rms1', 'rms2', 'rms3')), ('share', ('sh0', 'sh1', 'sh2', 'sh3'))):
+        m = re.search(r' ' + key + '=' + '/'.join([NUM] * len(names)), line)
+        d.update(zip(names, map(float, m.groups())) if m else dict.fromkeys(names, 0.0))
+    m = re.search(r' cfo=([+-]\d+)\.\.([+-]\d+)Hz', line)
+    d['cfo'] = max(abs(int(m[1])), abs(int(m[2]))) if m else 0
+    m = re.search(r' clip=([0-9a-f]+)', line)
+    d['clip'] = int(m[1], 16) if m else 0
+    return d
+
+
+def read_burst(line):
+    m = re.match(r'open_ofdm \(s2\): burst t=\S+ len=(\d+)\+? bad=(\d+) lost=(\d+) .*? gain=(\S+) time=(\S+) ', line)
+    return m and {'len': int(m[1]), 'lost': int(m[3]), 'gain': m[4].startswith('yes'), 'time': m[5].startswith('yes')}
+
+
 def since(now, was, key):
     """What a counter gained; one that fell has started anew."""
     if now[key] is None:
@@ -62,9 +87,16 @@ def read_log(path):
                 continue
             if re.search(r'open_ofdm(?: \(s2\))?: (engine|stopped|receiver)\b', line):
                 was = None
+            if out and was and line.startswith('open_ofdm (s2): '):     # they follow the status line they belong to
+                x, b = read_rxlog(line), read_burst(line)
+                if x:
+                    out[-1]['rx'] = x
+                if b:
+                    out[-1]['burst'].append(b)
             d = read_line(line)
             if not d:
                 continue
+            d['rx'], d['burst'] = None, []
             fresh = was is None or was['engine'] != d['engine'] or was['freq'] != d['freq'] or d['shown'] < was['shown']
             run += fresh
             if fresh:
@@ -139,6 +171,30 @@ def row(ds, at):
             show(100 * bad / (osd + bad) if osd else None, '%.2f'), show(cut, '%d'), show(kept, '%d'))
 
 
+RX_HEAD = ('radio chip', 'from', 'gain', 'steps', 'lna', 'rms', 'share%', 'coh', 'least', 'time steps', 'cfo', 'age', 'oldest', 'cp us', 'longest us',
+           'ovr', 'clip', 'no follow%', 'bursts', 'longest', 'told', 'w/ gain', 'w/ time')
+
+
+def rx_row(ds, at):
+    xs, bs = [d['rx'] for d in ds if d['rx']], [b for d in ds for b in d['burst']]
+    if not xs:
+        return None
+    n, builds = sum(x['blocks'] for x in xs) or 1, sum(x['builds'] or 0 for x in xs)
+    mean = lambda key: sum(x[key] * x['blocks'] for x in xs) / n
+    most = lambda key: max(x[key] or 0 for x in xs)
+    add = lambda key: '%d' % sum(x[key] or 0 for x in xs)
+    clip = 0
+    for x in xs:
+        clip |= x['clip']
+    return (ds[0]['engine'], '%d' % at, '%+d..%+d' % (min(x['gain_lo'] for x in xs), max(x['gain_hi'] for x in xs)), add('steps'), add('lna'),
+            '/'.join('%.0f' % mean('rms%d' % a) for a in range(4)), '/'.join('%.0f' % mean('sh%d' % a) for a in range(4)),
+            '%.0f' % mean('coh'), '%.0f' % min(x['coh_lo'] for x in xs), add('time'), '%d' % most('cfo'),
+            '%.0f' % mean('age'), '%.0f' % most('age_max'),
+            show(sum(x['cp'] * (x['builds'] or 0) for x in xs) / builds if builds else None, '%.0f'), '%.0f' % most('cp_max'),
+            add('ovr'), '%x' % clip, '%.0f' % mean('nofollow'), add('bursts'), '%.0f' % most('longest'), '%d' % len(bs),
+            '%d' % sum(b['gain'] for b in bs), '%d' % sum(b['time'] for b in bs))
+
+
 def table(rows):
     wide = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
     for r in rows:
@@ -151,11 +207,13 @@ def main():
     p.add_argument('--lines', action='store_true', help='every two-second line as well')
     p.add_argument('--all', action='store_true', help='whole runs, not only the recordings')
     a = p.parse_args()
+    any_rx = False
     for path in a.log:
         lines = read_log(path)
         if not lines:
             print('%s: no status lines' % path)
             continue
+        any_rx = any_rx or any(d['rx'] for d in lines)
         at = {id(d): 2 * i for i, d in enumerate(lines)}
         gs = groups(lines, a.all)
         print('%s: %d %s' % (path, len(gs), 'runs' if a.all or not any(d['rec'] for d in lines) else 'recordings'))
@@ -164,9 +222,18 @@ def main():
             for g in gs:
                 print()
                 table([HEAD] + [row([d], at[id(d)]) for d in g])
+        for each in [gs] + ([[[d] for d in g] for g in gs] if a.lines else []):
+            rows = [r for r in (rx_row(g, at[id(g[0])]) for g in each) if r]
+            if rows:
+                print()
+                table([RX_HEAD] + rows)
     print('\nfrom, s: seconds of log lines. q, p90, worst: symbol error in dB, less is better; >-16%, >-13%: symbols worse than that.\n'
           'odd: blocks with an impossible code, about a fifth of the visibly broken ones. cut: pictures more than a row short,\n'
           'kept: pictures that would have been cut before (both DSP only).')
+    if any_rx:
+        print('radio chip (Extra reception log): gain dB; rms, share per antenna; coh, least: of the cyclic prefix, 1024 is all; age: of the\n'
+              'weights, symbols; cfo: the most, Hz; bursts: 8 bad symbols in a row or more; told: those with a line of their own, w/: of\n'
+              'these, how many had a step of the gain or of the window since shortly before.')
 
 
 if __name__ == '__main__':
