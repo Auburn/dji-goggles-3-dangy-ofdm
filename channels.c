@@ -8,19 +8,25 @@
 #define _GNU_SOURCE
 #endif
 
+#include <errno.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "tg_contract.h"
 #include "tg_open_ofdm_contract.h"
+#include "tg_status.h"
 #include "tg_ui.h"
 #include "tgc.h"
 #include "view/ofdm_channels.h"
 #include "view/scan_pick.h"
+#include "testplan.h"
 
 #define NUM_CH OFDM_NUM_CH
 
@@ -305,8 +311,165 @@ static int do_scan(tg_ui *ui, view_t *v, ch_row_t rows[NUM_CH], const char *scan
     return best;
 }
 
+
+/* ---- the test plan (testplan.h): "Next test" and "Restart tests" on the mod's page ---- */
+#define TP_FILE      "testplan.txt"
+#define TP_POS_FILE  "testplan.pos"
+#define TP_CLOSE_MS  25000              /* a viewer ends within this (DSP: the stock radio is loaded back) */
+
+static const char *tp_mod(void) {
+    const char *m = getenv("TG_MOD_ID");
+    return m && *m ? m : "open_ofdm";
+}
+
+static int tp_check(const char *key, const char *val, void *ctx) {
+    (void)ctx;
+    tgc_cfg_field f;
+    char out[TGC_CFG_VALUE];
+    if (!tgc_cfg_field_get(tp_mod(), key, &f)) return TP_UNKNOWN;
+    return tgc_cfg_normalize(&f, val, out, sizeof out) ? TP_BAD_VALUE : TP_OK;
+}
+
+static void tp_log(const char *run_dir, const char *line) {
+    char p[300];
+    snprintf(p, sizeof p, "%s/%s", run_dir && *run_dir ? run_dir : "/tmp", TG_OPEN_OFDM_LOG_FILE);
+    FILE *f = fopen(p, "a");
+    if (!f) return;
+    fprintf(f, "%s\n", line);
+    fclose(f);
+}
+
+/* The viewer, if one runs, ends as at BACK; 0 when none runs (any more), -1 if it did not end */
+static int tp_close_view(const char *run_dir) {
+    char lock[300], st[300], text[TG_HOME_STATUS_MAX + 1];
+    snprintf(lock, sizeof lock, "%s/view.lock", run_dir && *run_dir ? run_dir : "/tmp");
+    snprintf(st, sizeof st, "%s/status", run_dir && *run_dir ? run_dir : "/tmp");
+    int fd = open(lock, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    int sent = 0;
+    for (int ms = 0; ms <= TP_CLOSE_MS; ms += 100) {
+        if (flock(fd, LOCK_EX | LOCK_NB) == 0) { close(fd); return 0; }      /* entry.c looks only for a moment */
+        if (!sent && tg_status_read(st, text, sizeof text) == 0) {
+            tg_status s;
+            tg_status_parse(text, &s);
+            char cmd[300] = "", cp[48];
+            snprintf(cp, sizeof cp, "/proc/%ld/cmdline", s.pid);
+            if (s.pid > 1 && tg_status_writer_alive(&s) && tgc_read(cp, cmd, sizeof cmd) > 0 && strstr(cmd, "open_ofdm_view")) {
+                kill((pid_t)s.pid, SIGTERM);
+                sent = 1;
+            }
+        }
+        usleep(100 * 1000);
+    }
+    close(fd);
+    return -1;
+}
+
+/* A screen for a moment: title, its lines; OK or BACK end it early */
+static void tp_show(const char *title, uint32_t tone, const char *const *lines, const uint32_t *colours, int n, int ms) {
+    tg_ui *ui = tg_ui_open("open_ofdm_tests");
+    if (!ui) return;
+    tg_ui_rect(ui, 0, 0, TG_UI_W, TG_UI_H, 0, 0xff000000u);
+    tg_ui_rect(ui, PAN_X, 160, PAN_W, TG_UI_H - 320, 0, C_PANEL);
+    tg_ui_rect(ui, PAN_X, 160, 2, TG_UI_H - 320, 0, C_RULE);
+    tg_ui_rect(ui, PAN_X + PAN_W - 2, 160, 2, TG_UI_H - 320, 0, C_RULE);
+    tg_ui_text(ui, TG_FONT_TITLE, PAN_X + 60, 210, title, tone);
+    const int lh = tg_ui_line_height(ui, TG_FONT_BODY) + 12;
+    for (int i = 0; i < n && 320 + i * lh < TG_UI_H - 200; i++)
+        tg_ui_text(ui, TG_FONT_BODY, PAN_X + 60, 320 + i * lh, lines[i], colours ? colours[i] : C_WHITE);
+    tg_ui_present(ui);
+    for (int left = ms; left > 0; left -= 100) {
+        const int k = tg_ui_key(ui, 100);
+        if (k == TG_UI_OK || k == TG_UI_BACK || k == TG_UI_EXIT) break;
+    }
+    tg_ui_close(ui);
+}
+
+/* One press. 1: open the last channel now; 0: nothing more to do. */
+static int tp_step(const char *data_dir, const char *run_dir, int restart) {
+    char plan_p[300], pos_p[300], msg[160];
+    snprintf(plan_p, sizeof plan_p, "%s/%s", data_dir, TP_FILE);
+    snprintf(pos_p, sizeof pos_p, "%s/%s", data_dir, TP_POS_FILE);
+    static char text[TP_MAX_BLOCKS * 2048];
+    static tp_plan plan;
+    char err[96];
+    if (tgc_read(plan_p, text, sizeof text) < 0) {
+        const char *l[] = { "There is no test plan on the goggles:", plan_p };
+        tp_show("NO TEST PLAN", C_AMBER, l, NULL, 2, 4000);
+        return 0;
+    }
+    if (tp_parse(text, &plan, err, sizeof err) < 0) {
+        snprintf(msg, sizeof msg, "open_ofdm: TEST PLAN BROKEN: %s", err);
+        tp_log(run_dir, msg);
+        const char *l[] = { TP_FILE, err, "Nothing was changed." };
+        tp_show("TEST PLAN BROKEN", C_AMBER, l, NULL, 3, 6000);
+        return 0;
+    }
+    char pos_t[64] = "";
+    tgc_read(pos_p, pos_t, sizeof pos_t);
+    const int done = tp_pos_read(pos_t, plan.sig, plan.n);
+    const int idx = tp_next(&plan, done, restart);
+    if (idx < 0) {
+        snprintf(msg, sizeof msg, "open_ofdm: TESTS DONE (%d)", plan.n);
+        tp_log(run_dir, msg);
+        const char *l[] = { "All tests of the plan are done.", "Restart tests begins at the first one again." };
+        tp_show("TESTS DONE", C_GREEN, l, NULL, 2, 4000);
+        return 0;
+    }
+
+    if (tp_close_view(run_dir) < 0) {               /* first closed: a live setting written now would tune anew */
+        snprintf(msg, sizeof msg, "open_ofdm: TEST %d/%d not applied: the channel did not close", idx + 1, plan.n);
+        tp_log(run_dir, msg);
+        const char *l[] = { "The open channel did not close.", "Nothing was changed: leave it with BACK and press again." };
+        tp_show("TEST NOT APPLIED", C_AMBER, l, NULL, 2, 6000);
+        return 0;
+    }
+
+    const tp_block *b = &plan.b[idx];
+    const char *keys[TP_MAX_KV], *vals[TP_MAX_KV];
+    char skipped[512];
+    const int nk = tp_split(b, tp_check, NULL, keys, vals, skipped, sizeof skipped);
+    char bad[TGC_CFG_KEY] = "";
+    int reload = 0;
+    if (nk && tgc_cfg_set(tp_mod(), nk, keys, vals, &reload, bad, sizeof bad) < 0) {
+        snprintf(msg, sizeof msg, "open_ofdm: TEST %d/%d not applied: settings not stored (%s%s%s)", idx + 1, plan.n,
+                 strerror(errno), bad[0] ? ", " : "", bad);
+        tp_log(run_dir, msg);
+        const char *l[] = { "The settings could not be stored.", msg + 11 };
+        tp_show("TEST NOT APPLIED", C_AMBER, l, NULL, 2, 6000);
+        return 0;
+    }
+    char pos_new[64];
+    tp_pos_format(pos_new, sizeof pos_new, idx + 1, plan.sig);
+    tgc_write_atomic(pos_p, pos_new, strlen(pos_new), 0644);
+
+    char line[1024];
+    tp_log_line(line, sizeof line, idx, &plan, keys, vals, nk, skipped);
+    tp_log(run_dir, line);
+    char title[TP_NAME + 32];
+    snprintf(title, sizeof title, "TEST %d/%d: %s", idx + 1, plan.n, b->name);
+
+    /* the screen: what was set, what was skipped */
+    static char rows[TP_MAX_KV + 2][TP_KEY + TP_VAL + 8];
+    const char *l[TP_MAX_KV + 2];
+    uint32_t c[TP_MAX_KV + 2];
+    int n = 0;
+    for (int i = 0; i < nk; i++) {
+        snprintf(rows[n], sizeof rows[n], "%s = %s", keys[i], vals[i]);
+        l[n] = rows[n]; c[n++] = C_WHITE;
+    }
+    if (!nk) { l[n] = "No settings: the channel opens as it is."; c[n++] = C_GREY; }
+    if (skipped[0]) {
+        snprintf(rows[n], sizeof rows[n], "SKIPPED: %.*s", (int)sizeof rows[n] - 12, skipped);
+        l[n] = rows[n]; c[n++] = C_AMBER;
+    }
+    tp_show(title, C_WHITE, l, c, n, skipped[0] ? 5000 : 2500);
+    return 1;
+}
+
 int main(int argc, char **argv) {
-    const int straight = argc > 1 && !strcmp(argv[1], "--last");     /* the last channel, without the list */
+    int straight = argc > 1 && !strcmp(argv[1], "--last");     /* the last channel, without the list */
+    const int next_test = argc > 1 && !strcmp(argv[1], "--next-test"), restart_tests = argc > 1 && !strcmp(argv[1], "--restart-tests");
     const char *data_dir = getenv("TG_DATA_DIR");
     const char *cfg_file = getenv("TG_CONFIG_FILE");
     char conf_path[256] = "", scan_path[256] = "";
@@ -315,6 +478,10 @@ int main(int argc, char **argv) {
         snprintf(scan_path, sizeof scan_path, "%s/scan-results.txt", data_dir);
     } else {
         snprintf(scan_path, sizeof scan_path, "/tmp/open_ofdm-scan.txt");
+    }
+    if (next_test || restart_tests) {           /* the settings first: the viewer and what follows here read them */
+        if (!data_dir || !data_dir[0] || !tp_step(data_dir, getenv("TG_RUN_DIR"), restart_tests)) return 0;
+        straight = 1;
     }
 
     char band[16]; int gain = 12, osd = 1, open_found = 0;
