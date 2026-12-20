@@ -15,6 +15,7 @@
 #include <unistd.h>
 #include "tg_contract.h"
 #include "quickkey.h"
+#include "c2d.h"
 
 #define PANEL_W 1920
 #define PANEL_H 1080
@@ -470,8 +471,85 @@ void screen_close(void) {
         H.display_close(S.dev, &S.disp);
     }
     if (S.dev) H.device_close(S.dev);
-    if (S.ion) { H.device_close(S.ion); S.ion = NULL; }
+    c2d_close();
+    if (S.ion) { if (!c2d_stuck()) H.device_close(S.ion); S.ion = NULL; }
     for (int i = 0; i < BUFS; i++) { free(S.buf[i].fb); S.buf[i].fb = NULL; S.buf[i].state = FREE; }
     S.disp = S.dev = NULL;
     lease_give();
+}
+
+void *screen_ion(void) { return S.ion; }
+void *screen_frame(screen_buf_t *b) { return ((buf_t *)b)->fb; }
+
+/* Takes the processor's copy of these lines back, written out first: what the unit wrote is read then */
+static void forget(const uint8_t *p, size_t n) {
+#if defined(__aarch64__)
+    for (size_t i = 0; i < n; i += 64) __asm__ volatile("dc civac, %0" :: "r"(p + i));
+    __asm__ volatile("dsb sy");
+#else
+    (void)p; (void)n;
+#endif
+}
+
+static int test_run(buf_t *b, int strips, int times, uint32_t *mean, uint32_t *max) {
+    c2d_stats_t s;
+    c2d_stats(&s);
+    for (int k = 0; k < times; k++)
+        for (int i = 0; i < strips; i++) {
+            const int r0 = 90 * i / strips, r1 = 90 * (i + 1) / strips, o = i ? C2D_OVER : 0;
+            if (c2d_strip(b->fb, 960, 8 * r0 - o, 8 * r1, 1920, 12 * r0 - o * 3 / 2, 12 * r1, 200000)) return -1;
+        }
+    c2d_stats(&s);
+    *mean = s.us_sum / (s.strips ? s.strips : 1u);
+    *max = s.us_max;
+    return 0;
+}
+
+int screen_c2d_test(void) {
+    static const int STRIPS[] = { 1, 4, 9, 15, 30 };
+    uint8_t *uv, *y, *first = NULL;
+    int stride, bad = 1;
+    if (load() < 0 || make_buffers(PANEL_W, PANEL_H) < 0 || c2d_open(S.ion, 960, 720) < 0) goto out;
+    y = c2d_source(&uv, &stride);
+    buf_t *const b = &S.buf[0];
+    const size_t size = (size_t)b->b.stride * PANEL_H * 3 / 2;
+    if (!(first = malloc(size))) goto out;
+    uint32_t seed = 1, mean, max;
+    for (int i = 0; i < stride * 720 * 3 / 2; i++) { seed = seed * 1103515245u + 12345u; y[i] = (uint8_t)(seed >> 16); }
+    /* the buffers are new to the processor's caches and are written by the unit alone */
+    memset(b->b.y, 0, size);
+    forget(b->b.y, size);
+    for (size_t k = 0; k < sizeof STRIPS / sizeof *STRIPS; k++) {
+        if (test_run(b, STRIPS[k], 30, &mean, &max) < 0) goto out;
+        fprintf(stderr, "c2d-test: %2d strips: %u us a strip, longest %u, %u us a picture", STRIPS[k], mean, max, mean * (uint32_t)STRIPS[k]);
+        forget(b->b.y, size);
+        if (!k) memcpy(first, b->b.y, size);
+        int rows = 0, most = 0;
+        for (int r = 0; k && r < PANEL_H; r++) {
+            int d = 0;
+            for (int x = 0; x < PANEL_W; x++) { const int e = abs(b->b.y[r * b->b.stride + x] - first[r * b->b.stride + x]); if (e > d) d = e; }
+            rows += d > 0;
+            if (d > most) most = d;
+        }
+        if (k) fprintf(stderr, ", against one strip: %d lines differ, by %d at most\n", rows, most); else fprintf(stderr, "\n");
+    }
+    /* one bright line, one bright column: what is seen of them is the filter */
+    for (int way = 0; way < 2; way++) {
+        memset(y, 0, (size_t)stride * 720);
+        memset(uv, 128, (size_t)stride * 360);
+        for (int i = 0; i < (way ? 720 : 960); i++) y[way ? i * stride + 480 : 360 * stride + i] = 240;
+        if (test_run(b, 1, 1, &mean, &max) < 0) goto out;
+        forget(b->b.y, size);
+        fprintf(stderr, "c2d-test: %s, around %d:", way ? "a column of 240 at 480" : "a line of 240 at 360", way ? 960 : 540);
+        for (int i = -6; i <= 8; i++) fprintf(stderr, " %d", way ? b->b.y[540 * b->b.stride + 960 + i] : b->b.y[(540 + i) * b->b.stride + 960]);
+        fprintf(stderr, "\n");
+    }
+    bad = 0;
+out:
+    fprintf(stderr, "c2d-test: %s\n", bad ? "failed" : "done");
+    free(first);
+    c2d_close();
+    if (c2d_stuck()) _exit(1);          /* the unit may still write: the memory goes with the process, not before */
+    if (S.ion) { H.device_close(S.ion); S.ion = NULL; }
+    return bad ? 1 : 0;
 }

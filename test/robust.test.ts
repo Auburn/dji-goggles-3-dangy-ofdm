@@ -20,6 +20,7 @@ const TESTS: [string, string, string[]][] = [
   ["osd_log_test", "the log has the OSD's places, not its text", []],
   ["one_view_test", "a look at the lock keeps no viewer from starting", []],
   ["record_stop_test", "a recording is stopped although the recorder refuses at first", []],
+  ["c2d_test", "the 2D unit gives the same picture, and the processor takes over when it does not", ["../view/ofdm_blocks.c", "../view/ofdm_tables.c", "../view/upscale.c"]],
 ];
 
 for (const [name, what, more] of TESTS) {

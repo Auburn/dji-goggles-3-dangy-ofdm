@@ -24,6 +24,7 @@ Everything new is off by default. "Flown" means a few flights by one pilot with 
 | **Panel at camera rate** | Off | Runs the panel at 60 Hz in step with the camera instead of 100 Hz: about 6 ms less latency. The panel goes black for a moment when it changes | Bench and a few short flights |
 | **Panel reads rows faster** | Off | With *Panel at camera rate*: reads the rows a little faster than they arrive. The bottom of the picture is seen up to 1 ms sooner, the top as before | Simulated |
 | **Set the panel first** | Off | Lets a recording wait until the panel is set, as the panel cannot change while a recording runs | Simulated |
+| **Stretch with the 2D unit** | Off | The goggles' 2D unit stretches the picture in 4, 9 or 15 strips, the processor takes over if it fails. Adds latency by calculation (see TECHNICAL.md); its filter and speed are not known yet | Never run on the goggles |
 | **Early display** | On | Hands the picture over before its last rows are written | Flown |
 | **Write into the shown picture** | Off | Writes every row straight into the picture on the panel | Bench only, no clear gain |
 | **Picture** | 16:9 | Full screen, 1:1, or the camera's own shape | 16:9 flown |

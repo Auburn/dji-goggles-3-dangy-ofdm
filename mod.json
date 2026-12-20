@@ -135,6 +135,14 @@
       "live": true,
       "help": "16:9 Fullscreen stretches the picture over the whole panel, as the goggles these transmitters are made for show a 16:9 camera (720p60 arrives squeezed to 960x720). Native shows it pixel for pixel in the middle. Camera shape is as high as Fullscreen, but 4:3 with black sides for a 4:3 camera (as the transmitter reports it) and for the 540 modes."
     },
+    "c2d": {
+      "type": "enum",
+      "label": "Stretch with the 2D unit",
+      "default": "Off",
+      "options": ["Off", "4 strips", "9 strips", "15 strips"],
+      "live": true,
+      "help": "Experimental, never run on the goggles. The picture is stretched to the panel by the goggles' 2D unit instead of the processor, in so many strips. By calculation this adds latency (1.5 ms with 15 strips to 5 ms with 4), as a strip can only be shown once all its rows are in; it is there to try the smoother picture. If the unit fails or takes too long, the processor goes on. Needs 16:9 Fullscreen or Camera shape and Write into the shown picture off. Takes effect the next time a channel is opened: leave with BACK and open it again."
+    },
     "early": {
       "type": "bool",
       "label": "Early display",
