@@ -1,16 +1,30 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* 4-antenna weights that follow (ant4/hook/s2/s2_cp_follow.h): made-up pilots through known channels. What the weights
  * make of those channels has to be one and the same real number on every data carrier.
- * cc -std=gnu11 -O1 -fsanitize=address,undefined -o t test/cp_follow_test.c -lm && ./t */
+ * cc -std=gnu11 -O1 -fsanitize=address,undefined -o t test/cp_follow_test.c -lm && ./t
+ * The same once more with -DS2_CP_FOLLOW_FAST=1: s2_cp_follow2.h, the image of "Faster weights that follow". */
 #include <assert.h>
 #include <complex.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#ifdef S2_CP_FOLLOW_FAST
+#include "../ant4/hook/s2/s2_cp_follow2.h"
+enum { FAST = 1 };
+static struct s2_cp_follow2 t;
+static uint32_t count;                  /* the number of a bank need not be the one that the channel is made for */
+#define FOLLOW_BANK(...) s2_cp_follow2_bank(&t, count++, __VA_ARGS__)
+#define s2_cp_follow_weights(t, ...) s2_cp_follow2_weights(t, __VA_ARGS__)
+#define s2_cp_follow_reset s2_cp_follow2_reset
+#define s2_cp_follow_shift s2_cp_follow2_shift
+#else
 #include "../ant4/hook/s2/s2_cp_follow.h"
+enum { FAST = 0 };
+static struct s2_cp_follow t;
+#define FOLLOW_BANK(...) s2_cp_follow_bank(&t, __VA_ARGS__)
+#endif
 
 typedef float complex cf;
-static struct s2_cp_follow t;
 static struct s2_cp_mrc_engine e;
 static int16_t w[4 * 2048];
 static uint8_t gpre[4 * 4 * S2_DEM_GPRE_ANT_OFF] __attribute__((aligned(8)));
@@ -66,9 +80,10 @@ static void bank(int b, uint32_t mask)
             }
         }
     }
-    s2_cp_follow_bank(&t, gpre, 4, uf, ph, ph, good, c, g, poll_count, 0);
+    FOLLOW_BANK(gpre, 4, uf, ph, ph, good, c, g, poll_count, 0);
 }
 
+static int any_phase;                   /* a turn of all carriers alike is taken out symbol by symbol, not by the weights */
 /* Error in dB of sum(conj(W) * h) against its own mean, over the data carriers, for weights used from bank b on */
 static float check(int b, int sh, uint32_t clip)
 {
@@ -97,7 +112,7 @@ static float check(int b, int sh, uint32_t clip)
         const int f = (s2_demod_fft_bin(0, sh) + j) & 1023;
         assert(w[a * 2048 + 2 * f] == 0 && w[a * 2048 + 2 * f + 1] == 0);
     }
-    assert(crealf(m) > 0.0f && fabsf(cimagf(m)) < 0.2f * crealf(m));
+    assert(any_phase || (crealf(m) > 0.0f && fabsf(cimagf(m)) < 0.2f * crealf(m)));
     return 10.0f * log10f(err / (float)cnt / (cabsf(m) * cabsf(m)));
 }
 
@@ -134,6 +149,25 @@ int main(void)
         if (hz % 25 == 0 || hz == 15) printf("%3d Hz: worst %.1f dB\n", hz, worst);
         assert(worst < (hz <= 60 ? -20.0f : -14.0f));
     }
+    /* fast and clean, then slow and noisy: the forecast fits itself to either, the fixed one to neither */
+    static const struct { float hz, noise, fixed, fast; } k_both[4] = {
+        { 200.0f, 0.0005f, -12.0f, -22.0f }, { 300.0f, 0.0005f, -6.0f, -15.0f }, { 0.0f, 0.006f, -29.0f, -38.0f }, { 20.0f, 0.006f, -29.0f, -31.0f } };
+    any_phase = 1;
+    for (int i = 0; i < 4; i++) {
+        fd = k_both[i].hz;
+        noise = k_both[i].noise;
+        begin();
+        float sum = 0.0f;
+        int n = 0;
+        for (int b = 0; b < 600; b++) {
+            bank(b, 15u);
+            if (b > 200 && b % 3 == 0) { sum += powf(10.0f, 0.1f * check(b + 4, -1, 0u)); n++; }
+        }
+        const float m = 10.0f * log10f(sum / (float)n);
+        printf("%3.0f Hz, noise %.4f: mean %.1f dB\n", fd, noise, m);
+        assert(m < (FAST ? k_both[i].fast : k_both[i].fixed));
+    }
+    any_phase = 0;
     /* noise, an overdriven antenna left out, symbols without a lock */
     fd = 20.0f;
     noise = 0.006f;                                       /* about 17 dB on the strongest antenna */
@@ -175,11 +209,11 @@ int main(void)
     memset(gpre, 0, sizeof gpre);
     const uint8_t u0[4] = { 0 }, g1[4] = { 1, 1, 1, 1 };
     const float z0[4] = { 0 };
-    for (int i = 0; i < 20; i++) s2_cp_follow_bank(&t, gpre, 4, u0, u0, u0, g1, z0, z0, 0, 0);
+    for (int i = 0; i < 20; i++) FOLLOW_BANK(gpre, 4, u0, u0, u0, g1, z0, z0, 0, 0);
     s2_cp_follow_weights(&t, &e, 0.0f, 0u, z0, w, 0, 0);
     /* full scale neither */
     for (unsigned i = 0; i < sizeof gpre / 2; i++) ((int16_t *)(void *)gpre)[i] = (i & 1) ? 32767 : -32768;
-    for (int i = 0; i < 20; i++) s2_cp_follow_bank(&t, gpre, 4, u0, u0, u0, g1, z0, z0, 0, 0);
+    for (int i = 0; i < 20; i++) FOLLOW_BANK(gpre, 4, u0, u0, u0, g1, z0, z0, 0, 0);
     s2_cp_follow_weights(&t, &e, 0.0f, 0u, z0, w, 0, 0);
     assert(calls > 0);
     puts("cp_follow_test: ok");

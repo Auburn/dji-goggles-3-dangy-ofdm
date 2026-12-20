@@ -50,6 +50,16 @@ TARGETS = {
         "expect_sp": 0x2006DE50,
         "vtor_base": 0x00000000,
     },
+    # "Faster weights that follow": cp_ofdm.c with s2_cp_follow2.h; runs with the AP image of follow/. Not part of "all".
+    "cp-fast": {
+        "src": REPO / "hook" / "cp_ofdm.c",
+        "ld": REPO / "hook" / "cp_ofdm.ld",
+        "out": REPO / "follow" / "cp_ofdm_fast.bin",
+        "defs": ["-DS2_CP_FOLLOW_FAST=1"],
+        "max_bytes": 65536,
+        "expect_sp": 0x2006DE50,
+        "vtor_base": 0x00000000,
+    },
 }
 
 
@@ -194,7 +204,7 @@ def compile_image(kind: str, tool: object, cfg: dict) -> tuple[bytes, bytes]:
                 "-O3", "-fomit-frame-pointer", "-ffp-contract=off",
                 "-ffreestanding", "-fno-builtin", "-std=gnu11",
                 "-Wall", "-Wextra", "-Werror",
-                "-c", str(src), "-o", str(obj),
+                *cfg.get("defs", []), "-c", str(src), "-o", str(obj),
             ], check=True, env=env)
             subprocess.run([str(zig), "ld.lld", "-T", str(ld), "-o", str(elf), str(obj)], check=True, env=env)
             subprocess.run([str(zig), "objcopy", "-O", "binary", str(elf), str(bin_path)], check=True, env=env)
@@ -208,7 +218,7 @@ def compile_image(kind: str, tool: object, cfg: dict) -> tuple[bytes, bytes]:
                 "-O3", "-fomit-frame-pointer", "-ffp-contract=off",
                 "-ffreestanding", "-fno-builtin", "-std=gnu11",
                 "-Wall", "-Wextra", "-Werror",
-                "-c", str(src), "-o", str(obj),
+                *cfg.get("defs", []), "-c", str(src), "-o", str(obj),
             ], check=True)
             subprocess.run([str(lld), "-T", str(ld), "-o", str(elf), str(obj)], check=True)
             subprocess.run([str(objcopy), "-O", "binary", str(elf), str(bin_path)], check=True)
@@ -221,7 +231,7 @@ def compile_image(kind: str, tool: object, cfg: dict) -> tuple[bytes, bytes]:
                 "-O3", "-fomit-frame-pointer", "-ffp-contract=off",
                 "-ffreestanding", "-fno-builtin", "-nostdlib", "-std=gnu11",
                 "-Wall", "-Wextra", "-Werror",
-                "-T", str(ld), str(src), "-o", str(elf),
+                *cfg.get("defs", []), "-T", str(ld), str(src), "-o", str(elf),
             ], check=True)
             subprocess.run([str(objcopy), "-O", "binary", str(elf), str(bin_path)], check=True)
         else:
@@ -232,7 +242,7 @@ def compile_image(kind: str, tool: object, cfg: dict) -> tuple[bytes, bytes]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Build or verify hard-float assets/{ap,cp}_ofdm.bin")
-    ap.add_argument("--target", choices=("ap", "cp", "all"), default="all",
+    ap.add_argument("--target", choices=("ap", "cp", "cp-fast", "all"), default="all",
                     help="Which Cortex-M7 image(s) to build (default: all)")
     ap.add_argument("--toolchain", choices=("auto", "zig", "ndk", "gcc"), default="auto")
     ap.add_argument("--zig", default=None, help="Path to zig executable")

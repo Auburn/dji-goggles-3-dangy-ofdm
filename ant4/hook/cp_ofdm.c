@@ -18,7 +18,21 @@
 #include "s2/s2_l1c_amt_lite.h"
 #include "s2/s2_rxdfe.h"
 #include "s2/s2_cp_mrc.h"
+#ifdef S2_CP_FOLLOW_FAST        /* the image of "Faster weights that follow": the same protocol, another estimate */
+#include "s2/s2_cp_follow2.h"
+#define cp_follow_state   s2_cp_follow2
+#define cp_follow_reset   s2_cp_follow2_reset
+#define cp_follow_shift   s2_cp_follow2_shift
+#define cp_follow_weights s2_cp_follow2_weights
+#define cp_follow_bank(t, seq, ...) s2_cp_follow2_bank((t), (seq), __VA_ARGS__)
+#else
 #include "s2/s2_cp_follow.h"
+#define cp_follow_state   s2_cp_follow
+#define cp_follow_reset   s2_cp_follow_reset
+#define cp_follow_shift   s2_cp_follow_shift
+#define cp_follow_weights s2_cp_follow_weights
+#define cp_follow_bank(t, seq, ...) s2_cp_follow_bank((t), __VA_ARGS__)
+#endif
 
 __attribute__((section(".mailbox"), aligned(4)))
 static struct s2_cp_mailbox g_mbox;
@@ -61,7 +75,7 @@ struct cp_follow_job {
     int32_t  shift;
     uint8_t  gpre[4u * 4u * S2_DEM_GPRE_ANT_OFF] __attribute__((aligned(8)));
 };
-static struct s2_cp_follow  g_follow;
+static struct cp_follow_state g_follow;
 static struct cp_follow_job g_follow_job[2];
 static uint32_t             g_follow_head;      /* jobs put in */
 static uint32_t             g_follow_tail;      /* jobs taken out */
@@ -785,14 +799,14 @@ static void cp_mrc_poll_ingest(void *ctx)
                                g_mrc_ctrl.req_level_mode);
         g_mrc_abort_build   = 1u;
         g_mrc_pending_build = 0u;
-        s2_cp_follow_reset(&g_follow);
+        cp_follow_reset(&g_follow);
         g_follow_tail       = g_follow_head;
         g_follow_shift      = 0;
         g_follow_pub_seq    = seq;
     }
     if (flags & S2_CP_MRC_REQ_SHIFT_REF) {
         s2_cp_mrc_engine_shift_ref(&g_mrc_eng, g_mrc_ctrl.req_shift_samps);
-        if (!(flags & S2_CP_MRC_REQ_FOLLOW)) s2_cp_follow_shift(&g_follow, g_mrc_ctrl.req_shift_samps);
+        if (!(flags & S2_CP_MRC_REQ_FOLLOW)) cp_follow_shift(&g_follow, g_mrc_ctrl.req_shift_samps);
         g_mrc_abort_build = 1u;
     }
     if (flags & S2_CP_MRC_REQ_FOLLOW) {
@@ -845,11 +859,11 @@ static void cp_follow_service(void)
         const uint32_t t0          = cm7_cycles();
         const uint32_t tail        = g_follow_tail;
 
-        if (j->shift) s2_cp_follow_shift(&g_follow, j->shift);
-        s2_cp_follow_bank(&g_follow, j->gpre, j->n_syms, j->use_full, j->pred_ph, j->ph, j->good, j->c, j->g,
-                          cp_mrc_poll_ingest, (void *)0);
+        if (j->shift) cp_follow_shift(&g_follow, j->shift);
+        cp_follow_bank(&g_follow, j->seq, j->gpre, j->n_syms, j->use_full, j->pred_ph, j->ph, j->good, j->c, j->g,
+                       cp_mrc_poll_ingest, (void *)0);
         if (g_follow_tail != tail) {                           /* a reset came in between */
-            s2_cp_follow_reset(&g_follow);
+            cp_follow_reset(&g_follow);
             return;
         }
 
@@ -871,8 +885,8 @@ static void cp_follow_service(void)
         const uint32_t w_addr    = S2_DEM_SRAM_WBUF(next_slot);
         g_mrc_abort_build       = 0u;
         g_mrc_ctrl.active_build = 1u;
-        s2_cp_follow_weights(&g_follow, &g_mrc_eng, avg_g, clip_mask, noise, (int16_t *)(uintptr_t)w_addr,
-                             cp_mrc_poll_ingest, (void *)0);
+        cp_follow_weights(&g_follow, &g_mrc_eng, avg_g, clip_mask, noise, (int16_t *)(uintptr_t)w_addr,
+                          cp_mrc_poll_ingest, (void *)0);
         g_mrc_ctrl.active_build = 0u;
         if (g_mrc_abort_build) continue;
         cm7_dcache_clean_range(w_addr, 4u * 4096u);

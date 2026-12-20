@@ -48,6 +48,7 @@ void ofdm_settings_read(const char *path, ofdm_settings_t *s) {
     s->pair = 0;
     s->ant_fast = 0;
     s->follow = 0;
+    s->follow_fast = 0;
     s->read = 0;
     if (!path || !*path) return;
     FILE *f = fopen(path, "r");
@@ -81,6 +82,7 @@ void ofdm_settings_read(const char *path, ofdm_settings_t *s) {
         else if (!strcmp(line, "pair")) s->pair = on_flag(v, 0);
         else if (!strcmp(line, "ant_fast")) s->ant_fast = on_flag(v, 0);
         else if (!strcmp(line, "follow")) s->follow = on_flag(v, 0);
+        else if (!strcmp(line, "follow_fast")) s->follow_fast = on_flag(v, 0);
         else if (!strcmp(line, "aspect")) s->aspect = choice(v, ASPECT, 0);
     }
     fclose(f);

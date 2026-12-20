@@ -24,6 +24,22 @@ time, and publishes new weights about every third bank.
 The setting **Weights that follow** (off by default) picks `follow/`; otherwise upstream's own two images in `assets/` run, byte for byte. With the images of `follow/`, `--track 15` (the default) follows and `--track 11` is upstream's way. No new registers, nothing in `dsp/` is changed.
 Experimental: simulated, and flown once. Test: `../test/cp_follow_test.c`.
 
+**Faster weights that follow.** The same with another estimate, meant for fast flying: every comb place keeps a quick, a
+middle and a slow average, and how they are mixed into the forecast is measured all the time, by what would have told the
+last banks best. In noise that is a long average, in motion a line through the last few banks.
+
+| File | Change |
+|---|---|
+| `hook/s2/s2_cp_follow2.h` | new: the averages, the measured mix, weights from it |
+| `hook/cp_ofdm.c` | `S2_CP_FOLLOW_FAST` picks it; without it the image is the same byte for byte |
+| `hook/build_ap_ofdm.py` | target `cp-fast` |
+| `follow/cp_ofdm_fast.bin` | built with `--toolchain ndk --target cp-fast`; runs with `follow/ap_ofdm.bin` |
+
+The setting of that name (off by default) works only together with **Weights that follow**. The processor on the radio chip
+needs about a tenth less time than with the other image (instructions counted in QEMU, not measured on the radio); what
+the other processors do is unchanged, and so is the way back to the full build on overruns. Only simulated, never run on
+the radio. Test: `../test/cp_follow_test.c` with `-DS2_CP_FOLLOW_FAST=1`.
+
 ## Keeping it apart
 
 The files are kept apart from `../hook`, `../dsp` and `../assets`, which the 2-antenna firmware is built from, so that each can be
@@ -34,4 +50,5 @@ replaced by itself. `../view` uses `hook/s2/s2_usb_proto.h`, `s2_cp_mrc.h` and
 into `follow/`, but writes them to `assets/`: move them and restore upstream's.
 
 The package knows file names only, no directories, so it takes the copies `../assets/ap_ofdm4.bin`, `cp_ofdm4.bin` and
-`dsp_rpc4.bin` (the same as `assets/` here), `ap_ofdm4f.bin` and `cp_ofdm4f.bin` (the same as `follow/`). `dsp_boot.bin` is the same file for both.
+`dsp_rpc4.bin` (the same as `assets/` here), `ap_ofdm4f.bin`, `cp_ofdm4f.bin` and `cp_ofdm4g.bin` (the same as `ap_ofdm.bin`,
+`cp_ofdm.bin` and `cp_ofdm_fast.bin` in `follow/`). `dsp_boot.bin` is the same file for both.
