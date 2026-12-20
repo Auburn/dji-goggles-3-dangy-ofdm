@@ -2888,7 +2888,8 @@ int main(int argc, char **argv) {
         }
         else if (strcmp(argv[i], "--engine") == 0 && i + 1 < argc) {
             const char *e = argv[++i];
-            engine = (strcmp(e, "s2") == 0) ? OFDM_ENGINE_DSP : (strcmp(e, "s2-4ant") == 0) ? OFDM_ENGINE_DSP4 : (strcmp(e, "hook") == 0) ? OFDM_ENGINE_E3T : -1;
+            engine = (strcmp(e, "s2") == 0) ? OFDM_ENGINE_DSP : (strcmp(e, "s2-4ant") == 0) ? OFDM_ENGINE_DSP4
+                   : (strcmp(e, "s2-4ant-up") == 0) ? OFDM_ENGINE_DSP4U : (strcmp(e, "hook") == 0) ? OFDM_ENGINE_E3T : -1;
         }
         else if (strcmp(argv[i], "--bw") == 0 && i + 1 < argc) {
             const char *v = argv[++i];
@@ -2938,6 +2939,14 @@ int main(int argc, char **argv) {
             files.l1c = l1c_path == l1c_std ? ASSET("l1c_ofdm4.bin") : l1c_path;
             if (rpc_path == rpc_std) files.rpc = ASSET("dsp_rpc4.bin");
             files.ants = 4;
+        } else if (picked == OFDM_ENGINE_DSP4U) {      /* earlynerd's of 1d34efe, as it is: ant4u/README.md */
+            if (ap_path == ap_std) files.ap = ASSET("ap_ofdm4u.bin");
+            if (cp_path == cp_std) files.cp = ASSET("cp_ofdm4u.bin");
+            files.l1c = l1c_path == l1c_std ? ASSET("l1c_ofdm4u.bin") : l1c_path;
+            if (rpc_path == rpc_std) files.rpc = ASSET("dsp_rpc4.bin");    /* his dsp/ is unchanged since 8d7c166 */
+            files.ants = 4;
+            s2_radio_set_upstream_cal(1);
+            fprintf(stderr, "open_ofdm (s2): 4 antennas, upstream's firmware of 1d34efe unchanged, with its calibration\n");
         }
         s2_radio_set_opts(&s2_opts);
         return run_live_dsp(freq_mhz, band_sel, use_nco, gain_db, show_osd, &files);

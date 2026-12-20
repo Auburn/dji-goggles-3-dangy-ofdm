@@ -17,7 +17,7 @@ static int choice(const char *v, const char *const *labels, int dflt) {
 static const char *const HUD_SIDE[] = { "Off", "Left", "Right", "Center", NULL };
 static const char *const HUD_VPOS[] = { "Bottom", "Middle", "Top", NULL };
 static const char *const HUD_SIZE[] = { "Small", "Medium", "Large", "Extra large", NULL };
-static const char *const ENGINE[] = { "E3T", "DSP", "DSP 4 antennas", NULL };
+static const char *const ENGINE[] = { "E3T", "DSP", "DSP 4 antennas", "DSP 4 antennas (upstream)", NULL };
 static const char *const RX[] = { "Flown", "v3", "v4", NULL };
 static const char *const OSD_FONT[] = { "Letters only", "With symbols", "Betaflight font", NULL };
 static const char *const WARNINGS[] = { "Off", "Signal and battery", "Recording too", NULL };

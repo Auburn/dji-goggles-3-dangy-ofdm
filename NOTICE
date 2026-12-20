@@ -55,6 +55,11 @@ The 4-antenna firmware in ant4/ is copied from that project's branch phase-d/4an
 ant4/README.md lists the files. The parts of view/s2_radio.* and view/load.c that drive it are from there too and were
 changed.
 
+The images assets/ap_ofdm4u.bin and assets/cp_ofdm4u.bin and the sources in ant4u/ are unchanged copies from the same
+branch, commit 1d34efe (full hash in ant4u/COMMIT), AGPL-3.0-or-later, with the files marked so under MIT. The
+calibration steps in view/s2_radio.c that only "DSP 4 antennas (upstream)" uses, and view/amt_trim.h, are from that
+commit's view/s2_radio.c.
+
 Licensed under the GNU Affero General Public License v3.0 or later. See LICENSE.
 
 Not affiliated with, authorized, or endorsed by DJI or any commercial FPV video system manufacturer.
