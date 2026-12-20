@@ -19,7 +19,10 @@
 
 #include "s2_cp_follow.h"
 
-#define S2_FOLLOW2_LEAD     3u      /* banks from the last pilots to the first use of the weights */
+/* Where the symbols wait for their weights (S2_DEM_DELAY in ap_ofdm.c) the lead is less. */
+#ifndef S2_FOLLOW2_LEAD
+#define S2_FOLLOW2_LEAD     3u      /* banks from the last pilots to the first use of the weights; odd */
+#endif
 #ifndef S2_FOLLOW2_SPAN
 #define S2_FOLLOW2_SPAN     2u      /* and so many more, every other time: 2 or 0 */
 #endif

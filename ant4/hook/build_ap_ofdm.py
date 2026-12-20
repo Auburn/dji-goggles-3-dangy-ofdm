@@ -70,12 +70,40 @@ TARGETS = {
         "expect_sp": 0x2006E500,
         "vtor_base": 0x00000400,
     },
+    # "Steadier picture in motion": the symbols wait three banks for their weights; the two images belong together.
+    "ap-steady": {
+        "src": REPO / "hook" / "ap_ofdm.c",
+        "ld": REPO / "hook" / "ap_ofdm.ld",
+        "out": REPO / "follow" / "ap_ofdm_steady.bin",
+        "defs": ["-DS2_DEM_DELAY=3"],
+        "max_bytes": 163840,
+        "expect_sp": 0x2006E500,
+        "vtor_base": 0x00000400,
+    },
+    "ap-steady-log": {
+        "src": REPO / "hook" / "ap_ofdm.c",
+        "ld": REPO / "hook" / "ap_ofdm.ld",
+        "out": REPO / "follow" / "ap_ofdm_steady_log.bin",
+        "defs": ["-DS2_DEM_DELAY=3", "-DS2_RXLOG=1"],
+        "max_bytes": 163840,
+        "expect_sp": 0x2006E500,
+        "vtor_base": 0x00000400,
+    },
     # The same with weights from every 2nd bank instead of every 3rd. An experiment: no setting uses it.
     "cp-every2": {
         "src": REPO / "hook" / "cp_ofdm.c",
         "ld": REPO / "hook" / "cp_ofdm.ld",
         "out": REPO / "follow" / "cp_ofdm_every2.bin",
         "defs": ["-DS2_CP_FOLLOW_FAST=1", "-DS2_CP_FOLLOW_EVERY2=1"],
+        "max_bytes": 65536,
+        "expect_sp": 0x2006DE50,
+        "vtor_base": 0x00000000,
+    },
+    "cp-steady": {
+        "src": REPO / "hook" / "cp_ofdm.c",
+        "ld": REPO / "hook" / "cp_ofdm.ld",
+        "out": REPO / "follow" / "cp_ofdm_steady.bin",
+        "defs": ["-DS2_CP_FOLLOW_FAST=1", "-DS2_FOLLOW2_LEAD=1u", "-DS2_FOLLOW2_SPAN=0u"],
         "max_bytes": 65536,
         "expect_sp": 0x2006DE50,
         "vtor_base": 0x00000000,
@@ -262,7 +290,7 @@ def compile_image(kind: str, tool: object, cfg: dict) -> tuple[bytes, bytes]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Build or verify hard-float assets/{ap,cp}_ofdm.bin")
-    ap.add_argument("--target", choices=("ap", "cp", "cp-fast", "ap-log", "cp-every2", "all"), default="all",
+    ap.add_argument("--target", choices=("ap", "cp", "cp-fast", "ap-log", "cp-every2", "ap-steady", "ap-steady-log", "cp-steady", "all"), default="all",
                     help="Which Cortex-M7 image(s) to build (default: all)")
     ap.add_argument("--toolchain", choices=("auto", "zig", "ndk", "gcc"), default="auto")
     ap.add_argument("--zig", default=None, help="Path to zig executable")

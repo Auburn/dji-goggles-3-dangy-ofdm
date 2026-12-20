@@ -65,6 +65,23 @@ weights, timing, time used) in the packets' spare word, 32 of them a chunk. The 
 
 Never run on the radio. The viewer's part is `../view/rxlog.h`. Test: `../test/rxlog_test.c`.
 
+**Symbols that wait for their weights.** The CP needs about three banks (0.47 ms) from the pilots to the weights, so both
+ways above have to tell the channel ahead, and telling ahead is what goes wrong in fast motion. Here the spectra of the four
+antennas stay in DSP memory for three banks before they are combined. The weights then meet the symbols that they were made
+from, or ones up to two banks younger. Pilots, timing, NCO and gain still run on the newest bank, so the loops are as quick as before.
+
+| File | Change |
+|---|---|
+| `hook/ap_ofdm.c` | `S2_DEM_DELAY=3`: combines the oldest bank first and puts the new one into its place; slices and numbers the packets of that bank; the window steps above are taken into account for the bank that waits |
+| `hook/s2/s2_cp_follow2.h` | `S2_FOLLOW2_LEAD=1`, `S2_FOLLOW2_SPAN=0`: the mix is measured for one bank ahead |
+| `hook/build_ap_ofdm.py` | targets `ap-steady`, `ap-steady-log`, `cp-steady` |
+| `../assets/ap_ofdm4s2.bin`, `cp_ofdm4s2.bin`, `ap_ofdm4sl2.bin` | built with `--toolchain ndk --target ap-steady`, `cp-steady`, `ap-steady-log`; the CP image belongs to both AP ones |
+
+It takes 128 KiB of DSP memory that nothing else here uses (`0x5c000` to `0x7bfff`; the stack is above), no shared memory and no
+additional work for the DSP. After a start or a restart the first 12 packets are empty (no magic), which the host skips.
+The setting is **Steadier picture in motion** (off by default). Without the defines all images are the same byte for byte.
+Only simulated, never run on the radio; whether that part of the DSP memory is as quick as the rest is not known.
+
 ## Keeping it apart
 
 The files are kept apart from `../hook`, `../dsp` and `../assets`, which the 2-antenna firmware is built from, so that each can be

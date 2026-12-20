@@ -2932,10 +2932,14 @@ int main(int argc, char **argv) {
     if (picked != OFDM_ENGINE_E3T) {
         dsp_files_t files = { ap_path, cp_path, use_l1c_lite ? l1c_path : NULL, boot_path, rpc_path, 2 };
         if (picked == OFDM_ENGINE_DSP4) {       /* its own firmware, unless one was given */
-            const int fol = set.follow && ap_path == ap_std && cp_path == cp_std;      /* they belong together */
-            if (ap_path == ap_std) files.ap = !fol ? ASSET("ap_ofdm4.bin") : set.rx_log ? ASSET("ap_ofdm4fl2.bin") : ASSET("ap_ofdm4f2.bin");
-            if (cp_path == cp_std) files.cp = fol ? (set.follow_fast ? ASSET("cp_ofdm4g2.bin") : ASSET("cp_ofdm4f2.bin")) : ASSET("cp_ofdm4.bin");
-            fprintf(stderr, "open_ofdm (s2): 4 antennas, weights %s\n", !fol ? "as upstream" : set.follow_fast ? "follow, faster (our firmware)" : "follow (our firmware)");
+            const int ours = ap_path == ap_std && cp_path == cp_std;       /* they belong together */
+            const int steady = set.steady && ours, fol = (set.follow || set.steady) && ours;
+            if (ap_path == ap_std) files.ap = !fol ? ASSET("ap_ofdm4.bin") : steady ? (set.rx_log ? ASSET("ap_ofdm4sl2.bin") : ASSET("ap_ofdm4s2.bin"))
+                                                 : set.rx_log ? ASSET("ap_ofdm4fl2.bin") : ASSET("ap_ofdm4f2.bin");
+            if (cp_path == cp_std) files.cp = !fol ? ASSET("cp_ofdm4.bin") : steady ? ASSET("cp_ofdm4s2.bin")
+                                                 : set.follow_fast ? ASSET("cp_ofdm4g2.bin") : ASSET("cp_ofdm4f2.bin");
+            fprintf(stderr, "open_ofdm (s2): 4 antennas, weights %s\n", !fol ? "as upstream" : steady ? "follow, symbols wait 0.47 ms for them (our firmware)"
+                    : set.follow_fast ? "follow, faster (our firmware)" : "follow (our firmware)");
             files.l1c = l1c_path == l1c_std ? ASSET("l1c_ofdm4.bin") : l1c_path;
             if (rpc_path == rpc_std) files.rpc = ASSET("dsp_rpc4.bin");
             files.ants = 4;
