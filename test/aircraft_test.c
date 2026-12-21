@@ -138,6 +138,19 @@ static void opens_the_list_once_analog_lets_go(void) {
     rmdir(adir);
 }
 
+static void loads_the_tile_picture(void) {
+    char p[512];
+    snprintf(p, sizeof p, "%s", __FILE__);
+    char *slash = strrchr(p, '/');
+    snprintf(slash ? slash + 1 : p, sizeof p - (size_t)(slash ? slash + 1 - p : 0), "../assets/tile.rgba");
+    CHECK(icon_load(p) == 1);
+    CHECK(g_icon[3] == 0);                                                      /* a corner: transparent */
+    int opaque = 0;
+    for (int i = 3; i < TILE_W * TILE_H * 4; i += 4) opaque += g_icon[i] == 255;
+    CHECK(opaque > TILE_W * TILE_H / 5);                                        /* and a picture in it */
+    CHECK(icon_load("/nonexistent/tile.rgba") == 0 && !g_icon_ok);
+}
+
 int main(void) {
     char c[100], prefix[100];
     snprintf(g_dir, sizeof g_dir, "/tmp/tg-ofdm-aircraft-XXXXXX");
@@ -150,6 +163,7 @@ int main(void) {
     sits_above_another_mods_row();
     leaves_the_menu_alone_without_a_tile_to_copy();
     opens_the_list_once_analog_lets_go();
+    loads_the_tile_picture();
     snprintf(c, sizeof c, "rm -rf %s", g_dir);
     if (system(c) != 0) fails++;
     puts(fails ? "FAILED" : "ok");
