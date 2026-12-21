@@ -17,8 +17,7 @@
  * seconds, so the Analog mod's pointer checks (the slots must hold DJI's function or a wrapper) have been made first,
  * and its row comes before this one's in the list: the stock rows, ANALOG, OPENOFDM.
  *
- * Both mods take the radio: with analog on, a press on OPENOFDM opens nothing (its service holds the radio). Nothing
- * here writes anywhere but the launch request.
+ * The channel picker handles leaving Analog. The stock UI thread never waits for the radio.
  *
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
@@ -31,13 +30,13 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include <sys/file.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
 #include "tg.h"
 #include "tg_request.h"
 #include "aircraft.h"
+#include "analog.h"
 
 #define BUILD_LINE "ro.build.version.incremental=38460"   /* fw 01.00.1600 */
 #define SET_GOT_FROM_VMT 0x2bb80    /* the setter's GOT slot, relative to the tile class vtable */
@@ -71,19 +70,9 @@ typedef struct {
 static const tg_host *H;
 static ew_syms_t g_ew;
 static int g_row = -1;              /* the index of the OPENOFDM row last handed to the menu */
-static char g_launch[192], g_analog_lock[192];
+static char g_launch[192], g_analog_dir[192];
 
 #define NOTE(lvl, ...) do { if (H) TG_LOG(H, lvl, __VA_ARGS__); } while (0)
-
-/* 1: the Analog mod's service runs, and has the radio */
-static int analog_runs(void)
-{
-    const int fd = open(g_analog_lock, O_RDWR | O_CLOEXEC);
-    if (fd < 0) return 0;
-    const int busy = flock(fd, LOCK_SH | LOCK_NB) != 0;
-    close(fd);
-    return busy;
-}
 
 /* The menu's launch request (core.menu, tg_request.h): the channel list of this mod */
 static int launch_list(void)
@@ -97,7 +86,7 @@ int ofdm_open_last(void)
 {
     char path[TG_REQUEST_PATH];
     static const char line[] = "open_ofdm --last\n";
-    if (analog_runs()) return 0;
+    if (ofdm_analog_state(g_analog_dir) != 0) return 0;
     return tg_request_put(g_launch, "open_ofdm", line, sizeof line - 1, path, sizeof path) == 0 ? 1 : -1;
 }
 
@@ -140,8 +129,7 @@ static void *hook_at(void *ds, int index)
 static void hook_set(void *self, int index)
 {
     if (g_row < 0 || index != g_row) { g_ew.set(self, index); return; }
-    if (analog_runs()) NOTE(TG_INFO, "OPENOFDM refused: analog has the radio");
-    else if (launch_list() == 0) NOTE(TG_INFO, "OPENOFDM -> the channel list");
+    if (launch_list() == 0) NOTE(TG_INFO, "OPENOFDM -> the channel list");
     else { NOTE(TG_WARN, "OPENOFDM pressed, but the launch request cannot be written"); return; }
     /* Posted, not called: the pressed row is still on the stack */
     g_ew.post((slot_t){ self, g_ew.dismiss }, self);
@@ -187,10 +175,10 @@ static int ofdm_aircraft_install(const ew_syms_t *s)
 
 #ifdef OFDM_AIRCRAFT_TEST
 void ofdm_aircraft_reset(void) { memset(&g_ew, 0, sizeof g_ew); g_row = -1; }
-void ofdm_aircraft_paths(const char *launch, const char *lock)
+void ofdm_aircraft_paths(const char *launch, const char *analog_dir)
 {
     snprintf(g_launch, sizeof g_launch, "%s", launch);
-    snprintf(g_analog_lock, sizeof g_analog_lock, "%s", lock);
+    snprintf(g_analog_dir, sizeof g_analog_dir, "%s", analog_dir);
 }
 void *ofdm_hook_size(void) { return (void *)hook_size; }
 void *ofdm_hook_at(void) { return (void *)hook_at; }
@@ -250,7 +238,7 @@ void ofdm_aircraft_start(const tg_host *host)
 {
     H = host;
     snprintf(g_launch, sizeof g_launch, "%s/%s", TG_PATH_RUN, TG_FILE_LAUNCH);
-    snprintf(g_analog_lock, sizeof g_analog_lock, "%s/service.lock", TG_PATH_ANALOG_DIR);   /* the Analog mod's */
+    snprintf(g_analog_dir, sizeof g_analog_dir, "%s", TG_PATH_ANALOG_DIR);
     char buf[16384];
     const int fd = open("/system/build.prop", O_RDONLY | O_CLOEXEC);
     const ssize_t n = fd >= 0 ? read(fd, buf, sizeof buf - 1) : -1;

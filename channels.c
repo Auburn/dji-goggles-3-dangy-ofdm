@@ -24,6 +24,7 @@
 #include "tg_status.h"
 #include "tg_ui.h"
 #include "tgc.h"
+#include "analog.h"
 #include "view/ch_memo.h"
 #include "view/ofdm_channels.h"
 #include "view/scan_pick.h"
@@ -273,6 +274,76 @@ static void grid_to_channel(view_t *v, int ch) {
                 if (ch_of_label(PAGE[p][c][r]) == ch) { v->page = p; v->focus = 1; v->col = c; v->row = r; return; }
 }
 
+/* Analog still has the video plane. Use a popup before opening the full-screen picker. */
+static int switch_from_analog(const char *dir, int interactive) {
+    int state = ofdm_analog_state(dir);
+    if (!state) return 1;
+    if (!interactive) {
+        tgc_log('W', "open_ofdm", "Direct launch skipped: radio unavailable");
+        return 0;
+    }
+    tg_ui *ui = tg_ui_open_popup("open_ofdm_switch");
+    if (!ui) return 0;
+    const char *error = "Cannot check Analog radio ownership";
+    if (state < 0) goto failed;
+    tg_ui_message(ui, "Switch from Analog to OpenOFDM?", "OK  stop Analog video and switch     BACK  keep Analog");
+    if (tg_ui_present(ui) < 0) goto cancel;
+    for (;;) {
+        int k = tg_ui_key(ui, -1);
+        if (k == TG_UI_BACK || k == TG_UI_EXIT) goto cancel;
+        if (k == TG_UI_OK) break;
+    }
+
+    state = ofdm_analog_state(dir);
+    if (state < 0) goto failed;
+    if (!state) { tg_ui_close(ui); return 1; }
+
+    /* Same request as Analog's Select Aircraft hook. Its worker owns the
+     * mode change, child shutdown and return to stock radio firmware. */
+    char leave[TGC_PATH_MAX];
+    tgc_join(leave, sizeof leave, dir, TG_OPEN_OFDM_ANALOG_LEAVE);
+    if (tgc_write_str(leave, "1\n") < 0) {
+        error = "Could not ask Analog to stop";
+        goto failed;
+    }
+    tgc_log('I', "open_ofdm", "Asked Analog to release the radio");
+    tg_ui_message(ui, "Switching to OpenOFDM...", "Waiting for Analog to stop. BACK closes OpenOFDM.");
+    tg_ui_present(ui);
+    const int64_t end = tgc_mono_ms() + TG_OPEN_OFDM_ANALOG_WAIT_MS;
+    while ((state = ofdm_analog_state(dir)) > 0) {
+        if (tgc_mono_ms() >= end) {
+            error = "Analog did not release the radio in time";
+            goto failed;
+        }
+        int k = tg_ui_key(ui, TG_OPEN_OFDM_ANALOG_POLL_MS);
+        if (k == TG_UI_BACK || k == TG_UI_EXIT) goto cancel;
+    }
+    if (state < 0) goto failed;
+    tg_ui_close(ui);
+    return 1;
+
+failed:
+    tgc_log('W', "open_ofdm", "%s", error);
+    tg_ui_message(ui, error, "Select a DJI aircraft, wait for O4, then try OpenOFDM again.");
+    tg_ui_present(ui);
+    tg_ui_key(ui, TG_OPEN_OFDM_ANALOG_NOTICE_MS);
+cancel:
+    tg_ui_close(ui);
+    return 0;
+}
+
+/* Analog may have started while the picker was open. */
+static int radio_free(const char *dir, tg_ui *ui) {
+    if (!ofdm_analog_state(dir)) return 1;
+    tgc_log('W', "open_ofdm", "Radio unavailable");
+    if (ui) {
+        tg_ui_message(ui, "Radio busy", "Reopen OpenOFDM to switch from Analog.");
+        tg_ui_present(ui);
+        tg_ui_key(ui, TG_OPEN_OFDM_ANALOG_NOTICE_MS);
+    }
+    return 0;
+}
+
 /* The scan in a child; its results file grows a line a channel (open_ofdm_view scan writes <out>.tmp as it goes).
  * Returns the channel to open right away, -1: none. */
 static int do_scan(tg_ui *ui, view_t *v, ch_row_t rows[NUM_CH], const char *scan_path) {
@@ -514,6 +585,9 @@ static int tp_step(const char *data_dir, const char *run_dir, int restart) {
 int main(int argc, char **argv) {
     int straight = argc > 1 && !strcmp(argv[1], "--last");     /* the last channel, without the list */
     const int next_test = argc > 1 && !strcmp(argv[1], "--next-test"), restart_tests = argc > 1 && !strcmp(argv[1], "--restart-tests");
+    char analog_dir[TGC_PATH_MAX];
+    tgc_path(analog_dir, sizeof analog_dir, TG_PATH_ANALOG_DIR);
+    if (!switch_from_analog(analog_dir, !straight && !next_test && !restart_tests)) return 0;
     const char *data_dir = getenv("TG_DATA_DIR");
     const char *cfg_file = getenv("TG_CONFIG_FILE");
     char conf_path[256] = "", scan_path[256] = "";
@@ -563,8 +637,9 @@ int main(int argc, char **argv) {
             else if (k == TG_UI_DOWN && v.side < 2) v.side++;
             else if (k == TG_UI_BACK) break;
             else if (k == TG_UI_OK || k == TG_UI_RIGHT) {
-                if (v.side == 0) { if (k == TG_UI_OK) launch = do_scan(ui, &v, rows, scan_path); }
-                else { v.page = v.side - 1; grid_enter(&v); }
+                if (v.side == 0) {
+                    if (k == TG_UI_OK && radio_free(analog_dir, ui)) launch = do_scan(ui, &v, rows, scan_path);
+                } else { v.page = v.side - 1; grid_enter(&v); }
             }
             if (v.side > 0) v.page = v.side - 1;      /* the band under the cursor is shown */
         } else {
@@ -576,6 +651,7 @@ int main(int argc, char **argv) {
             else if (k == TG_UI_OK) { launch = ch_of_label(PAGE[v.page][v.col][v.row]); if (launch >= 0) break; }
         }
     }
+    if (launch >= 0 && !radio_free(analog_dir, ui)) launch = -1;
     if (ui) tg_ui_close(ui);
 
     if (launch < 0) return 0;
