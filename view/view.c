@@ -2625,6 +2625,7 @@ static int run_live_dsp(int freq_mhz, int band_sel, int use_nco, int gain_db, in
         ofdm_frontend_t *fe = dead ? NULL : ofdm_dsp_create(band);
         if (!dead && !fe) break;
         ofdm_dsp_set_upstream(fe, files->upstream);
+        ofdm_dsp_set_fly_keep(fe, set.fly_keep);
         int div_restart = 0;
         if (!dead) {
             lctx.fe = fe;
@@ -2666,7 +2667,7 @@ static int run_live_dsp(int freq_mhz, int band_sel, int use_nco, int gain_db, in
             /* dsp_watch.h: 4-antenna images, upstream's too (it sticks the same way); OFDM_WATCHDOG=0 turns it off */
             const char *wd_env = getenv("OFDM_WATCHDOG");
             const int wd_on = ant_mode == 4 && !(wd_env && wd_env[0] == '0');
-            dsp_watch_t wd;
+            dsp_watch_t wd = { .storm_on = set.watch_storm };
             dw_start(&wd, now_us());
 
             while (!g_stop) {
@@ -2726,13 +2727,22 @@ static int run_live_dsp(int freq_mhz, int band_sel, int use_nco, int gain_db, in
                     const int bad = ofdm_dsp_last(fe, &err);
                     rl_symbol(&rl, pkts[i].sym_idx, pkts[i].flags & S2_OFDM_SYM_FLAG_LOCK_RESET, bad, err);
                     dw_sym(&wd, pkts[i].band_pwr, pkts[i].flags & S2_OFDM_SYM_FLAG_GOOD, err);
+                    if (pkts[i].flags & S2_OFDM_SYM_FLAG_LOCK_RESET) dw_reset(&wd);
                 }
                 s2_radio_done();
 
                 const uint64_t now = now_us();
-                if (wd_on && dw_tick(&wd, now)) {
+                wd.shown = __atomic_load_n(&lctx.shown_frames, __ATOMIC_RELAXED);
+                const int wd_why = wd_on ? dw_tick(&wd, now) : 0;
+                if (wd_why == 1) {
                     fprintf(stderr, "open_ofdm: watchdog reacquire: strong band (%.1f dB) but %.0f %% of the symbols worse than -6.5 dB "
                             "for %.2f s, starting the stream anew\n", wd.last_pwr_db, wd.last_bad, DW_SLICES * DW_SLICE_US * 1e-6);
+                    div_restart = 1;
+                    break;
+                }
+                if (wd_why == 2) {
+                    fprintf(stderr, "open_ofdm: watchdog storm: lock resets and no picture for %d of %.2f s, band %.1f dB, "
+                            "starting the stream anew\n", DW_STORM, DW_STORM_OF * DW_SLICE_US * 1e-6, wd.last_pwr_db);
                     div_restart = 1;
                     break;
                 }

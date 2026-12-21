@@ -16,6 +16,7 @@
 
 #define FLY_MAX        30
 #define BAD_SYM        0.05f   /* was 0.016: -18 dB, where the picture is still a good one; noise has its own test (SK_NOISE) */
+#define BAD_KEEP       0.316f  /* -5 dB: with fly_keep, while the sequences are known, a symbol only this bad counts against its picture */
 #define BAD_SEQ        0.085f  /* -10.7 dB: BAD_SYM while the sequences are known (seq_left), "DSP 4 antennas (upstream)" only */
 #define S2_FLAG_AXES   0x20u   /* upstream's S2_OFDM_SYM_FLAG_AXES (67d9f44): inner_q15 is the signed Q15 share on the axes */
 #define S2_FLAG_DOUBT  0x40u   /* S2_OFDM_SYM_FLAG_DOUBT: the chunk's doubt block holds this symbol's bits */
@@ -445,6 +446,7 @@ struct ofdm_frontend {
 
     int                seq_on;                          /* 0: as it was (OFDM_SEQ=0 in the environment) */
     int                upstream;                        /* ofdm_dsp_set_upstream */
+    int                fly_keep;                        /* ofdm_dsp_set_fly_keep */
     int                seq_left, seq_run, seq_not;      /* SEQ_KEEP; SEQ_FILLs in a row up to this symbol */
     uint64_t           sync_at;                         /* 1 + the last symbol that was SEQ_SYNC; 0: none since the reset */
     int                ph_next, ph_odd, ph_odd_n;       /* the pilot phase due, -1: not known; another one and how often */
@@ -697,6 +699,7 @@ void ofdm_dsp_set_doubt(ofdm_frontend_t *fe, int on) {
 }
 
 void ofdm_dsp_set_upstream(ofdm_frontend_t *fe, int on) { if (fe) fe->upstream = on != 0; }
+void ofdm_dsp_set_fly_keep(ofdm_frontend_t *fe, int on) { if (fe) fe->fly_keep = on != 0; }
 
 void ofdm_dsp_count(const ofdm_frontend_t *fe, ofdm_dsp_count_t *out) { *out = fe->count; }
 
@@ -893,7 +896,8 @@ void ofdm_dsp_push_doubts(ofdm_frontend_t *fe, uint32_t sym_idx, uint8_t ph, uin
     if (fe->in_frame && s >= fe->frame_start + (uint64_t)m->picture_from) {
         const int noise = inner > SK_NOISE;
         fe->frame_syms++;
-        const double bad_at = (fe->upstream && fe->seq_left > 0) ? (double)BAD_SEQ : (double)BAD_SYM;
+        const double bad_at = (fe->fly_keep && fe->seq_left > 0) ? (double)BAD_KEEP
+                            : (fe->upstream && fe->seq_left > 0) ? (double)BAD_SEQ : (double)BAD_SYM;
         if (fe->frame_sched && err > bad_at) fe->frame_bad++;
         if (noise) fe->frame_noise++;
         ps_symbol(&fe->picture, (int)(s - fe->frame_start), picture, sk_quiet(&fe->kinds));

@@ -36,6 +36,8 @@ void              ofdm_dsp_set_doubt(ofdm_frontend_t *fe, int on);
  * axes his AP sends (flag 0x20) is used to tell the symbols' kinds, and a picture begun on schedule counts a symbol as
  * bad from -10.7 dB on instead of -13 dB while the header sequences are known. 0 (the default): unchanged. */
 void              ofdm_dsp_set_upstream(ofdm_frontend_t *fe, int on);
+/* fly_keep: while the picture's place is known (the sequences), drop a picture only for noise or symbols worse than -5 dB */
+void              ofdm_dsp_set_fly_keep(ofdm_frontend_t *fe, int on);
 void              ofdm_dsp_status(const ofdm_frontend_t *fe, ofdm_status_t *out);
 const ofdm_osd_t *ofdm_dsp_osd(const ofdm_frontend_t *fe);
 

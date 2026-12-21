@@ -45,6 +45,8 @@ typedef struct {
     int rx_log;     /* with follow or steady: the AP image that tells its state in the stream, for the log (rxlog.h) */
     int steady;     /* follows too: the symbols wait 0.47 ms on the radio chip for weights of their own time; 2: 0.31 ms */
     int follow_fix; /* with follow or steady: the AP image that corrects each bank by its own pilots after combining */
+    int watch_storm; /* dev.conf watch_storm=1: dsp_watch.h starts the stream anew in a restart storm too */
+    int fly_keep;    /* dev.conf fly_keep=1: ofdm_dsp_set_fly_keep */
     int testmode;   /* dev.conf testmode=1: "What do these do?" also offers Next test and Restart tests */
     int dev;        /* 1 = dev.conf was there */
     int read;       /* 1 = the file was there; else all of this is defaults */
