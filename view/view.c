@@ -46,6 +46,7 @@
 #include "agc_flown.h"
 #include "band_memo.h"
 #include "block_late.h"
+#include "doubt_guard.h"
 #include "cells_rec.h"
 #include "ofdm_blocks.h"
 #include "ofdm_channels.h"
@@ -248,12 +249,15 @@ static int      g_rx_want = OFDM_RX_FLOWN;
 static const ofdm_rx_t *g_rx = &OFDM_RX[OFDM_RX_V4];    /* the one whose frontend runs: changed only while none does */
 static int rx_grades(void) { return g_rx == &OFDM_RX[OFDM_RX_V4]; }     /* its doubts are graded: blocks are mended */
 /* what the receiver is to tell about each cell (ofdm_frontend_set_doubt) */
+static int g_doubt_low = 0;   /* doubt_guard.h: v4's graded doubts are down to the sign while its equalizer cannot keep up */
+static int graded_now(void) { return rx_grades() && !__atomic_load_n(&g_doubt_low, __ATOMIC_RELAXED); }
 static int doubt_mode(void) {
     const int conceal = __atomic_load_n(&g_conceal, __ATOMIC_RELAXED);
     if (!conceal && !__atomic_load_n(&g_hide, __ATOMIC_RELAXED)) return 0;
-    return rx_grades() ? 3 : conceal && g_rx == &OFDM_RX_DSP ? 4 : 2;
+    return graded_now() ? 3 : conceal && g_rx == &OFDM_RX_DSP ? 4 : 2;
 }
-static int conceal_marks(void) { return rx_grades() ? OFDM_CONCEAL_GRADED : g_rx == &OFDM_RX_DSP ? OFDM_CONCEAL_SYMBOLS : OFDM_CONCEAL_SIGNS; }
+/* (a picture begun before a change has the marks of before in its first rows: so one picture is hidden a little off) */
+static int conceal_marks(void) { return graded_now() ? OFDM_CONCEAL_GRADED : g_rx == &OFDM_RX_DSP ? OFDM_CONCEAL_SYMBOLS : OFDM_CONCEAL_SIGNS; }
 static int      g_rx_shown = -1;   /* what run_live runs; -1: nothing to show */
 static uint64_t g_rx_until;        /* us: the HUD has it in place of the mode until then */
 
@@ -945,7 +949,7 @@ static void *pic_worker_fn(void *arg) {
             early.slow = mode->frame > 600;
             early.row_us = (mode->frame - mode->picture_from) * (mode->band == OFDM_BAND_WIDE ? 40 : 63) / mode->rows + 1;
             job.hide = can_hide && __atomic_load_n(&g_hide, __ATOMIC_RELAXED) ? &hide : NULL;
-            hide.graded = rx_grades();
+            hide.graded = graded_now();
             if (!job.hide) hide.units = 0;                  /* turned on again: nothing remembered from before */
             job.conceal = can_conceal && __atomic_load_n(&g_conceal, __ATOMIC_RELAXED) ? &conceal : NULL;
             job.marks = conceal_marks();
@@ -1957,7 +1961,10 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
         unsigned feq_max = 0;
         block_late_t late; memset(&late, 0, sizeof late);
         uint64_t us_unpack = 0, n_unpack = 0;
-        double n_syms = 0.0;
+        double n_syms = 0.0, syms_all = 0.0;
+        doubt_guard_t dguard;
+        dg_init(&dguard);
+        __atomic_store_n(&g_doubt_low, 0, __ATOMIC_RELAXED);
         ofdm_status_t cost_was; memset(&cost_was, 0, sizeof cost_was);
         int checked_start = 0;
         write_home_status("amber", "Searching", detail, "Search", 0);
@@ -2002,6 +2009,7 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
                 if (q > feq_max) feq_max = q;
                 bl_block(&late, f->t_us, f->u.h.n, f->u.h.lost, (double)r_rate * 1e-6);
                 n_syms += f->u.h.n * (ofdm_band_msps(band) * 1e6 / r_rate) / OFDM_T;
+                syms_all += f->u.h.n * (ofdm_band_msps(band) * 1e6 / r_rate) / OFDM_T;
             }
             if (!f) {
                 radio_stats_t rst;
@@ -2137,6 +2145,18 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
                 g_rx->set_doubt(fe, doubt_mode());
                 g_rx->status(fe, &ast);
                 have_ast = 1;
+                if (rx_grades() && (__atomic_load_n(&g_conceal, __ATOMIC_RELAXED) || __atomic_load_n(&g_hide, __ATOMIC_RELAXED))) {
+                    const int turn = dg_step(&dguard, now, wk.drops, ast.eq_us, (uint64_t)syms_all);
+                    if (turn) {
+                        __atomic_store_n(&g_doubt_low, dguard.low, __ATOMIC_RELAXED);
+                        g_rx->set_doubt(fe, doubt_mode());
+                        fprintf(stderr, "open_ofdm: doubts %s (equalizer %s, fall %u, next calm %.1f s)\n", turn > 0 ? "graded -> sign" : "sign -> graded",
+                                turn > 0 ? "behind" : "has time", dguard.falls, dguard.need * DG_WINDOW_US * 1e-6);
+                    }
+                } else if (dguard.started) {
+                    dg_init(&dguard);
+                    __atomic_store_n(&g_doubt_low, 0, __ATOMIC_RELAXED);
+                }
                 radio_stats_t hrst;
                 radio_stats(&hrst);
                 for (int a = 0; a < 4; a++) __atomic_store_n(&g_hud_ant_pwr[a], hrst.ant_pwr[a], __ATOMIC_RELAXED);
