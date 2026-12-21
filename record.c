@@ -191,7 +191,7 @@ static int rec_mode(void)
     H->cfg_get(NULL, "recording", r, sizeof r);
     const int had = H->cfg_get(NULL, "cells", c, sizeof c) > 0;
     const int m = ofdm_rec_mode_of(r, had ? c : NULL);
-    return m < 0 ? OFDM_REC_BOTH : m;
+    return m < 0 ? OFDM_REC_LOSSLESS : m;
 }
 static int rec_start_mode(void)
 {

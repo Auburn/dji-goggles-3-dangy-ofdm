@@ -16,6 +16,26 @@ OpenOFDM is a [tinkerglass](https://github.com/tinkerglass-org/tinkerglass) mod.
 
 There are two ways. **A** needs only Node.js. **B** builds everything from the sources.
 
+## Easiest: the tinkerglass mod catalog (dev.tinkerglass.org)
+
+The mod is in tinkerglass' catalog, still marked *untrusted* (built by our GitHub Actions, not yet reviewed by
+tinkerglass), so it only shows up with one setting on.
+
+1. Open <https://dev.tinkerglass.org/app/> in Chrome, Edge or Brave and connect the goggles by USB.
+2. Install tinkerglass. If the goggles already run 0.4.0, the page offers **Update** first; take it.
+   If it refuses because of old mods ("legacy mods need an explicit repository or removal"), uninstall tinkerglass on
+   the **More** page (or `tg uninstall`) and install again.
+3. **More → Developer mode** on. In the **Developer** box tick **Show and install untrusted mods**. It holds only for
+   this page visit: tick it again after a reload.
+4. **Mods**: the list now shows *Untrusted* mods too. Find **OpenOFDM** from **fpvdangy**, select it, **Preview**, then
+   install. **Try** runs it until the goggles restart.
+5. On the goggles: **Apps → OpenOFDM**, pick your channel or **Scan Now**.
+
+<img src="../media/readme/catalog.png" alt="OpenOFDM in the catalog, marked Alpha and Untrusted" width="300">
+
+dev.tinkerglass.org is tinkerglass' development build of the main branch, so expect the odd hiccup there. Everything
+below is for tinkerglass **0.4.0** (tinkerglass.org), which has no catalog.
+
 ## A. The ready-made download
 
 A release on the [Releases page](https://github.com/fpvdangy/dji-goggles-3-dangy-ofdm/releases) carries a zip whose name starts with `tinkerglass-0.4.0`. It is tinkerglass 0.4.0 itself with OpenOFDM added, built by us from tinkerglass' `v0.4.0` tag and this repository. If no release has that file yet, use **B**.

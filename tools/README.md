@@ -1,12 +1,33 @@
 # Tools for recordings
 
-Programs for the computer, not for the goggles: five in Python and [one in C](#cellsc-a-lossless-recording-to-video). `flight_report.py` needs only Python, the other Python ones Python 3.10 or newer, `numpy`, `opencv-python` and `ffmpeg` in the `PATH`:
+Programs for the computer, not for the goggles: six in Python and [one in C](#cellsc-a-lossless-recording-to-video). `flight_report.py` needs only Python, the other Python ones Python 3.10 or newer, `numpy`, `opencv-python` and `ffmpeg` in the `PATH`:
 
 ```bash
 python3 -m venv venv && venv/bin/pip install numpy opencv-python
 ```
 
 The files you give them are only read; results go into new files.
+
+## `cells2video.py`: lossless recordings to MP4, the easy way
+
+```bash
+python3 tools/cells2video.py                         # every card with an OpenOFDM folder -> ./OpenOFDM-videos/
+python3 tools/cells2video.py /Volumes/SDCARD -o ~/Movies/fpv --small
+python3 tools/cells2video.py OFDM_0007.cells         # single files work too
+```
+
+Needs only Python 3.8+, `ffmpeg` and, once, a C compiler: it builds [`cells`](#cellsc-a-lossless-recording-to-video) next to itself. Every recording becomes one MP4 at the camera's 60 fps, 1280x720, with the OSD drawn in and broken blocks hidden as the goggles show them; a recording split into parts (`OFDM_0001.cells`, `OFDM_0001_2.cells`) becomes one video. Videos that exist already are skipped (`--force`).
+
+| Option | |
+|---|---|
+| `-o FOLDER` | where the videos go (default `./OpenOFDM-videos`) |
+| `--small` | smaller files for sharing (crf 23 instead of 16) |
+| `--no-osd` | without the flight controller's OSD |
+| `--raw` | broken blocks as received, not hidden: to compare reception |
+| `--native` | the picture's own 960x720 pixels |
+| `--list` | only list what is on the card, with sizes and lengths |
+
+Windows: in WSL (Ubuntu) the card is under `/mnt/<letter>`. Native Windows is not supported yet (the converter uses POSIX pipes).
 
 ## `dvrfix.py`: a Goggles 3 recording at a steady 60 fps
 

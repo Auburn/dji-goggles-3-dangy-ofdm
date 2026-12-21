@@ -3,6 +3,27 @@
 All notable changes to OpenOFDM. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions marked `-experimental` are test builds: fly them only where losing the picture is safe.
 
+## [v0.2.2] – lossless recording by default, recordings to video in one command
+
+- **Recording: Lossless (60 fps)** is the new default. With *Both*, DJI's own recording often broke up while the
+  lossless one ran beside it. Who chose *Both* or another value keeps it; *Both* is still in the menu.
+- **`tools/cells2video.py`**: turns the lossless recordings on the SD card into normal MP4 videos (60 fps, 1280x720,
+  OSD drawn in, broken blocks hidden as in the goggles) with `python3 tools/cells2video.py`. It finds the card,
+  builds the converter once and joins split recordings. Options `--small`, `--raw`, `--no-osd`, `--list`.
+  Needs ffmpeg and a C compiler; on Windows WSL.
+- README: new section "Your recordings as videos"; SETTINGS and tools/README describe the new default and script.
+
+## [v0.2.1] – in the tinkerglass mod catalog
+
+Same mod as v0.2.0-experimental, now released the official way: the tag builds `tinkerglass-mod.zip` with
+tinkerglass' release workflow, with build provenance, and announces it to the tinkerglass mod catalog.
+
+- Listed in the catalog of tinkerglass 0.5.0 (dev.tinkerglass.org) as an untrusted mod: turn on
+  **Developer → allow untrusted mods** to see it.
+- tinkerglass 0.4.0 users: keep using the full download (`tinkerglass-0.4.0-…` zip).
+- `mod.json`: plain version number (the catalog takes no prereleases; the mod stays `alpha`), authors fpvdangy,
+  yi5, earlynerd.
+
 ## [v0.2.0-experimental] – for tinkerglass v0.4.0
 
 First release. Needs DJI Goggles 3 on firmware 01.00.1600 and tinkerglass v0.4.0.
@@ -46,6 +67,7 @@ First release. Needs DJI Goggles 3 on firmware 01.00.1600 and tinkerglass v0.4.0
 - The watchdog's error limit matches what the log counts (−6.5 dB by power).
 - Continual pilots on comb positions are no longer scaled wrongly (DSP 4 antennas).
 - Antenna weights stay right when the window is centred.
+- Panel: the 60 Hz timing is set before the output is switched, and the radio is held in reset for 120 ms on start-up (both by Spacebug).
 
 ### Known issues
 
@@ -56,4 +78,5 @@ First release. Needs DJI Goggles 3 on firmware 01.00.1600 and tinkerglass v0.4.0
   the bench and camera, compare only numbers from the same setup.
 - Panel at camera rate, Write into the shown picture, and settings marked "simulated" or "not flown" are for testing.
 
+[v0.2.1]: https://github.com/fpvdangy/dji-goggles-3-dangy-ofdm/releases/tag/v0.2.1
 [v0.2.0-experimental]: https://github.com/fpvdangy/dji-goggles-3-dangy-ofdm/releases/tag/v0.2.0-experimental

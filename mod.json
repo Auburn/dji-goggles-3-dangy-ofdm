@@ -3,10 +3,14 @@
   "sdk": "^1.5.0",
   "id": "open_ofdm",
   "name": "OpenOFDM",
-  "version": "0.2.0-experimental",
+  "version": "0.2.2",
   "summary": "OpenOFDM 5.8 GHz digital FPV receiver using the goggles' own Sparrow2 radio.",
   "description": "Receives 5.8 GHz OFDM digital FPV video on DJI Goggles 3 with the built-in Sparrow2 radio, no external module. Demodulates on the radio chip (DSP, recommended: lowest latency) or on the main processor (E3T, for 540p60). E3T demodulator by yi5 (0x796935), DSP engine by earlynerd, based on fpvDROID/kepyur's OFDM decoder and OpenDJI/tinkerglass's Sparrow2 receive hook. Alpha: firmware 01.00.1600 only.",
-  "authors": [{ "name": "0x796935" }],
+  "authors": [
+    { "name": "fpvdangy", "github": "https://github.com/fpvdangy" },
+    { "name": "yi5 (0x796935)", "github": "https://github.com/0x796935" },
+    { "name": "earlynerd", "github": "https://github.com/earlynerd" }
+  ],
   "license": "AGPL-3.0-or-later",
   "links": {
     "source": "https://github.com/fpvdangy/dji-goggles-3-dangy-ofdm",
@@ -102,10 +106,10 @@
     "recording": {
       "type": "enum",
       "label": "Recording",
-      "default": "Both",
+      "default": "Lossless (60 fps)",
       "options": ["Off", "DJI (30 fps)", "Lossless (60 fps)", "Both"],
       "live": true,
-      "help": "What Record and the radio switch start. Lossless: every picture, 620 MB/min, folder OpenOFDM, plays via tools/cells."
+      "help": "What Record and the radio switch start. Lossless: every picture, 620 MB/min, folder OpenOFDM; tools/cells2video.py makes MP4s."
     },
     "rec_start": {
       "type": "enum",
