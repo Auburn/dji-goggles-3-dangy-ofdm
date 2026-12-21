@@ -115,6 +115,11 @@ struct s2_auto_fe {
     int32_t  good_last;
     uint32_t good_run;
     uint32_t agc_backs;
+    uint32_t good_age;       /* AGC ticks since good_db was last confirmed */
+    uint32_t over_n, over_bad; /* s2_agc_over_note: ticks of the window that runs, bad ones of them */
+    uint32_t over_chain;     /* ticks left in which a further step may follow the last one */
+    uint32_t over_lock;      /* ticks the rule waits after steps that did not help */
+    uint32_t over_steps;
 };
 
 /* Static BSS fold buffers for 4x-faster O(N/2) even-offset CP acquisition (6.3 KiB in AP DTCM) */
@@ -480,16 +485,31 @@ static inline void s2_agc_good_note(struct s2_auto_fe *fe, float evm_avg)
     }
     if (evm_avg < 0.0f || evm_avg >= S2_AGC_GOOD_EVM) { fe->good_run = 0u; return; }
     if (fe->good_run < S2_AGC_GOOD_CHUNKS) fe->good_run++;
-    if (fe->good_run >= S2_AGC_GOOD_CHUNKS) fe->good_db = fe->good_last;
+    if (fe->good_run >= S2_AGC_GOOD_CHUNKS) { fe->good_db = fe->good_last; fe->good_age = 0u; }
 }
 
 static inline void s2_auto_apply_gain(uint32_t ant_mask, int32_t gain_db);
 
-/* 1: the gain went back to good_db */
-static inline int s2_agc_back(struct s2_auto_fe *fe)
+/* The overload these guard against has a signal far above the noise: at +45 dB the noise alone is int8 rms 1..2, a signal
+ * that carries nothing at rms 8 or more is ~15 dB above it. A weak signal at the edge of range stays below. */
+#define S2_AGC_STRONG_RMS   8u
+#define S2_AGC_BACK_MAX_DB  12      /* at most so far down with one restart */
+#define S2_AGC_GOOD_TICKS   2000u   /* 10 s: a good_db not confirmed for so long is forgotten */
+
+static inline uint32_t s2_agc_max_rms(const struct s2_auto_fe *fe)
 {
-    if (fe->gain_hold || fe->agc_a2.gain_db <= fe->good_db + S2_AGC_BACK_DB) return 0;
-    const int32_t  g  = fe->good_db;
+    uint32_t m = fe->rms_a2 > fe->rms_a3 ? fe->rms_a2 : fe->rms_a3;
+    if (fe->fmt_4x8b) {
+        if (fe->rms_a0 > m) m = fe->rms_a0;
+        if (fe->rms_a1 > m) m = fe->rms_a1;
+    } else {
+        m /= 20u;   /* 2x16-bit: the 280 target stands for int8 14 */
+    }
+    return m;
+}
+
+static inline void s2_agc_set_all(struct s2_auto_fe *fe, int32_t g)
+{
     const uint32_t hi = (g >= S2_AGC_LNA_HI_MIN) ? 1u : 0u;
     struct s2_agc_ch *ch[4] = { &fe->agc_a0, &fe->agc_a1, &fe->agc_a2, &fe->agc_a3 };
     for (uint32_t a = 0u; a < 4u; a++) {
@@ -503,7 +523,60 @@ static inline int s2_agc_back(struct s2_auto_fe *fe)
     fe->good_run  = 0u;
     s2_auto_apply_gain(fe->ant_mask, g);
     fe->agc_updates++;
+}
+
+/* 1: the gain went back towards good_db. Called before the demodulator starts anew, so the new gain is in its first
+ * symbols. Only for a signal that is strong (a restart at the edge of range must not throw the gain back to what it was
+ * near by), by at most 12 dB, and only with a good_db that is recent. */
+static inline int s2_agc_back(struct s2_auto_fe *fe)
+{
+    if (fe->gain_hold || fe->good_age >= S2_AGC_GOOD_TICKS || fe->agc_a2.gain_db <= fe->good_db + S2_AGC_BACK_DB ||
+        s2_agc_max_rms(fe) < S2_AGC_STRONG_RMS) return 0;
+    int32_t g = fe->good_db;
+    if (g < fe->agc_a2.gain_db - S2_AGC_BACK_MAX_DB) g = fe->agc_a2.gain_db - S2_AGC_BACK_MAX_DB;
+    s2_agc_set_all(fe, g);
     fe->agc_backs++;
+    return 1;
+}
+
+/* Overload without a restart. The analog stages saturate before the sampler: the samples stay at rms 8..22, inside the
+ * dead band, so the rms AGC holds the gain while the symbols carry nothing, and the demodulator need not start anew.
+ * One AGC tick each: a tick counts when the gain is high, the signal strong and the error bad (or there is none). After
+ * a window of 32 ticks (160 ms) with three quarters of them so, the gain goes 12 dB down; within 64 ticks after such a
+ * step another may follow down to the low LNA range. Steps that end without a clean window lock the rule for 2 s, the
+ * normal AGC brings the gain back up meanwhile; so a signal that is bad for another reason costs one try every 2 s. */
+#define S2_AGC_OVER_DB      40
+#define S2_AGC_OVER_WIN     32u
+#define S2_AGC_OVER_STEP    12
+#define S2_AGC_OVER_CHAIN   64u
+#define S2_AGC_OVER_LOCK    400u
+#define S2_AGC_OVER_EVM     0.1f    /* -10 dB */
+
+/* 1: the gain was stepped down */
+static inline int s2_agc_over_note(struct s2_auto_fe *fe, float evm_avg, int lost)
+{
+    if (fe->good_age < S2_AGC_GOOD_TICKS) fe->good_age++;               /* ages also while the signal is lost */
+    if (fe->over_lock) { fe->over_lock--; return 0; }
+    if (fe->over_chain && !--fe->over_chain) fe->over_lock = S2_AGC_OVER_LOCK;  /* the last step did not help */
+    const int32_t g   = fe->agc_a2.gain_db;
+    const int32_t min = fe->over_chain ? S2_AGC_LNA_HI_MIN : S2_AGC_OVER_DB;
+    const int bad     = lost || evm_avg < 0.0f || evm_avg >= S2_AGC_OVER_EVM;
+    if (fe->gain_hold || g < min || s2_agc_max_rms(fe) < S2_AGC_STRONG_RMS) {
+        fe->over_n = fe->over_bad = 0u;
+        return 0;
+    }
+    fe->over_n++;
+    fe->over_bad += bad ? 1u : 0u;
+    if (fe->over_n < S2_AGC_OVER_WIN) return 0;
+    const int over = 4u * fe->over_bad >= 3u * fe->over_n;
+    fe->over_n = fe->over_bad = 0u;
+    if (!over) { fe->over_chain = 0u; return 0; }                     /* clean again: done */
+    int32_t to = g - S2_AGC_OVER_STEP;
+    if (to < S2_AGC_LNA_HI_MIN) to = S2_AGC_LNA_HI_MIN;
+    if (to >= g) return 0;
+    s2_agc_set_all(fe, to);
+    fe->over_steps++;
+    fe->over_chain = S2_AGC_OVER_CHAIN;
     return 1;
 }
 

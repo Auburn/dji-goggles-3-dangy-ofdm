@@ -1605,8 +1605,8 @@ static int s2_stream_restart(volatile struct s2_dsp_rpc_mbox *mb, uint32_t pend_
         at_limit = (fe->nco_hz <= lo || fe->nco_hz >= hi);
     }
     const int keep = s2_keep_ok(kp, moved, at_limit);
+    if (fe) (void)s2_agc_back(fe);   /* first, so the demodulator starts with the new gain */
     s2_demod_restart(mb, pend_b, ants, keep);
-    if (fe) (void)s2_agc_back(fe);
     return keep;
 }
 
@@ -3516,6 +3516,7 @@ static void handle_usb_cmd(const struct s2_usb_cmd *c)
                     }
                     fe.share_q8 = g_ap_share_q8;
                     uint32_t prev_agc_upd = fe.agc_updates;
+                    (void)s2_agc_over_note(&fe, g_ofdm_dem.evm_avg, g_ofdm_dem.lost_ref || !g_ofdm_dem.locked);
                     uint32_t wr_p_fe = s2_rxdfe_write_ptr();
                     uint32_t wr_s_fe = (wr_p_fe >= rx_ring_base && wr_p_fe < rx_ring_base + rx_ring_len)
                                        ? (((wr_p_fe - rx_ring_base) >> 3) & ring_mask) : rd_samp;

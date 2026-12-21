@@ -23,6 +23,7 @@ static struct s2_ofdm_sym_pkt p[32];
 static rl_t t;
 static uint32_t k, sym, ovr, proc;
 static char all[200000];
+static int mid;                                                         /* builds and moves while the chunk is sent */
 
 static void chunk(int image, int bad_from, int bad_to) {                /* bad_from..bad_to: symbols of this chunk */
     if (image) {
@@ -32,9 +33,11 @@ static void chunk(int image, int bad_from, int bad_to) {                /* bad_f
     k++;
     proc += 900u;
     for (int i = 0; i < 32; i++) {
+        /* as the AP does: banks of 4 are put one by one, and between them weights are built and the window moves */
+        if (image && mid && i && !(i & 3)) { s2_rxlog_built(sym, 150u * 416u); s2_rxlog_moved(2, sym); }
         p[i].magic = S2_OFDM_SYM_PKT_MAGIC;
         p[i].sym_idx = sym++;
-        p[i].reserved = image ? g_rxlog.w[i] : 0u;
+        p[i].reserved = image ? g_rxlog_out[i] : 0u;
     }
     const int r = rl_chunk(&t, p, 32);
     CHECK(r == (image ? 1 : 0));
@@ -47,7 +50,7 @@ static void chunk(int image, int bad_from, int bad_to) {                /* bad_f
 }
 static void fresh(void) {
     memset(&t, 0, sizeof t); memset(&d, 0, sizeof d); memset(&fe, 0, sizeof fe);
-    k = sym = ovr = proc = 0; all[0] = 0;
+    k = sym = ovr = proc = 0; all[0] = 0; mid = 0;
     s2_rxlog_reset();
     fe.agc_a0.gain_db = fe.agc_a1.gain_db = fe.agc_a2.gain_db = fe.agc_a3.gain_db = 14;
     fe.agc_updates = 5; fe.cp_coh_q10 = 900; fe.state = 2;
@@ -62,6 +65,14 @@ int main(void) {
     fresh();
     for (int i = 0; i < 40; i++) chunk(0, i == 20 ? 0 : 99, 31);
     CHECK(!all[0] && !rl_line(&t, line, sizeof line));
+
+    /* locked, the CP builds weights and the window moves while a chunk's banks go out: every block still counts,
+     * and what came in the meantime is told with the next one */
+    fresh();
+    mid = 1;
+    for (int i = 0; i < 6; i++) chunk(1, 99, 31);
+    CHECK(t.n == 6u);
+    CHECK(rl_line(&t, line, sizeof line) && strstr(line, "n=6 ") && strstr(line, "builds=35 ") && strstr(line, "time=35(+70)"));
 
     /* quiet: the figures come through */
     fresh();

@@ -74,12 +74,15 @@ static inline uint32_t s2_rxlog_sum(const uint32_t w[S2_RXLOG_WORDS])
 #ifdef S2_RXLOG
 /* ---- AP only; included after the state it tells about ---- */
 static union { struct s2_rxlog b; uint32_t w[S2_RXLOG_WORDS]; } g_rxlog;
+/* What the packets carry: a copy made when the block is complete. Weight builds and window moves count on in g_rxlog
+ * while the chunk's banks are sent; written from g_rxlog itself, the words no longer matched their sum. */
+static uint32_t g_rxlog_out[S2_RXLOG_WORDS];
 static uint32_t g_rxlog_w_sym;          /* sym_in when the weights were taken */
 static uint32_t g_rxlog_age, g_rxlog_build_max;
 
 static inline void s2_rxlog_reset(void)
 {
-    for (uint32_t i = 0u; i < S2_RXLOG_WORDS; i++) g_rxlog.w[i] = 0u;
+    for (uint32_t i = 0u; i < S2_RXLOG_WORDS; i++) g_rxlog.w[i] = g_rxlog_out[i] = 0u;
     g_rxlog_w_sym = g_rxlog_age = g_rxlog_build_max = 0u;
 }
 
@@ -153,6 +156,7 @@ static __attribute__((noinline)) void s2_rxlog_take(const struct s2_ofdm_demod *
     b->ap_us   = ap_us;
     b->dsp_us  = dsp_us;
     b->sum     = s2_rxlog_sum(g_rxlog.w);
+    for (uint32_t i = 0u; i < S2_RXLOG_WORDS; i++) g_rxlog_out[i] = g_rxlog.w[i];
 }
 
 /* The packets of a stream lie in buffers of 32, each on a 16 KiB boundary: the address tells the word */
@@ -160,7 +164,7 @@ static inline void s2_rxlog_put(const uint32_t *pkt_axi, uint32_t n)
 {
     uint32_t i = (pkt_axi[0] & 0x3fffu) / (uint32_t)sizeof(struct s2_ofdm_sym_pkt);
     for (uint32_t f = 0u; f < n; f++, i++)
-        ((struct s2_ofdm_sym_pkt *)(uintptr_t)pkt_axi[f])->reserved = g_rxlog.w[i & (S2_RXLOG_WORDS - 1u)];
+        ((struct s2_ofdm_sym_pkt *)(uintptr_t)pkt_axi[f])->reserved = g_rxlog_out[i & (S2_RXLOG_WORDS - 1u)];
 }
 #define S2_RXLOG_RESET()          s2_rxlog_reset()
 #define S2_RXLOG_BUILT(sym, cyc)  s2_rxlog_built(sym, cyc)
