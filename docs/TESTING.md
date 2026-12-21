@@ -8,16 +8,16 @@ Best is a tester who has **both** goggles: Goggles 3 with this mod, and the vide
 - Goggles 3 need firmware `01.00.1600`. [Install the mod](../README.md#install) into memory only: a restart removes it.
 - Use 720p60, a channel and a power that are allowed where you are, and set **RF Band** to **Wide**.
 - A quad on the bench gets hot: blow air at it, use low power and unplug it between the runs.
-- After a change of **Reception engine** or **Weights that follow**, press **BACK** and open the channel again.
+- Set **Settings** to `Advanced` to see all settings. After a change of **Engine**, press **BACK** and open the channel again.
 - Leave every setting that is not named here at its default.
 
 ## The three setups
 
-| | Reception engine | Also on |
+| | Engine | Also on |
 |---|---|---|
-| **A** | `E3T` | nothing (the defaults) |
-| **B** | `E3T` | *Receiver* `v4` |
-| **C** | `DSP 4 antennas` | *Weights that follow* |
+| **A** | `E3T` | nothing |
+| **B** | `E3T` | *E3T receiver* `v4` |
+| **C** | `DSP (recommended)` | nothing (the defaults) |
 
 If you only have time for two, take **A** and **C**.
 

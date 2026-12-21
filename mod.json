@@ -5,7 +5,7 @@
   "name": "OpenOFDM",
   "version": "0.1.0",
   "summary": "OpenOFDM 5.8 GHz digital FPV receiver using the goggles' own Sparrow2 radio.",
-  "description": "Receives 5.8 GHz OFDM digital FPV video on DJI Goggles 3 with the built-in Sparrow2 radio, no external module. Demodulates on the main processor (E3T, default) or on the radio chip (DSP, experimental). Based on fpvDROID/kepyur's OFDM decoder and OpenDJI/tinkerglass's Sparrow2 receive hook. Alpha: firmware 01.00.1600 only.",
+  "description": "Receives 5.8 GHz OFDM digital FPV video on DJI Goggles 3 with the built-in Sparrow2 radio, no external module. Demodulates on the radio chip (DSP, recommended: lowest latency) or on the main processor (E3T, for 540p60). Based on fpvDROID/kepyur's OFDM decoder and OpenDJI/tinkerglass's Sparrow2 receive hook. Alpha: firmware 01.00.1600 only.",
   "authors": [{ "name": "0x796935" }],
   "license": "AGPL-3.0-or-later",
   "links": {
@@ -20,21 +20,18 @@
     "streams IQ samples or demodulated symbols over USB and decodes OFDM digital FPV video (720p60, 540p60, 540p90, 1080p30) with MSP DisplayPort OSD, using up to 4 antennas",
     "draws the video on the VIDEO0 plane and a reception HUD on core.display's overlay card",
     "hides stock link messages, keeps the goggles awake and caches background-clip polls while running",
-    "records with the goggles' recorder by the Record button or a radio switch (Betaflight AUX value in the OSD)",
-    "optionally opens the last channel after power-on",
+    "records with the goggles' recorder, losslessly, or both, by the Record button, a radio switch (Betaflight AUX value in the OSD) or at the first picture",
+    "opens the last channel after power-on (can be turned off)",
     "adds OPENOFDM to Select Aircraft, a channel selector to Apps and a status row to Home",
-    "development: Next test and Restart tests step through data/open_ofdm/testplan.txt"
+    "development: data/open_ofdm/dev.conf switches and testplan.txt (Next test on What do these do?)"
   ],
   "assets": ["assets/icon.rgba", "assets/dsp_boot.bin", "assets/dsp_rpc.bin", "assets/ap_ofdm.bin", "assets/ap_ofdm4.bin", "assets/cp_ofdm4.bin", "assets/dsp_rpc4.bin", "assets/ap_ofdm4f2.bin", "assets/cp_ofdm4f2.bin", "assets/cp_ofdm4g2.bin", "assets/ap_ofdm4fl2.bin", "assets/ap_ofdm4u3.bin", "assets/cp_ofdm4u2.bin", "assets/ap_ofdm4s2.bin", "assets/cp_ofdm4s2.bin", "assets/ap_ofdm4sl2.bin", "assets/ap_ofdm4h2.bin", "assets/ap_ofdm4hl2.bin", "assets/ap_ofdm4sh2.bin", "assets/ap_ofdm4shl2.bin"],
   "build": {
     "preload": { "src": ["entry.c", "clip_poll.c", "stock_ui.c", "aircraft.c", "record.c", "rec_times.c", "movtime.c"] },
     "bins": {
       "channels": { "src": ["channels.c"], "use": ["ui"] },
-      "open_ofdm_view": {
-        "src": ["view/*.c"],
-        "libs": ["dl", "m"],
-        "cflags": ["-O3", "-ffast-math", "-mcpu=cortex-a55"]
-      }
+      "explain": { "src": ["explain.c"], "use": ["ui"] },
+      "open_ofdm_view": { "src": ["view/*.c"], "libs": ["dl", "m"], "cflags": ["-O3", "-ffast-math", "-mcpu=cortex-a55"] }
     },
     "images": {
       "radio_hook.bin": { "src": "hook/hook.c", "ld": "hook/hook.ld", "max": 24576 },
@@ -42,225 +39,48 @@
       "radio_hook_pair.bin": { "src": "hook/hook_pair.c", "ld": "hook/hook.ld", "max": 24576 },
       "cp_hook_pair.bin": { "src": "hook/cp_hook_pair.c", "ld": "hook/cp_hook.ld", "max": 6912 },
       "cp_ofdm.bin": { "src": "hook/cp_ofdm.c", "ld": "hook/cp_ofdm.ld", "max": 32768 },
-      "l1c_ofdm.bin": { "src": "hook/l1c_ofdm.c", "ld": "hook/l1c_ofdm.ld", "max": 65536 },
+      "l1c_ofdm.bin": {
+        "src": "hook/l1c_ofdm.c",
+        "ld": "hook/l1c_ofdm.ld",
+        "max": 65536
+      },
       "l1c_ofdm4.bin": { "src": "ant4/hook/l1c_ofdm.c", "ld": "ant4/hook/l1c_ofdm.ld", "max": 65536 },
       "l1c_ofdm4u.bin": { "src": "ant4u/hook/l1c_ofdm.c", "ld": "ant4u/hook/l1c_ofdm.ld", "max": 65536 }
     }
   },
   "config": {
+    "ui_mode": {
+      "type": "enum",
+      "label": "Settings",
+      "default": "Simple",
+      "options": ["Simple", "Advanced"],
+      "live": true,
+      "help": "Simple: the main settings. Advanced: all of them. What do these do? explains them."
+    },
     "engine": {
       "type": "enum",
-      "label": "Reception engine",
-      "default": "E3T",
-      "options": ["E3T", "DSP", "DSP 4 antennas", "DSP 4 antennas (upstream)"],
+      "label": "Engine",
+      "default": "DSP (recommended)",
+      "options": ["DSP (recommended)", "E3T"],
       "live": true,
-      "help": "E3T (yi5, default): main processor, 4 antennas. DSP (earlynerd, experimental): radio chip, 2 antennas; 4 antennas: wide band only; upstream: his newer version, never flown here. A failing DSP engine shows a message. Applies at the next channel open."
+      "help": "DSP: radio chip, 4 antennas, lowest latency. E3T: main processor, about 10 ms more, needed for 540p60. Next channel open."
     },
     "rx": {
       "type": "enum",
-      "label": "Receiver",
+      "label": "E3T receiver",
       "default": "Flown",
-      "options": [
-        "Flown",
-        "v3",
-        "v4"
-      ],
+      "options": ["Flown", "v3", "v4"],
       "live": true,
-      "help": "E3T only. Flown: most flights. v3 (not flown): new gain control, surer lock. v4 (few flights): also better channel estimate, holds lock through fades. Retunes (1-2 s no picture): change on the ground."
-    },
-    "weights": {
-      "type": "enum",
-      "label": "Weights that follow (DSP 4 antennas)",
-      "default": "Off",
-      "options": ["Off", "On", "Faster", "On + corrected", "Faster + corrected", "Steadier", "Steadier + corrected"],
-      "live": true,
-      "help": "DSP 4 antennas only, not upstream. Off: stock radio firmware. On (few flights): weights follow fast motion. Faster (1 flight): also predicts. Corrected, Steadier (+0.47 ms latency): simulated only. Applies at the next channel open."
-    },
-    "rx_log": {
-      "type": "bool",
-      "label": "Extra reception log",
-      "default": false,
-      "live": true,
-      "help": "Never run on the radio. With Weights that follow: the chip's gain, levels and weights in the log, for diagnosis. Applies at the next channel open."
+      "help": "Flown: most flights. v3: new gain control (not flown). v4: better channel estimate, holds lock in fades. Retunes.",
+      "when": { "ui_mode": "Advanced", "engine": "E3T" }
     },
     "dc_frame": {
       "type": "bool",
       "label": "DC per radio frame",
       "default": true,
       "live": true,
-      "help": "v3/v4: removes the receiver's DC offset every radio frame, for weak signals. Retunes."
-    },
-    "pair": {
-      "type": "bool",
-      "label": "Combine per carrier",
-      "default": false,
-      "live": true,
-      "help": "Never run on the radio. v4, Quad, wide band: best antenna mix per carrier, 2x USB data. Reloads the radio, 8 s no picture: never in flight."
-    },
-    "ant_fast": {
-      "type": "bool",
-      "label": "Faster antenna weights",
-      "default": false,
-      "live": true,
-      "help": "Simulated only. v4, 4 antennas: antenna weights every 0.8 ms instead of 1.6 ms. Retunes."
-    },
-    "look_short": {
-      "type": "bool",
-      "label": "Look ahead less",
-      "default": false,
-      "live": true,
-      "help": "Simulated only. v4: 11 symbols look-ahead instead of 15: 0.15 ms less latency, more errors in fast motion. Retunes."
-    },
-    "at_start": {
-      "type": "bool",
-      "label": "Open at power-on",
-      "default": false,
-      "live": true,
-      "help": "Opens the last channel once after power-on (E3T only). Not while Analog has the radio."
-    },
-    "band": {
-      "type": "enum",
-      "label": "RF Band",
-      "default": "Auto",
-      "options": ["Auto", "Wide (27 MS/s / 720p60)", "Narrow (20.48 MS/s / 540p60)"],
-      "live": true,
-      "help": "Auto detects Wide (720p60, 540p90, 1080p30) or Narrow (540p60) on each tune; DSP: Wide."
-    },
-    "aspect": {
-      "type": "enum",
-      "label": "Picture",
-      "default": "16:9 Fullscreen",
-      "options": ["16:9 Fullscreen", "Native (1:1)", "Camera shape"],
-      "live": true,
-      "help": "16:9 Fullscreen fills the panel. Native: pixel for pixel. Camera shape: 4:3 with black sides, for 4:3 cameras and 540 modes."
-    },
-    "c2d": {
-      "type": "enum",
-      "label": "Stretch with the 2D unit",
-      "default": "Off",
-      "options": ["Off", "4 strips", "9 strips", "15 strips"],
-      "live": true,
-      "help": "Never run on the goggles. The 2D unit stretches the picture in strips: 1.5 ms (15) to 5 ms (4) more latency by calculation. Needs a stretched Picture, Write into the shown picture off."
-    },
-    "early": {
-      "type": "bool",
-      "label": "Early display",
-      "default": true,
-      "live": true,
-      "help": "Shows each picture before its last rows are written: up to 10 ms less latency. Turn off if the bottom tears."
-    },
-    "match": {
-      "type": "bool",
-      "label": "Panel at camera rate",
-      "default": false,
-      "live": true,
-      "help": "Experimental. Panel at the camera's 60 Hz: less latency, even motion. Goes black briefly when set, only while the OSD shows DISARMED if it can. Needs Early display, a stretched Picture. 720p60 flown. Recorder: 30 pictures/s."
-    },
-    "panel_rows": {
-      "type": "bool",
-      "label": "Panel reads rows faster",
-      "default": false,
-      "live": true,
-      "help": "Simulated only. With Panel at camera rate: reads rows faster, bottom up to 1 ms sooner. Set before opening a channel. Turn off if the bottom tears."
-    },
-    "match_first": {
-      "type": "bool",
-      "label": "Set the panel first",
-      "default": false,
-      "live": true,
-      "help": "Not flown. A recording waits for the panel to be set (6 s at most, WAIT); while DISARMED a running one restarts in a new file. In flight nothing changes."
-    },
-    "direct": {
-      "type": "bool",
-      "label": "Write into the shown picture",
-      "default": false,
-      "live": true,
-      "help": "Experimental, bench only. Writes rows straight into the shown picture; tear line at 100 Hz. Needs Early display and 16:9 Fullscreen."
-    },
-    "lost": {
-      "type": "bool",
-      "label": "Signal lost warning",
-      "default": false,
-      "live": true,
-      "help": "Not flown. SIGNAL LOST on a picture still for 0.3 s; then waits for a whole picture."
-    },
-    "broken": {
-      "type": "enum",
-      "label": "Broken blocks",
-      "default": "Show",
-      "options": ["Show", "Soften", "Hide", "Soften + hide", "Hide rows"],
-      "live": true,
-      "help": "Soften: bad blocks drawn soft, no colour flashes; thin wires can vanish. Hide (not flown): single odd blocks replaced from the last pictures. Hide rows: also whole doubted rows."
-    },
-    "rec_switch": {
-      "type": "bool",
-      "label": "Record by radio switch",
-      "default": false,
-      "live": true,
-      "help": "Records by &0..&9 in the OSD (Betaflight AUX value). Off when watching other pilots."
-    },
-    "rec_all": {
-      "type": "bool",
-      "label": "Record all 60 pictures",
-      "default": false,
-      "live": true,
-      "help": "Not tested on the goggles. With Panel at camera rate, recordings get all 60 pictures/s. Changes a value in DJI's media service."
-    },
-    "rec_times": {
-      "type": "bool",
-      "label": "Recordings at true speed",
-      "default": false,
-      "live": true,
-      "help": "Hardly tested. Rewrites finished files' frame times so they play at true speed."
-    },
-    "cells": {
-      "type": "enum",
-      "label": "Lossless recording",
-      "default": "Off",
-      "options": ["Off", "Both", "Lossless only"],
-      "live": true,
-      "help": "Not flown. Writes the pictures as received, 620 MB/min, folder OpenOFDM; Both: also the goggles' recording. Plays on a computer via tools/cells.c."
-    },
-    "osd": {
-      "type": "bool",
-      "label": "OpenOFDM OSD",
-      "default": true,
-      "live": true,
-      "help": "Shows the flight controller's MSP DisplayPort OSD."
-    },
-    "osd_font": {
-      "type": "enum",
-      "label": "OSD characters",
-      "default": "Letters only",
-      "options": ["Letters only", "With symbols", "Betaflight font"],
-      "live": true,
-      "help": "With symbols: Betaflight's signs too. Betaflight font: also its small letters."
-    },
-    "warnings": {
-      "type": "enum",
-      "label": "Warnings",
-      "default": "Off",
-      "options": ["Off", "Signal and battery", "Recording too"],
-      "live": true,
-      "help": "WEAK SIGNAL, goggles battery at 15 %; Recording too: NO REC when armed or switched on but not recording, SD card missing or full."
-    },
-    "scan_open": {
-      "type": "bool",
-      "label": "Open what the scan finds",
-      "default": false,
-      "live": true,
-      "help": "Opens the channel when Scan Now finds a single transmitter; with two, you choose."
-    },
-    "gain": {
-      "type": "int",
-      "label": "RF gain at the start",
-      "default": 12,
-      "min": 0,
-      "max": 35,
-      "step": 1,
-      "unit": " dB",
-      "live": true,
-      "help": "Starting gain, also for the scan; then it follows the signal: normally leave it."
+      "help": "v3/v4: removes the DC offset every radio frame, for weak signals. Retunes.",
+      "when": { "ui_mode": "Advanced", "engine": "E3T", "rx": ["v3", "v4"] }
     },
     "diversity": {
       "type": "enum",
@@ -268,15 +88,139 @@
       "default": "Quad (4 antennas)",
       "options": ["Quad (4 antennas)", "Single (strongest)"],
       "live": true,
-      "help": "Quad: switches to the strongest of 4 antennas. Single: the strongest at tune time."
+      "help": "Quad: the strongest of 4 antennas. Single: the strongest at tune time.",
+      "when": { "ui_mode": "Advanced", "engine": "E3T" }
+    },
+    "broken": {
+      "type": "enum",
+      "label": "Glitch cleanup",
+      "default": "Hide",
+      "options": ["Show", "Soften", "Hide", "Hide rows"],
+      "live": true,
+      "help": "Soften: bad blocks drawn soft. Hide: odd blocks from the last pictures; Hide rows: whole rows too. E3T: Hide softens.",
+      "when": { "ui_mode": "Advanced" }
+    },
+    "recording": {
+      "type": "enum",
+      "label": "Recording",
+      "default": "Both",
+      "options": ["Off", "DJI (30 fps)", "Lossless (60 fps)", "Both"],
+      "live": true,
+      "help": "What Record and the radio switch start. Lossless: every picture, 620 MB/min, folder OpenOFDM, plays via tools/cells."
+    },
+    "rec_start": {
+      "type": "enum",
+      "label": "Start recording",
+      "default": "With switch or button",
+      "options": ["With switch or button", "As soon as the picture is there"],
+      "live": true,
+      "help": "Switch: &0..&9 in the OSD (Betaflight AUX value). Or once by itself at the first picture."
+    },
+    "at_start": {
+      "type": "bool",
+      "label": "Resume last channel",
+      "default": true,
+      "live": true,
+      "help": "Opens the last channel after power-on. Not while Analog has the radio."
+    },
+    "osd": {
+      "type": "bool",
+      "label": "OSD",
+      "default": true,
+      "live": true,
+      "help": "The flight controller's MSP DisplayPort OSD."
     },
     "hud_side": {
       "type": "enum",
-      "label": "Reception HUD",
+      "label": "HUD",
       "default": "Center",
       "options": ["Center", "Right", "Left", "Off"],
       "live": true,
-      "help": "Antenna, channel, signal, mode, battery. Center: a strip at the top or bottom edge."
+      "help": "Antenna, channel, signal, mode, battery. Center: a strip at the edge."
+    },
+    "band": {
+      "type": "enum",
+      "label": "RF Band",
+      "default": "Auto",
+      "options": ["Auto", "Wide (27 MS/s / 720p60)", "Narrow (20.48 MS/s / 540p60)"],
+      "live": true,
+      "help": "Auto detects Wide (720p60, 540p90, 1080p30) or Narrow (540p60); DSP: Wide.",
+      "when": { "ui_mode": "Advanced" }
+    },
+    "aspect": {
+      "type": "enum",
+      "label": "Picture",
+      "default": "16:9 Fullscreen",
+      "options": ["16:9 Fullscreen", "Native (1:1)", "Camera shape"],
+      "live": true,
+      "help": "16:9 Fullscreen fills the panel. Native: pixel for pixel. Camera shape: 4:3 with black sides, for 4:3 cameras and 540 modes.",
+      "when": { "ui_mode": "Advanced" }
+    },
+    "early": {
+      "type": "bool",
+      "label": "Early display",
+      "default": true,
+      "live": true,
+      "help": "Shows each picture before its last rows are written: up to 10 ms less latency. Off if the bottom tears.",
+      "when": { "ui_mode": "Advanced" }
+    },
+    "match": {
+      "type": "bool",
+      "label": "Panel at camera rate",
+      "default": true,
+      "live": true,
+      "help": "Panel at the camera's 60 Hz: about 6 ms less latency. Black for a moment when set, only while DISARMED if it can.",
+      "when": { "ui_mode": "Advanced" }
+    },
+    "match_first": {
+      "type": "bool",
+      "label": "Set the panel first",
+      "default": false,
+      "live": true,
+      "help": "A recording waits for the panel to be set (6 s at most). Not flown.",
+      "when": { "ui_mode": "Advanced", "match": true }
+    },
+    "rec_all": {
+      "type": "bool",
+      "label": "Record all 60 pictures",
+      "default": false,
+      "live": true,
+      "help": "With Panel at camera rate, recordings get all 60 pictures/s. Not tested on the goggles.",
+      "when": { "ui_mode": "Advanced", "match": true }
+    },
+    "rec_times": {
+      "type": "bool",
+      "label": "Recordings at true speed",
+      "default": false,
+      "live": true,
+      "help": "Rewrites finished files' frame times so they play at true speed. Hardly tested.",
+      "when": { "ui_mode": "Advanced" }
+    },
+    "osd_font": {
+      "type": "enum",
+      "label": "OSD characters",
+      "default": "Letters only",
+      "options": ["Letters only", "With symbols", "Betaflight font"],
+      "live": true,
+      "help": "With symbols: Betaflight's signs too. Betaflight font: also its small letters.",
+      "when": { "ui_mode": "Advanced", "osd": true }
+    },
+    "warnings": {
+      "type": "enum",
+      "label": "Warnings",
+      "default": "Signal and battery",
+      "options": ["Off", "Signal and battery", "Recording too"],
+      "live": true,
+      "help": "WEAK SIGNAL, SIGNAL LOST, goggles battery; Recording too: NO REC, SD card missing or full.",
+      "when": { "ui_mode": "Advanced" }
+    },
+    "scan_open": {
+      "type": "bool",
+      "label": "Open what the scan finds",
+      "default": false,
+      "live": true,
+      "help": "Opens the channel when Scan Now finds a single transmitter.",
+      "when": { "ui_mode": "Advanced" }
     },
     "hud_vpos": {
       "type": "enum",
@@ -284,7 +228,8 @@
       "default": "Top",
       "options": ["Top", "Middle", "Bottom"],
       "live": true,
-      "help": "With Center, Bottom moves the strip to the bottom edge."
+      "help": "With Center, Bottom moves the strip to the bottom edge.",
+      "when": { "ui_mode": "Advanced", "hud_side": ["Center", "Right", "Left"] }
     },
     "hud_size": {
       "type": "enum",
@@ -292,7 +237,8 @@
       "default": "Medium",
       "options": ["Small", "Medium", "Large", "Extra large"],
       "live": true,
-      "help": "The reception HUD's size."
+      "help": "The reception HUD's size.",
+      "when": { "ui_mode": "Advanced", "hud_side": ["Center", "Right", "Left"] }
     }
   },
   "menu": [
@@ -305,19 +251,14 @@
       "icon": "assets/icon.rgba"
     },
     {
-      "label": "Next test",
-      "subtitle": "Development: the next test of testplan.txt, then the last channel opens",
-      "run": "channels",
-      "args": ["--next-test"],
+      "label": "What do these do?",
+      "subtitle": "The main settings explained",
+      "run": "explain",
+      "kind": "app",
       "priority": 211
     },
-    {
-      "label": "Restart tests",
-      "subtitle": "Development: testplan.txt from its first test again",
-      "run": "channels",
-      "args": ["--restart-tests"],
-      "priority": 212
-    }
+    { "label": "Next test", "run": "channels", "args": ["--next-test"], "priority": 212, "kind": "hidden" },
+    { "label": "Restart tests", "run": "channels", "args": ["--restart-tests"], "priority": 213, "kind": "hidden" }
   ],
   "home": {
     "order": 26,
