@@ -15,17 +15,25 @@
 ## What you need
 
 - DJI Goggles 3 with firmware **01.00.1600**
-- [tinkerglass](https://github.com/tinkerglass-org/tinkerglass) **v0.4.0** (the version this mod was flown with)
 - An HDZero VTX (720p60 tested most)
-- A computer and a USB cable
+- A computer with Chrome, Edge or Brave and a USB cable
 
 ## Install
 
-1. Read tinkerglass' [safety notes](https://github.com/tinkerglass-org/tinkerglass/blob/main/docs/safety.md). There is no known way to reflash Goggles 3 if something goes badly wrong.
-2. Download the `tinkerglass-0.4.0-…` zip from [Releases](https://github.com/fpvdangy/dji-goggles-3-dangy-ofdm/releases): tinkerglass 0.4.0 with OpenOFDM built in. Or build it yourself.
-3. Install [Node.js](https://nodejs.org), unpack the zip and run `node serve.mjs`, then open <http://localhost:5199/app/> and connect the goggles by USB.
-4. Turn on **Developer mode** (OpenOFDM is experimental), tick **OpenOFDM** and install. **Just try it** keeps it until the next restart.
-5. On the goggles: **Apps → OpenOFDM**, pick your channel or press **Scan Now**. **BACK** leaves the mod and brings the DJI radio back.
+Read tinkerglass' [safety notes](https://github.com/tinkerglass-org/tinkerglass/blob/main/docs/safety.md) first. There is no known way to reflash Goggles 3 if something goes badly wrong.
+
+**Easiest: from the tinkerglass mod catalog**
+
+<img src="media/readme/catalog.png" alt="The mod in the tinkerglass catalog" width="260" align="right">
+
+1. Open <https://dev.tinkerglass.org/app/> and connect the goggles by USB. Install tinkerglass (or update to the version it offers).
+2. **More → Developer mode** on, then tick **Show and install untrusted mods** (only for this page visit).
+3. **Mods**: find **OpenOFDM** (from fpvdangy), select it and install. **Try** keeps it until the next restart.
+4. On the goggles: **Apps → OpenOFDM**, pick your channel or press **Scan Now**. **BACK** leaves the mod and brings the DJI radio back.
+
+dev.tinkerglass.org is tinkerglass' development build; *untrusted* means not reviewed by tinkerglass yet.
+
+**Or on tinkerglass 0.4.0 (tinkerglass.org):** download the `tinkerglass-0.4.0-…` zip from [v0.2.0-experimental](https://github.com/fpvdangy/dji-goggles-3-dangy-ofdm/releases/tag/v0.2.0-experimental) (tinkerglass 0.4.0 with the mod built in), run `node serve.mjs`, open <http://localhost:5199/app/>, turn on Developer mode and tick OpenOFDM.
 
 Step by step: [docs/INSTALL.md](docs/INSTALL.md)
 
