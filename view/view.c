@@ -2985,8 +2985,8 @@ int main(int argc, char **argv) {
             files.l1c = l1c_path == l1c_std ? ASSET("l1c_ofdm4.bin") : l1c_path;
             if (rpc_path == rpc_std) files.rpc = ASSET("dsp_rpc4.bin");
             files.ants = 4;
-        } else if (picked == OFDM_ENGINE_DSP4U) {      /* earlynerd's of 67d9f44, as it is: ant4u/README.md */
-            if (ap_path == ap_std) files.ap = ASSET("ap_ofdm4u2.bin");
+        } else if (picked == OFDM_ENGINE_DSP4U) {      /* earlynerd's of 67d9f44, pilot fit fixed: ant4u/README.md */
+            if (ap_path == ap_std) files.ap = ASSET("ap_ofdm4u3.bin");
             if (cp_path == cp_std) files.cp = ASSET("cp_ofdm4u2.bin");
             files.l1c = l1c_path == l1c_std ? ASSET("l1c_ofdm4u.bin") : l1c_path;
             if (rpc_path == rpc_std) files.rpc = ASSET("dsp_rpc4.bin");    /* his dsp/ is unchanged since 8d7c166 */
