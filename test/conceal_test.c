@@ -126,9 +126,35 @@ int main(void) {
         marks(7);
         for (int i = 0; i < W * H; i++) got.y[i] = (uint8_t)rnd();
         for (int i = 0; i < W * H / 2; i++) got.uv[i] = (uint8_t)rnd();
-        const unsigned h = c.hidden, k = c.coloured;
+        const unsigned h = c.hidden, k = c.coloured, rw = c.rows;
         hide(&c, &got, kind);
-        CHECK(c.hidden - h > 500 && c.hidden - h + c.coloured - k <= 1150 + 89 * 6 + 90 * 12);
+        /* (graded marks of 7 put every sign bit in most doubt: then the rows are the picture before, whole) */
+        CHECK(kind == OFDM_CONCEAL_GRADED ? c.rows - rw == 90 && !memcmp(got.y, a.y, sizeof got.y)
+                                          : c.hidden - h > 500 && c.rows == rw);
+        CHECK(c.hidden - h + c.coloured - k <= 1150 + 89 * 6 + 90 * 12);
+    }
+
+    /* a row with an eighth of its cells in doubt is the picture before, whole, colour too, at most 6 pictures in a row;
+     * one with fewer is left to the blocks */
+    for (int kind = OFDM_CONCEAL_SIGNS; kind <= OFDM_CONCEAL_SYMBOLS; kind += 2) {
+        marks(0); scene(&a, 0); hide(&c, &a, kind);
+        for (int k = 1; k <= 7; k++) {
+            scene(&got, 2 * k);
+            marks(kind == OFDM_CONCEAL_SYMBOLS ? 6 : 0);
+            for (int i = 0; i < ROW / 8; i++) cells[30 * ROW + 2 * i] |= OFDM_DOUBT_SIGN;            /* row 30: 1/8 */
+            for (int i = 0; i < ROW / 8 - 2; i++) cells[60 * ROW + 2 * i] |= OFDM_DOUBT_SIGN;        /* row 60: a bit less */
+            for (int x = 0; x < W; x++) for (int l = 0; l < 8; l++) got.y[(30 * 8 + l) * W + x] = (uint8_t)rnd();
+            for (int x = 0; x < W; x++) for (int l = 0; l < 4; l++) got.uv[(30 * 4 + l) * W + x] = (uint8_t)rnd();
+            const unsigned rw = c.rows;
+            hide(&c, &got, kind);
+            int same = 1;
+            for (int l = 0; l < 8; l++) same &= !memcmp(got.y + (30 * 8 + l) * W, a.y + (30 * 8 + l) * W, W);
+            for (int l = 0; l < 4; l++) same &= !memcmp(got.uv + (30 * 4 + l) * W, a.uv + (30 * 4 + l) * W, W);
+            CHECK(k <= 6 ? same && c.rows - rw == 1 : !same && c.rows == rw);
+            int row60 = 1;                      /* the row with fewer doubts is not the picture before, whole */
+            for (int l = 0; l < 8; l++) row60 &= !memcmp(got.y + (60 * 8 + l) * W, a.y + (60 * 8 + l) * W, W);
+            CHECK(!row60);
+        }
     }
 
     /* every mode, marks of every kind, rows cut short or out of order: stays inside its memory (build with -fsanitize=address) */
