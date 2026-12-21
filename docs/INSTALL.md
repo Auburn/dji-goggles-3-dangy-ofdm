@@ -16,6 +16,12 @@ OpenOFDM is a [tinkerglass](https://github.com/tinkerglass-org/tinkerglass) mod.
 
 There are two ways. **A** needs only Node.js. **B** builds everything from the sources.
 
+## Newer tinkerglass (0.5.0, dev.tinkerglass.org): the mod catalog
+
+The mod is in tinkerglass' catalog, still as an *untrusted* mod (built by our GitHub Actions, not yet reviewed by
+tinkerglass). Turn on **Developer mode**, then **allow untrusted mods** (it resets when you leave Developer mode), find
+the mod in the catalog and install it. Everything below is for tinkerglass 0.4.0.
+
 ## A. The ready-made download
 
 A release on the [Releases page](https://github.com/fpvdangy/dji-goggles-3-dangy-ofdm/releases) carries a zip whose name starts with `tinkerglass-0.4.0`. It is tinkerglass 0.4.0 itself with OpenOFDM added, built by us from tinkerglass' `v0.4.0` tag and this repository. If no release has that file yet, use **B**.

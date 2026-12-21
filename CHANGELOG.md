@@ -3,6 +3,17 @@
 All notable changes to OpenOFDM. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions marked `-experimental` are test builds: fly them only where losing the picture is safe.
 
+## [v0.2.1] – in the tinkerglass mod catalog
+
+Same mod as v0.2.0-experimental, now released the official way: the tag builds `tinkerglass-mod.zip` with
+tinkerglass' release workflow, with build provenance, and announces it to the tinkerglass mod catalog.
+
+- Listed in the catalog of tinkerglass 0.5.0 (dev.tinkerglass.org) as an untrusted mod: turn on
+  **Developer → allow untrusted mods** to see it.
+- tinkerglass 0.4.0 users: keep using the full download (`tinkerglass-0.4.0-…` zip).
+- `mod.json`: plain version number (the catalog takes no prereleases; the mod stays `alpha`), authors fpvdangy,
+  yi5, earlynerd.
+
 ## [v0.2.0-experimental] – for tinkerglass v0.4.0
 
 First release. Needs DJI Goggles 3 on firmware 01.00.1600 and tinkerglass v0.4.0.
@@ -56,4 +67,5 @@ First release. Needs DJI Goggles 3 on firmware 01.00.1600 and tinkerglass v0.4.0
   the bench and camera, compare only numbers from the same setup.
 - Panel at camera rate, Write into the shown picture, and settings marked "simulated" or "not flown" are for testing.
 
+[v0.2.1]: https://github.com/fpvdangy/dji-goggles-3-dangy-ofdm/releases/tag/v0.2.1
 [v0.2.0-experimental]: https://github.com/fpvdangy/dji-goggles-3-dangy-ofdm/releases/tag/v0.2.0-experimental
