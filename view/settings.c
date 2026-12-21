@@ -26,7 +26,7 @@ static const char *const C2D[] = { "Off", "4 strips", "9 strips", "15 strips", N
 static const int C2D_STRIPS[] = { 0, 4, 9, 15 };
 static const char *const ASPECT[] = { "16:9 Fullscreen", "Native (1:1)", "Camera shape", NULL };
 static const char *const WEIGHTS[] = { "Off", "On", "Faster", "On + corrected", "Faster + corrected", "Steadier", "Steadier + corrected", NULL };
-static const char *const BROKEN[] = { "Show", "Soften", "Hide", "Soften + hide", NULL };
+static const char *const BROKEN[] = { "Show", "Soften", "Hide", "Soften + hide", "Hide rows", NULL };
 
 void ofdm_settings_read(const char *path, ofdm_settings_t *s) {
     s->engine = OFDM_ENGINE_E3T;
@@ -114,7 +114,7 @@ void ofdm_settings_read(const char *path, ofdm_settings_t *s) {
     }
     if (broken >= 0) {
         s->hide = broken == 1 || broken == 3;
-        s->conceal = broken >= 2;
+        s->conceal = broken == 4 ? 2 : broken >= 2;
     }
 }
 

@@ -128,15 +128,25 @@ int main(void) {
         for (int i = 0; i < W * H / 2; i++) got.uv[i] = (uint8_t)rnd();
         const unsigned h = c.hidden, k = c.coloured, rw = c.rows;
         hide(&c, &got, kind);
-        /* (graded marks of 7 put every sign bit in most doubt: then the rows are the picture before, whole) */
-        CHECK(kind == OFDM_CONCEAL_GRADED ? c.rows - rw == 90 && !memcmp(got.y, a.y, sizeof got.y)
-                                          : c.hidden - h > 500 && c.rows == rw);
+        CHECK(c.hidden - h > 500 && c.rows == rw);
         CHECK(c.hidden - h + c.coloured - k <= 1150 + 89 * 6 + 90 * 12);
     }
 
-    /* a row with an eighth of its cells in doubt is the picture before, whole, colour too, at most 6 pictures in a row;
-     * one with fewer is left to the blocks */
-    for (int kind = OFDM_CONCEAL_SIGNS; kind <= OFDM_CONCEAL_SYMBOLS; kind += 2) {
+    /* "Hide rows": graded marks of 7 put every sign bit in most doubt, so all rows are the picture before, whole */
+    c.whole_rows = 1;
+    {
+        marks(0); scene(&a, 0); hide(&c, &a, OFDM_CONCEAL_GRADED);
+        marks(7);
+        for (int i = 0; i < W * H; i++) got.y[i] = (uint8_t)rnd();
+        const unsigned rw = c.rows;
+        hide(&c, &got, OFDM_CONCEAL_GRADED);
+        CHECK(c.rows - rw == 90 && !memcmp(got.y, a.y, sizeof got.y));
+    }
+    /* and a row with an eighth of its cells in doubt is the picture before, whole, colour too, at most 6 pictures in a
+     * row; one with fewer is left to the blocks. Without whole_rows ("Hide") never. */
+    for (int pass = 0; pass < 3; pass++) {
+        const int kind = pass == 1 ? OFDM_CONCEAL_SYMBOLS : OFDM_CONCEAL_SIGNS;
+        c.whole_rows = pass < 2;
         marks(0); scene(&a, 0); hide(&c, &a, kind);
         for (int k = 1; k <= 7; k++) {
             scene(&got, 2 * k);
@@ -150,6 +160,7 @@ int main(void) {
             int same = 1;
             for (int l = 0; l < 8; l++) same &= !memcmp(got.y + (30 * 8 + l) * W, a.y + (30 * 8 + l) * W, W);
             for (int l = 0; l < 4; l++) same &= !memcmp(got.uv + (30 * 4 + l) * W, a.uv + (30 * 4 + l) * W, W);
+            if (!c.whole_rows) { CHECK(!same && c.rows == rw); continue; }
             CHECK(k <= 6 ? same && c.rows - rw == 1 : !same && c.rows == rw);
             int row60 = 1;                      /* the row with fewer doubts is not the picture before, whole */
             for (int l = 0; l < 8; l++) row60 &= !memcmp(got.y + (60 * 8 + l) * W, a.y + (60 * 8 + l) * W, W);
@@ -157,6 +168,7 @@ int main(void) {
         }
     }
 
+    c.whole_rows = 1;                           /* (with whole rows too) */
     /* every mode, marks of every kind, rows cut short or out of order: stays inside its memory (build with -fsanitize=address) */
     for (int m = 0; m < OFDM_NUM_MODES; m++) for (int kind = 0; kind < 3; kind++) {
         const ofdm_mode_t *const mo = OFDM_MODES[m];

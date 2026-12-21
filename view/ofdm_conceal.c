@@ -26,7 +26,7 @@ OC_TUNE int OC_AGE = 2;
 OC_TUNE int OC_SPARE_ROW = 6;       /* blocks a row may look at closely (2 each) or replace (1 each), and what is left over is kept */
 OC_TUNE int OC_SPARE_MAX = 1150;    /* up to this, from the start of the picture: so a picture costs a Cortex-A55 1 ms at most */
 OC_TUNE int OC_COLOURS = 6;         /* so many of a row's units are looked at even without any to spare */
-/* A row with at least 1/OC_ROW_SHARE of its cells in doubt (or cut short) is shown whole as in the picture before, at most
+/* With whole_rows ("Hide rows"): a row with at least 1/OC_ROW_SHARE of its cells in doubt (or cut short) is shown whole as in the picture before, at most
  * OC_ROW_AGE pictures in a row: the doubt marks cover only some of the blocks a bad symbol spoils (lossless flight recording
  * of 21.12.: of the broken blocks of pictures with doubts 26 % were marked, 24 % more lay in a marked row). 0: off. */
 OC_TUNE int OC_ROW_SHARE = 8;
@@ -412,7 +412,7 @@ void ofdm_conceal_row(ofdm_conceal_t *c, const uint8_t *cells, size_t n_cells, i
     w.edge_was = (const edge_t *)(const void *)(c->edges + ((size_t)(~c->pic & 1u) * OFDM_MAX_ROWS + (size_t)row) * OC_EDGES);
     w.level = got < units ? 7 : row_level(cells, got * uc, c->kind);
     uint8_t *const uv_was = c->was_uv + 4u * OFDM_MAX_W * (size_t)row;
-    const int whole = OC_ROW_SHARE > 0 && w.level && w.old && c->row_age[row] < OC_ROW_AGE &&
+    const int whole = c->whole_rows && OC_ROW_SHARE > 0 && w.level && w.old && c->row_age[row] < OC_ROW_AGE &&
                       (got < units || row_doubted(cells, got * uc, c->kind, OC_ROW_SHARE));
     if (whole) {                                            /* the row as it was shown: its edges are kept as they are then */
         for (size_t u = 0; u < units; u++)

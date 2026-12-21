@@ -12,7 +12,7 @@ static const char *const KEYS[][8] = {
     { "engine", "E3T", "DSP", "DSP 4 antennas", "DSP 4 antennas (upstream)", NULL },
     { "rx", "Flown", "v3", "v4", NULL },
     { "weights", "Off", "On", "Faster", "On + corrected", "Faster + corrected", "Steadier", NULL },
-    { "broken", "Show", "Soften", "Hide", "Soften + hide", NULL },
+    { "broken", "Show", "Soften", "Hide", "Soften + hide", "Hide rows", NULL },
     { "dc_frame", "#bool", NULL },
 };
 

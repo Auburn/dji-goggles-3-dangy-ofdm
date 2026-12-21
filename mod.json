@@ -188,9 +188,9 @@
       "type": "enum",
       "label": "Broken blocks",
       "default": "Show",
-      "options": ["Show", "Soften", "Hide", "Soften + hide"],
+      "options": ["Show", "Soften", "Hide", "Soften + hide", "Hide rows"],
       "live": true,
-      "help": "Soften: bad blocks drawn soft, no colour flashes; thin wires can vanish. Hide (not flown): single odd blocks replaced from the last pictures."
+      "help": "Soften: bad blocks drawn soft, no colour flashes; thin wires can vanish. Hide (not flown): single odd blocks replaced from the last pictures. Hide rows: also whole doubted rows."
     },
     "rec_switch": {
       "type": "bool",
