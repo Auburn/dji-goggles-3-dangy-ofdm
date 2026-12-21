@@ -18,6 +18,10 @@
 #define BAD_SYM        0.05f   /* was 0.016: -18 dB, where the picture is still a good one; noise has its own test (SK_NOISE) */
 #define BAD_KEEP       0.316f  /* -5 dB: with fly_keep, while the sequences are known, a symbol only this bad counts against its picture */
 #define BAD_SEQ        0.085f  /* -10.7 dB: BAD_SYM while the sequences are known (seq_left), "DSP 4 antennas (upstream)" only */
+/* The AP of e607670 (DSP 4 antennas, ant4/) measures its error against the level of the combined pilots, no longer against
+ * the data's power, which noise made larger; it marks its packets with S2_FLAG_AXES. For those, as his ofdm_frontend.c: */
+#define BAD_SYM_PIL    0.065f  /* -11.9 dB */
+#define BAD_SEQ_PIL    0.115f  /* -9.4 dB while the sequences are known; and noise alone does not drop such a picture */
 #define S2_FLAG_AXES   0x20u   /* upstream's S2_OFDM_SYM_FLAG_AXES (67d9f44): inner_q15 is the signed Q15 share on the axes */
 #define S2_FLAG_DOUBT  0x40u   /* S2_OFDM_SYM_FLAG_DOUBT: the chunk's doubt block holds this symbol's bits */
 #define S2_GAP_MOST    4096u
@@ -447,6 +451,7 @@ struct ofdm_frontend {
     int                seq_on;                          /* 0: as it was (OFDM_SEQ=0 in the environment) */
     int                upstream;                        /* ofdm_dsp_set_upstream */
     int                fly_keep;                        /* ofdm_dsp_set_fly_keep */
+    int                by_pil;                          /* the last packet was of an AP that slices by its pilots (BAD_SYM_PIL) */
     int                seq_left, seq_run, seq_not;      /* SEQ_KEEP; SEQ_FILLs in a row up to this symbol */
     uint64_t           sync_at;                         /* 1 + the last symbol that was SEQ_SYNC; 0: none since the reset */
     int                ph_next, ph_odd, ph_odd_n;       /* the pilot phase due, -1: not known; another one and how often */
@@ -854,8 +859,11 @@ void ofdm_dsp_push_doubts(ofdm_frontend_t *fe, uint32_t sym_idx, uint8_t ph, uin
     }
 
     sk_came(&fe->kinds, s, band_pwr);
-    /* upstream's AP of 67d9f44 says how many points lie on the axes; ours say nothing there (as the E3T frontend uses it) */
-    const int fw_axes = fe->upstream && (flags & S2_FLAG_AXES);
+    /* upstream's AP of 67d9f44 and ours of e607670 (ant4/) say how many points lie on the axes (as the E3T frontend uses it);
+     * the 2-antenna AP says nothing there */
+    const int fw_axes = (flags & S2_FLAG_AXES) != 0u;
+    fe->by_pil = fw_axes && !fe->upstream;
+    const double bad_sym = fe->by_pil ? (double)BAD_SYM_PIL : (double)BAD_SYM;
     const shares_t sh = { inner, fw_axes ? (float)(int16_t)inner_q15 / 32767.0f : 0.0f };
     int picture = sk_picture(&fe->kinds, s, sh), fill = 0, sync = 0;
     const float axes = (float)ax_cnt / (float)g_lay.n_all_data;
@@ -874,7 +882,7 @@ void ofdm_dsp_push_doubts(ofdm_frontend_t *fe, uint32_t sym_idx, uint8_t ph, uin
         if (fe->seq_left > 0) picture = !(fill || sync);
     }
     const double err = (double)evm_q15 / 32768.0;
-    fe->verdict = !good || (picture && err > (double)BAD_SYM) ? 1 : picture ? 0 : -1;
+    fe->verdict = !good || (picture && err > bad_sym) ? 1 : picture ? 0 : -1;
     fe->verdict_err = picture ? err : 0.0;
     if (picture) {                                          /* (bad ones too, they are what the picture shows) */
         fe->evm_sum += err;
@@ -897,7 +905,8 @@ void ofdm_dsp_push_doubts(ofdm_frontend_t *fe, uint32_t sym_idx, uint8_t ph, uin
         const int noise = inner > SK_NOISE;
         fe->frame_syms++;
         const double bad_at = (fe->fly_keep && fe->seq_left > 0) ? (double)BAD_KEEP
-                            : (fe->upstream && fe->seq_left > 0) ? (double)BAD_SEQ : (double)BAD_SYM;
+                            : (fe->by_pil && fe->seq_left > 0) ? (double)BAD_SEQ_PIL
+                            : (fe->upstream && fe->seq_left > 0) ? (double)BAD_SEQ : bad_sym;
         if (fe->frame_sched && err > bad_at) fe->frame_bad++;
         if (noise) fe->frame_noise++;
         ps_symbol(&fe->picture, (int)(s - fe->frame_start), picture, sk_quiet(&fe->kinds));
@@ -923,7 +932,9 @@ void ofdm_dsp_push_doubts(ofdm_frontend_t *fe, uint32_t sym_idx, uint8_t ph, uin
             if (fe->n_cells + ofdm_mode_row_cells(m) < full) fe->count.lost_pics++;
             if (fe->kept) { fe->count.saved_pics++; fe->count.kept += (uint64_t)fe->kept; }
             if (fe->filled) { fe->count.gap_pics++; fe->count.filled += (uint64_t)fe->filled; }
-            if ((fe->frame_sched && 2 * fe->frame_bad > fe->frame_syms) || 2 * fe->frame_noise > fe->frame_syms) {
+            /* e607670: a picture begun on the sequences (not on schedule) is not dropped for noise alone */
+            const int drop_noise = (!fe->by_pil || fe->seq_left == 0 || fe->frame_sched) && 2 * fe->frame_noise > fe->frame_syms;
+            if ((fe->frame_sched && 2 * fe->frame_bad > fe->frame_syms) || drop_noise) {
                 fe->dropped++;
             } else {
                 __atomic_store_n(&fe->frames, fe->frames + 1u, __ATOMIC_RELAXED);

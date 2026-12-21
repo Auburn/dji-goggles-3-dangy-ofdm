@@ -544,10 +544,15 @@ out:
     return r;
 }
 
+/* Largest images taken. The AP runs from ITCM 0x400..0x57000, the CP from 0..0x6e000 (ap_ofdm.ld, cp_ofdm.ld); the 4-antenna
+ * images of e607670 with our settings are up to 168 KiB and 70 KiB. */
+#define AP_IMAGE_MOST 196608u
+#define CP_IMAGE_MOST 98304u
+
 int radio_load_s2(const char *ap_path, const char *cp_path, const volatile int *stop) {
     size_t ap_n = 0, cp_n = 0;
-    uint8_t *ap = slurp(ap_path, 163840u, &ap_n);
-    uint8_t *cp = ap ? slurp(cp_path, 65536u, &cp_n) : NULL;
+    uint8_t *ap = slurp(ap_path, AP_IMAGE_MOST, &ap_n);
+    uint8_t *cp = ap ? slurp(cp_path, CP_IMAGE_MOST, &cp_n) : NULL;
     if (!ap || !cp) { free(ap); free(cp); return -1; }
     ap_n = (ap_n + 3u) & ~(size_t)3u;
     cp_n = (cp_n + 3u) & ~(size_t)3u;
@@ -665,11 +670,11 @@ out:
 int radio_load_s2_lite_cp(const char *ap_path, const char *l1c_path, const char *cp_path,
                           const volatile int *stop) {
     size_t ap_n = 0, l1c_n = 0, cp_n = 0;
-    uint8_t *ap = slurp(ap_path, 163840u, &ap_n);
+    uint8_t *ap = slurp(ap_path, AP_IMAGE_MOST, &ap_n);
     uint8_t *l1c = ap ? slurp(l1c_path, 65536u, &l1c_n) : NULL;
     uint8_t *cp = NULL;
     if (ap && l1c && cp_path && cp_path[0]) {
-        cp = slurp(cp_path, 65536u, &cp_n);
+        cp = slurp(cp_path, CP_IMAGE_MOST, &cp_n);
         if (!cp) { free(ap); free(l1c); return -1; }       /* without it there is no 4-antenna combining */
     }
     if (!ap || !l1c) { free(ap); free(l1c); free(cp); return -1; }
