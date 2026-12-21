@@ -68,6 +68,11 @@ int main(void) {
     s = dev("follow=1\nfollow_fast=1\n");   CHECK(s.follow == 1 && s.follow_fast == 1);
     s = dev("follow=1\nrx_log=1\n");        CHECK(s.follow == 1 && s.rx_log == 1);
     s = dev("steady=1\n");                  CHECK(s.steady == 1 && s.follow == 0 && s.follow_fast == 0);
+    s = dev("steady=2\n");                  CHECK(s.steady == 2 && s.follow == 0 && s.follow_fix == 0);
+    s = dev("weights=Steadier (short)\n"); CHECK(s.steady == 2 && !s.follow && !s.follow_fix);
+    s = dev("weights=Steadier (short) + corrected\n"); CHECK(s.steady == 2 && s.follow_fix && !s.follow);
+    s = dev("weights=Steadier + corrected\n"); CHECK(s.steady == 1 && s.follow_fix);
+    s = dev("");                            CHECK(s.steady == 0 && s.follow && s.follow_fast);   /* default unchanged: Faster */
     s = dev("follow=1\nfollow_fix=1\n");    CHECK(s.follow == 1 && s.follow_fast == 0 && s.follow_fix == 1);
     /* every combination gets an AP and a CP image that belong together */
     static const struct { const char *in, *ap, *cp; } k_img[] = {
@@ -92,6 +97,11 @@ int main(void) {
         { "weights=Faster + corrected\nrx_log=1\n", "ap_ofdm4hl2.bin", "cp_ofdm4g2.bin" },
         { "follow=1\nweights=Steadier\n", "ap_ofdm4s2.bin", "cp_ofdm4s2.bin" },
         { "weights=Steadier + corrected\n", "ap_ofdm4sh2.bin", "cp_ofdm4s2.bin" },
+        { "weights=Steadier (short)\n", "ap_ofdm4s8.bin", "cp_ofdm4s8.bin" },
+        { "weights=Steadier (short)\nrx_log=1\n", "ap_ofdm4s8l.bin", "cp_ofdm4s8.bin" },
+        { "weights=Steadier (short) + corrected\n", "ap_ofdm4s8h.bin", "cp_ofdm4s8.bin" },
+        { "weights=Steadier (short) + corrected\nrx_log=1\n", "ap_ofdm4s8hl.bin", "cp_ofdm4s8.bin" },
+        { "steady=2\nfollow_fix=1\n", "ap_ofdm4s8h.bin", "cp_ofdm4s8.bin" },
         { "weights=nonsense\n", NULL, NULL },
         { "engine=E3T\n", NULL, NULL },
     };

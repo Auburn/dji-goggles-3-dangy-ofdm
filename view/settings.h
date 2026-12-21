@@ -41,7 +41,7 @@ typedef struct {
     int follow;     /* 1 = DSP with 4 antennas: our firmware, whose weights follow (ant4/README.md); 0 = upstream's */
     int follow_fast; /* with follow: the CP image whose forecast fits itself to the motion */
     int rx_log;     /* with follow or steady: the AP image that tells its state in the stream, for the log (rxlog.h) */
-    int steady;     /* follows too: the symbols wait 0.47 ms on the radio chip for weights of their own time */
+    int steady;     /* follows too: the symbols wait 0.47 ms on the radio chip for weights of their own time; 2: 0.31 ms */
     int follow_fix; /* with follow or steady: the AP image that corrects each bank by its own pilots after combining */
     int testmode;   /* dev.conf testmode=1: "What do these do?" also offers Next test and Restart tests */
     int dev;        /* 1 = dev.conf was there */

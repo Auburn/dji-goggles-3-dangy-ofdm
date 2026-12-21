@@ -31,7 +31,8 @@ static const char *const WARNINGS[] = { "Off", "Signal and battery", "Recording 
 static const char *const C2D[] = { "Off", "4 strips", "9 strips", "15 strips", NULL };
 static const int C2D_STRIPS[] = { 0, 4, 9, 15 };
 static const char *const ASPECT[] = { "16:9 Fullscreen", "Native (1:1)", "Camera shape", NULL };
-static const char *const WEIGHTS[] = { "Off", "On", "Faster", "On + corrected", "Faster + corrected", "Steadier", "Steadier + corrected", NULL };
+static const char *const WEIGHTS[] = { "Off", "On", "Faster", "On + corrected", "Faster + corrected", "Steadier", "Steadier + corrected",
+                                        "Steadier (short)", "Steadier (short) + corrected", NULL };
 static const char *const BROKEN[] = { "Show", "Soften", "Hide", "Soften + hide", "Hide rows", NULL };
 
 #define CONF_MAX 8192
@@ -132,13 +133,13 @@ void ofdm_settings_read(const char *path, ofdm_settings_t *s) {
     if (weights < 0 && !raw && s->engine == OFDM_ENGINE_DSP4) weights = 2;      /* Faster */
     FLAG("follow", follow);
     FLAG("follow_fast", follow_fast);
-    FLAG("steady", steady);
+    if (get(&c, "steady", v, sizeof v)) s->steady = v[0] == '2' ? 2 : on_flag(v, s->steady);     /* 2: short */
     FLAG("follow_fix", follow_fix);
     if (weights >= 0) {
         s->follow = weights >= 1 && weights <= 4;
         s->follow_fast = weights == 2 || weights == 4;
-        s->follow_fix = weights == 3 || weights == 4 || weights == 6;
-        s->steady = weights >= 5;
+        s->follow_fix = weights == 3 || weights == 4 || weights == 6 || weights == 8;
+        s->steady = weights == 5 || weights == 6 ? 1 : weights >= 7 ? 2 : 0;
     }
 
     /* Glitch cleanup; dev.conf's hide= and conceal= over it */
@@ -163,12 +164,14 @@ int ofdm_engine_pick(int cli, int raw_bw, const ofdm_settings_t *s) {
 }
 
 int ofdm_dsp4_images(const ofdm_settings_t *s, const char **ap, const char **cp) {
-    /* by steady, follow_fix, rx_log */
-    static const char *const k_ap[8] = { "ap_ofdm4f2.bin", "ap_ofdm4fl2.bin", "ap_ofdm4h2.bin", "ap_ofdm4hl2.bin",
-                                         "ap_ofdm4s2.bin", "ap_ofdm4sl2.bin", "ap_ofdm4sh2.bin", "ap_ofdm4shl2.bin" };
+    /* by steady (0, 1, 2: short), follow_fix, rx_log */
+    static const char *const k_ap[12] = { "ap_ofdm4f2.bin", "ap_ofdm4fl2.bin", "ap_ofdm4h2.bin", "ap_ofdm4hl2.bin",
+                                          "ap_ofdm4s2.bin", "ap_ofdm4sl2.bin", "ap_ofdm4sh2.bin", "ap_ofdm4shl2.bin",
+                                          "ap_ofdm4s8.bin", "ap_ofdm4s8l.bin", "ap_ofdm4s8h.bin", "ap_ofdm4s8hl.bin" };
     *ap = *cp = 0;
     if (!s->follow && !s->steady) return 0;
-    *ap = k_ap[(s->steady ? 4 : 0) | (s->follow_fix ? 2 : 0) | (s->rx_log ? 1 : 0)];
-    *cp = s->steady ? "cp_ofdm4s2.bin" : s->follow_fast ? "cp_ofdm4g2.bin" : "cp_ofdm4f2.bin";
+    const int steady = s->steady == 2 ? 2 : s->steady ? 1 : 0;
+    *ap = k_ap[4 * steady | (s->follow_fix ? 2 : 0) | (s->rx_log ? 1 : 0)];
+    *cp = steady == 2 ? "cp_ofdm4s8.bin" : steady ? "cp_ofdm4s2.bin" : s->follow_fast ? "cp_ofdm4g2.bin" : "cp_ofdm4f2.bin";
     return 1;
 }

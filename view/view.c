@@ -3115,7 +3115,7 @@ int main(int argc, char **argv) {
             }
             if (ap_path == ap_std) files.ap = fol ? ap_buf : ASSET("ap_ofdm4.bin");
             if (cp_path == cp_std) files.cp = fol ? cp_buf : ASSET("cp_ofdm4.bin");
-            fprintf(stderr, "open_ofdm (s2): 4 antennas, weights %s%s%s%s (%s, %s)\n", !fol ? "as upstream" : set.steady ? "follow, symbols wait 0.47 ms for them"
+            fprintf(stderr, "open_ofdm (s2): 4 antennas, weights %s%s%s%s (%s, %s)\n", !fol ? "as upstream" : set.steady == 2 ? "follow, symbols wait 0.31 ms for them" : set.steady ? "follow, symbols wait 0.47 ms for them"
                     : set.follow_fast ? "follow, faster" : "follow", fol && set.follow_fix ? ", corrected after combining" : "",
                     fol && set.rx_log ? ", extra log" : "", fol ? " (our firmware)" : "", files.ap, files.cp);
             files.l1c = l1c_path == l1c_std ? ASSET("l1c_ofdm4.bin") : l1c_path;

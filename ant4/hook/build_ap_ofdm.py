@@ -146,6 +146,53 @@ TARGETS = {
         "expect_sp": 0x2006DE50,
         "vtor_base": 0x00000000,
     },
+    # "Steadier (short)": the symbols wait two banks (8 symbols) instead of three, and the CP makes weights from every
+    # 2nd bank, so they still meet the symbols they were made from or the next ones. The CP image belongs to all four.
+    "ap-steady8": {
+        "src": REPO / "hook" / "ap_ofdm.c",
+        "ld": REPO / "hook" / "ap_ofdm.ld",
+        "out": REPO / "follow" / "ap_ofdm_steady8.bin",
+        "defs": ["-DS2_DEM_DELAY=2"],
+        "max_bytes": 163840,
+        "expect_sp": 0x2006E500,
+        "vtor_base": 0x00000400,
+    },
+    "ap-steady8-log": {
+        "src": REPO / "hook" / "ap_ofdm.c",
+        "ld": REPO / "hook" / "ap_ofdm.ld",
+        "out": REPO / "follow" / "ap_ofdm_steady8_log.bin",
+        "defs": ["-DS2_DEM_DELAY=2", "-DS2_RXLOG=1"],
+        "max_bytes": 163840,
+        "expect_sp": 0x2006E500,
+        "vtor_base": 0x00000400,
+    },
+    "ap-steady8-refine": {
+        "src": REPO / "hook" / "ap_ofdm.c",
+        "ld": REPO / "hook" / "ap_ofdm.ld",
+        "out": REPO / "follow" / "ap_ofdm_steady8_refine.bin",
+        "defs": ["-DS2_DEM_DELAY=2", "-DS2_AP_REFINE=1"],
+        "max_bytes": 163840,
+        "expect_sp": 0x2006E500,
+        "vtor_base": 0x00000400,
+    },
+    "ap-steady8-refine-log": {
+        "src": REPO / "hook" / "ap_ofdm.c",
+        "ld": REPO / "hook" / "ap_ofdm.ld",
+        "out": REPO / "follow" / "ap_ofdm_steady8_refine_log.bin",
+        "defs": ["-DS2_DEM_DELAY=2", "-DS2_AP_REFINE=1", "-DS2_RXLOG=1"],
+        "max_bytes": 163840,
+        "expect_sp": 0x2006E500,
+        "vtor_base": 0x00000400,
+    },
+    "cp-steady8": {
+        "src": REPO / "hook" / "cp_ofdm.c",
+        "ld": REPO / "hook" / "cp_ofdm.ld",
+        "out": REPO / "follow" / "cp_ofdm_steady8.bin",
+        "defs": ["-DS2_CP_FOLLOW_FAST=1", "-DS2_CP_FOLLOW_EVERY2=1", "-DS2_FOLLOW2_LEAD=1u", "-DS2_FOLLOW2_SPAN=0u"],
+        "max_bytes": 65536,
+        "expect_sp": 0x2006DE50,
+        "vtor_base": 0x00000000,
+    },
 }
 
 
@@ -329,7 +376,8 @@ def compile_image(kind: str, tool: object, cfg: dict) -> tuple[bytes, bytes]:
 def main() -> int:
     ap = argparse.ArgumentParser(description="Build or verify hard-float assets/{ap,cp}_ofdm.bin")
     ap.add_argument("--target", choices=("ap", "ap-refine", "ap-refine-log", "cp", "cp-fast", "ap-log", "cp-every2", "ap-steady",
-                                         "ap-steady-log", "ap-steady-refine", "ap-steady-refine-log", "cp-steady", "all"),
+                                         "ap-steady-log", "ap-steady-refine", "ap-steady-refine-log", "cp-steady", "ap-steady8",
+                                         "ap-steady8-log", "ap-steady8-refine", "ap-steady8-refine-log", "cp-steady8", "all"),
                     default="all",
                     help="Which Cortex-M7 image(s) to build (default: all)")
     ap.add_argument("--toolchain", choices=("auto", "zig", "ndk", "gcc"), default="auto")

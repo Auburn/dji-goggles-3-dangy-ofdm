@@ -82,6 +82,20 @@ additional work for the DSP. After a start or a restart the first 12 packets are
 The setting is **Steadier picture in motion** (off by default). Without the defines all images are the same byte for byte.
 Only simulated, never run on the radio; whether that part of the DSP memory is as quick as the rest is not known.
 
+### Waiting less
+
+`../assets/ap_ofdm4s8.bin`, `ap_ofdm4s8l.bin`, `ap_ofdm4s8h.bin` and `ap_ofdm4s8hl.bin` are the AP images of *Steadier picture in
+motion* with `-DS2_DEM_DELAY=2` (targets `ap-steady8`, `ap-steady8-log`, `ap-steady8-refine`, `ap-steady8-refine-log`): the
+symbols wait two banks (8 symbols, 0.31 ms) instead of three. `../assets/cp_ofdm4s8.bin` (`cp-steady8`) is `cp-steady` with
+`-DS2_CP_FOLLOW_EVERY2=1`: weights from every 2nd bank, worked out while the buffer is still read and written once it is
+free, so they keep meeting the symbols they were made from or the next ones. The radio chip's log of earlier flights shows
+that the CP mostly publishes every 2nd bank anyway (147 us a build, a bank is 156 us), but every 3rd when a build takes
+longer; with this image it stays every 2nd. It uses the first 64 KiB of the DSP memory above (`0x5c000` to `0x6bfff`).
+In the radio chip's own sources simulated on real.bin (14 to 22 dB, 0 to 300 Hz, three channels): at 200 Hz 48 to 52 % of
+the cells wrong that *Faster* gets wrong, with the correction; standing still the same. The setting is **Steadier (short)**,
+with or without *corrected* (off by default). The CP image is 98 % full; in QEMU it needs some 53,000 instructions a bank.
+Only simulated, never run on the radio.
+
 ### Correct after combining
 
 `../assets/ap_ofdm4h2.bin` is the AP image with `-DS2_AP_REFINE=1` (target `ap-refine`, writes to `follow/ap_ofdm_refine.bin`), built with the window step fix; `follow/ap_ofdm_refine.bin` and `../assets/ap_ofdm4h.bin` as committed are from before it. The weights
@@ -97,8 +111,8 @@ both off. Only simulated, never run on the radio. Cost, counted and not measured
 Each of these may be combined with the others, and the viewer loads the pair that belongs to them (`ofdm_dsp4_images` in
 `../view/settings.c`). The AP images are all built from `hook/ap_ofdm.c`; `ap_ofdm4` + `f` (follow), `h` (corrected after
 combining) or `s` (waiting, with `sh` both), `l` for the extra log, and `2` for the window step fix. Targets: `ap`, `ap-log`,
-`ap-refine`, `ap-refine-log`, `ap-steady`, `ap-steady-log`, `ap-steady-refine`, `ap-steady-refine-log`. With waiting the CP
-image is always `cp_ofdm4s2.bin` (`cp-steady`); otherwise `cp_ofdm4f2.bin` or, faster, `cp_ofdm4g2.bin`.
+`ap-refine`, `ap-refine-log`, `ap-steady`, `ap-steady-log`, `ap-steady-refine`, `ap-steady-refine-log` (and `ap-steady8*`, waiting less). With waiting the CP
+image is `cp_ofdm4s2.bin` (`cp-steady`), `cp_ofdm4s8.bin` (`cp-steady8`) when waiting less; otherwise `cp_ofdm4f2.bin` or, faster, `cp_ofdm4g2.bin`.
 
 ## Keeping it apart
 
