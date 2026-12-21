@@ -16,7 +16,7 @@
  * The setting "recording" (view/rec_mode.h; "cells" before it) says what the button and the switch start: DJI's recorder,
  * the viewer recording what it receives (next to DJI's or instead of it: a file in the run folder tells it to,
  * view/cells_rec.h; the viewer takes the file away if it cannot record), or nothing at all. With "rec_start" set to
- * "As soon as the picture is there", a recording also starts once by itself each time a channel is opened, when the
+ * "Automatic", a recording also starts once by itself each time a channel is opened, when the
  * viewer first shows a picture (ofdm_record_live), and goes on until the button or the switch stops it or the viewer ends.
  *
  * SPDX-License-Identifier: AGPL-3.0-or-later
@@ -336,7 +336,7 @@ static void step(int on, int sw, int refresh)
     if (want >= 0 && ask(want, BY_SWITCH) != 0 && ++tries < TRIES) return;      /* again next round */
     tries = 0;
     if (sw >= 0) last = sw;
-    /* "As soon as the picture is there": once each opening, at the first picture; not again after a stop */
+    /* "Automatic": once each opening, at the first picture; not again after a stop */
     if (!by_picture && g_live) {
         by_picture = 1;
         if (rec_start_mode() == OFDM_REC_START_PICTURE && !ofdm_record_runs()) ask(1, BY_PICTURE);

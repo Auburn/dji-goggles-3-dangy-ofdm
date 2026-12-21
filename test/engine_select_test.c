@@ -134,7 +134,8 @@ int main(void) {
     s = with("cells=Off\nrecording=Both\n");   CHECK(s.recording == OFDM_REC_BOTH);
     s = with("recording=nonsense\ncells=Lossless only\n"); CHECK(s.recording == OFDM_REC_LOSSLESS);
     s = with("rec_start=As soon as the picture is there\n"); CHECK(s.rec_start == OFDM_REC_START_PICTURE);
-    s = with("rec_start=With switch or button\n");           CHECK(s.rec_start == OFDM_REC_START_SWITCH);
+    s = with("rec_start=Switch or button\n");                CHECK(s.rec_start == OFDM_REC_START_SWITCH);
+    s = with("rec_start=Automatic\n");                       CHECK(s.rec_start == OFDM_REC_START_PICTURE);
     s = with("rec_switch=0\n");                CHECK(s.rec_switch);        /* always: the setting is gone */
     s = both("", "rec_switch=0\n");            CHECK(!s.rec_switch);
     printf(fails ? "%d FAILED\n" : "engine_select: ok\n", fails);

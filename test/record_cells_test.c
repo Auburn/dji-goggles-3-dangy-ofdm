@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* Host test for record.c: which recorder a press and the switch start and stop, with each setting of "Recording" (and of
- * "Lossless recording" before it), and "Start recording: As soon as the picture is there".
+ * "Lossless recording" before it), and "Start recording: Automatic".
  * cc -D_GNU_SOURCE -I../../../device/sdk -o t record_cells_test.c */
 #include <stdarg.h>
 #include <stdlib.h>
@@ -96,8 +96,8 @@ int main(void)
     ofdm_record_step(1, 1, 0); CHECK(g_dji == IDLE && !wished());
     ofdm_record_step(0, -1, 0);
 
-    /* Start recording: As soon as the picture is there */
-    strcpy(g_rec, "Both"); strcpy(g_start, "As soon as the picture is there");
+    /* Start recording: Automatic */
+    strcpy(g_rec, "Both"); strcpy(g_start, "Automatic");
     ofdm_record_live(1);
     for (int i = 0; i < SETTLE_ROUNDS; i++) ofdm_record_step(1, -1, 0);
     CHECK(g_dji == IDLE);                                       /* not before the status is this viewer's */
@@ -110,12 +110,12 @@ int main(void)
     CHECK(g_dji == IDLE);                                       /* no picture, no start */
     ofdm_record_live(1); ofdm_record_step(1, -1, 0); CHECK(g_dji == RECORDING);   /* the picture of the next opening */
     ofdm_record_step(0, -1, 0); ofdm_record_live(0); CHECK(g_dji == IDLE);       /* the viewer ended: so does it */
-    strcpy(g_start, "With switch or button"); ofdm_record_live(1);
+    strcpy(g_start, "Switch or button"); ofdm_record_live(1);
     for (int i = 0; i < 20; i++) ofdm_record_step(1, -1, 0);
     CHECK(g_dji == IDLE);
     ofdm_record_step(1, 1, 0); CHECK(g_dji == RECORDING);       /* a switch already on at the opening starts it */
     ofdm_record_step(0, -1, 0); ofdm_record_live(0);
-    strcpy(g_start, "As soon as the picture is there"); strcpy(g_rec, "Off"); ofdm_record_live(1);
+    strcpy(g_start, "Automatic"); strcpy(g_rec, "Off"); ofdm_record_live(1);
     for (int i = 0; i < 20; i++) ofdm_record_step(1, -1, 0);
     CHECK(g_dji == IDLE && !wished());                          /* Recording Off wins */
     ofdm_record_step(0, -1, 0); ofdm_record_live(0);

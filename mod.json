@@ -111,10 +111,10 @@
     "rec_start": {
       "type": "enum",
       "label": "Start recording",
-      "default": "With switch or button",
-      "options": ["With switch or button", "As soon as the picture is there"],
+      "default": "Switch or button",
+      "options": ["Switch or button", "Automatic"],
       "live": true,
-      "help": "Switch: &0..&9 in the OSD (Betaflight AUX value). Or once by itself at the first picture."
+      "help": "Switch: &0..&9 in the OSD (Betaflight AUX value). Automatic: once by itself at the first picture."
     },
     "at_start": {
       "type": "bool",

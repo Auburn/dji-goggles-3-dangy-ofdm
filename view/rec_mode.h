@@ -16,7 +16,7 @@ enum { OFDM_REC_OFF, OFDM_REC_DJI, OFDM_REC_LOSSLESS, OFDM_REC_BOTH };
 enum { OFDM_REC_START_SWITCH, OFDM_REC_START_PICTURE };
 
 static const char *const OFDM_REC_MODES[] = { "Off", "DJI (30 fps)", "Lossless (60 fps)", "Both", NULL };
-static const char *const OFDM_REC_STARTS[] = { "With switch or button", "As soon as the picture is there", NULL };
+static const char *const OFDM_REC_STARTS[] = { "Switch or button", "Automatic", NULL };
 
 /* OFDM_REC_* of a value of "recording" (have_rec) or else of the old "cells" (have_cells); -1 neither tells */
 static inline int ofdm_rec_mode_of(const char *rec, const char *cells) {
@@ -41,7 +41,9 @@ static inline int ofdm_rec_mode(const char *text) {
 }
 
 static inline int ofdm_rec_start_of(const char *v) {
-    return v && !strcmp(v, OFDM_REC_STARTS[OFDM_REC_START_PICTURE]) ? OFDM_REC_START_PICTURE : OFDM_REC_START_SWITCH;
+    /* "As soon as the picture is there": its name before it was shortened */
+    return v && (!strcmp(v, OFDM_REC_STARTS[OFDM_REC_START_PICTURE]) || !strcmp(v, "As soon as the picture is there"))
+           ? OFDM_REC_START_PICTURE : OFDM_REC_START_SWITCH;
 }
 
 static inline int ofdm_rec_start(const char *text) {
