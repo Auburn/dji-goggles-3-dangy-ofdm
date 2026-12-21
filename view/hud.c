@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #endif
 #include "hud.h"
+#include "rec_mode.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
@@ -302,8 +303,8 @@ static void *run(void *arg) {
         hud_params(&in, &set, &shown, &p);
         g3h_update_cache(&g_cache, &p);
         /* with DJI's recorder in the setting it is the one that counts: lossless alone is not the recording asked for */
-        const int dji_wanted = rec_mode_dji(set.cells), dji = word < 0 || word == REC_WAITS ? -1 : word == REC_RUNS;     /* (waits: for the panel, not stopped) */
-        const int rec = set.warnings != WARNINGS_ALL || word < 0 ? -1 : dji_wanted && warn_rec(word) >= 0 ? dji : warn_rec(word);
+        const int dji_wanted = set.recording == OFDM_REC_DJI || set.recording == OFDM_REC_BOTH, dji = word < 0 || word == REC_WAITS ? -1 : word == REC_RUNS;     /* (waits: for the panel, not stopped) */
+        const int rec = set.warnings != WARNINGS_ALL || word < 0 || set.recording == OFDM_REC_OFF ? -1 : dji_wanted && warn_rec(word) >= 0 ? dji : warn_rec(word);
         const warn_in_t wi = { .level = set.warnings, .locked = in.locked, .evm10 = in.evm_db_x10, .armed = in.armed, .rec_switch = in.rec_switch,
                                .rec = rec, .card_mb = card_mb, .batt_pct = in.batt_pct, .batt_charging = in.batt_charging,
                                .lost = in.lost, .dji = dji, .dji_wanted = dji_wanted };
