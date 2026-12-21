@@ -2559,7 +2559,7 @@ static int run_live_dsp(int freq_mhz, int band_sel, int use_nco, int gain_db, in
 
                 const uint64_t now = now_us();
                 if (wd_on && dw_tick(&wd, now)) {
-                    fprintf(stderr, "open_ofdm: watchdog reacquire: strong band (%.1f dB) but %.0f %% of the symbols worse than -13 dB "
+                    fprintf(stderr, "open_ofdm: watchdog reacquire: strong band (%.1f dB) but %.0f %% of the symbols worse than -6.5 dB "
                             "for %.2f s, starting the stream anew\n", wd.last_pwr_db, wd.last_bad, DW_SLICES * DW_SLICE_US * 1e-6);
                     div_restart = 1;
                     break;
