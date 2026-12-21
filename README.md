@@ -2,9 +2,9 @@
 
 **Watch 5.8 GHz OFDM digital FPV video on DJI Goggles 3, with the goggles' own radio. No extra receiver, no soldering.**
 
-[![Discord](https://img.shields.io/badge/Discord-join%20us-5865F2?logo=discord&logoColor=white)](https://discord.gg/aSwK5FFeAu)
+[![Discord](https://img.shields.io/badge/Discord-join%20us-5865F2?logo=discord&logoColor=white)](https://discord.gg/6zQ3ApQqKN)
 
-**Questions, help, test results:** [join the Discord](https://discord.gg/aSwK5FFeAu)
+**Questions, help, test results:** [join the Discord](https://discord.gg/6zQ3ApQqKN)
 
 [![Demo video: a flight seen through the goggles](media/demo.jpg)](media/demo.mp4)
 
@@ -70,7 +70,7 @@ Do you have Goggles 3, and maybe the system's own goggles too? Then you can help
 
 ## Install
 
-There is no ready-made download yet, you have to build it yourself. If you have never used a terminal, better wait for the first release or ask on [Discord](https://discord.gg/aSwK5FFeAu).
+There is no ready-made download yet, you have to build it yourself. If you have never used a terminal, better wait for the first release or ask on [Discord](https://discord.gg/6zQ3ApQqKN).
 
 **You need:** DJI Goggles 3 with firmware `01.00.1600`, a USB cable, and on the computer [Node.js](https://nodejs.org) 24 or newer, pnpm, adb and the Android NDK.
 
