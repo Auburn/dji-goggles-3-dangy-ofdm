@@ -52,6 +52,7 @@
 #include "ofdm_nv12_qa.h"
 #include "hud.h"
 #include "later.h"
+#include "cpu_account.h"
 #include "load.h"
 #include "radio.h"
 #include "s2_radio.h"
@@ -97,6 +98,7 @@ static int g_rec_key = -1;                                /* N3: the OK key's re
 static int g_rec_dirty;                                   /* the key changed it: the status file now */
 static void *key_thread(void *arg) {
     (void)arg;
+    pthread_setname_np(pthread_self(), "oo_key");
     char dev_b[64], dev_u[64];
     snprintf(dev_b, sizeof dev_b, "/dev/input/%s", TG_KEY_BACK_DEV);
     snprintf(dev_u, sizeof dev_u, "/dev/input/%s", TG_KEY_UP_DEV);
@@ -431,6 +433,7 @@ static const char *g_filter_tag = "stock";    /* the receive filter now, for the
 static struct { int in, out, sd; off_t sd_len; } g_tee = { -1, -1, -1, 0 };
 static void *tee_thread(void *arg) {
     (void)arg;
+    pthread_setname_np(pthread_self(), "oo_tee");
     char buf[4096];
     uint64_t synced = now_us();
     for (;;) {
@@ -509,16 +512,6 @@ static void pin_core(int core) {
     sched_setaffinity(0, sizeof cs, &cs);
 }
 
-/* to the cores in the mask that there are (with fewer than four: as it is) */
-static void pin_cores(unsigned mask) {
-    const long n = sysconf(_SC_NPROCESSORS_ONLN);
-    if (n < 4) return;
-    cpu_set_t cs;
-    CPU_ZERO(&cs);
-    for (int c = 0; c < n && c < 32; c++) if (mask & (1u << c)) CPU_SET(c, &cs);
-    sched_setaffinity(0, sizeof cs, &cs);
-}
-
 static screen_buf_t *pic_screen(live_ctx_t *ctx, int w, int h) {
     screen_buf_t *b = NULL;
     for (int i = 0; i < 8 && !b; i++) {                        /* all in use: one comes back with the next refresh */
@@ -564,6 +557,7 @@ static void pic_row_done(void *vctx, int row) {
 
 static void *pic_worker_fn(void *arg) {
     pic_worker_t *w = (pic_worker_t *)arg;
+    pthread_setname_np(pthread_self(), "oo_pic");
     pin_core(-1);                                           /* any core, whatever the caller was pinned to */
     /* As the analog mod's scaler: ahead of the goggles' ordinary programs, below the radio and decoder threads (5..10).
      * It takes ~10 ms of one core per 16.7 ms picture and sleeps between rows, so it needs no second thread then. */
@@ -1165,6 +1159,7 @@ static void first_in_line(int prio) {
 
 static void *fe_worker_fn(void *arg) {
     fe_worker_t *w = (fe_worker_t *)arg;
+    pthread_setname_np(pthread_self(), "oo_track");
     first_in_line(5);
     if (ofdm_frontend_start_thread(w->fe) < 0) fprintf(stderr, "open_ofdm: no equalizer thread, decoding on one\n");
     pin_core(1);
@@ -1245,6 +1240,7 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
     pthread_mutex_init(&lctx.screen_mu, NULL);
     keys_start();
     later_start();
+    cpu_account_start();
     first_in_line(7);
     draw_status_screen(&lctx, "STARTING", HUD_WHITE, "LOADING THE SPARROW2 RECEIVE HOOK", NULL);
     if (!lctx.screen_ok) {
@@ -1534,9 +1530,11 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
             wk.use_f16 = !direct_iq44 && (first_fmt == IQP_FMT_IQ44_30M || first_fmt == IQP_FMT_IQ66_27M) &&  /* 27 MS/s out */
                          (hw & (1ul << 9)) && (hw & (1ul << 10));                          /* HWCAP_FPHP, HWCAP_ASIMDHP */
 #endif
-            /* and off core 2, the equalizer's alone: at 86-91 % it had no room when this one (7, above its 6) came
-             * there, and the queue filled (2026-12-21, N3: bursts of drops with feq=64). Cores 0 and 1. */
-            pin_cores(0x3u);
+            /* on any core: each pinning tried was worse (2026-12-21, N3). Cores 0 and 1: it held up the tracker,
+             * drops 1.9/s. Core 0 alone: something above it there (interrupts, or DJI's own real-time threads) held it
+             * up, lag 23-36 ms all through, samples lost at the radio and a picture in two seconds cut short. Where
+             * the time goes is in the "cpu" lines (cpu_account.h) */
+            pin_core(-1);
         } else {
             pin_core(3);
         }

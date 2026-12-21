@@ -1077,6 +1077,7 @@ static void plan(int small) {
 
 static void *reader(void *arg) {
     (void)arg;
+    pthread_setname_np(pthread_self(), "oo_radio");
     if (sysconf(_SC_NPROCESSORS_ONLN) >= 4) {
         cpu_set_t cs;
         CPU_ZERO(&cs);

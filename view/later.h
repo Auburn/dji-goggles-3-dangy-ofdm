@@ -54,6 +54,7 @@ static void later_write(const char *path, const char *text, int append) {
 
 static void *later_run(void *arg) {
     (void)arg;
+    pthread_setname_np(pthread_self(), "oo_later");
     for (int quit = 0; !quit;) {
         while (sem_wait(&g_later.sem) != 0) { }
         quit = __atomic_load_n(&g_later.quit, __ATOMIC_ACQUIRE);

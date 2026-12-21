@@ -227,6 +227,7 @@ static void run_path(char *out, size_t n, const char *name) {
 
 static void *run(void *arg) {
     (void)arg;
+    pthread_setname_np(pthread_self(), "oo_hud");
     const struct sched_param sp = { 0 };
     pthread_setschedparam(pthread_self(), SCHED_OTHER, &sp);
     setpriority(PRIO_PROCESS, 0, 10);

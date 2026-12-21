@@ -1247,6 +1247,7 @@ static void fe_pin_core(int core) {
 
 static void *rot_thread(void *arg) {
     ofdm_frontend_t *fe = (ofdm_frontend_t *)arg;
+    pthread_setname_np(pthread_self(), "oo_rot");
     fe_pin_core(3);
     int need_wake_eq = 0;
     for (;;) {
@@ -1317,6 +1318,7 @@ static void *rot_thread(void *arg) {
 
 static void *eq_thread(void *arg) {
     ofdm_frontend_t *fe = (ofdm_frontend_t *)arg;
+    pthread_setname_np(pthread_self(), "oo_eq");
     fe_pin_core(2);
 #if defined(__linux__)
     {
