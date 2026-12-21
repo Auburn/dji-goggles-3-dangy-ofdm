@@ -61,6 +61,25 @@ TARGETS = {
         "vtor_base": 0x00000400,
     },
     # "Faster weights that follow": cp_ofdm.c with s2_cp_follow2.h; runs with the AP image of follow/. Not part of "all".
+    # The slicer's doubts (dsp_rpc4d.bin, setting broken = "Hide (cells)"): chunks of 32 x (480 + 112) B. Not part of "all".
+    "ap-doubt": {
+        "src": REPO / "hook" / "ap_ofdm.c",
+        "ld": REPO / "hook" / "ap_ofdm.ld",
+        "out": REPO / "follow" / "ap_ofdm_doubt.bin",
+        "defs": ["-DS2_AP_DOUBT=1"],
+        "max_bytes": 163840,
+        "expect_sp": 0x2006E500,
+        "vtor_base": 0x00000400,
+    },
+    "ap-steady-doubt": {
+        "src": REPO / "hook" / "ap_ofdm.c",
+        "ld": REPO / "hook" / "ap_ofdm.ld",
+        "out": REPO / "follow" / "ap_ofdm_steady_doubt.bin",
+        "defs": ["-DS2_DEM_DELAY=3", "-DS2_AP_DOUBT=1"],
+        "max_bytes": 163840,
+        "expect_sp": 0x2006E500,
+        "vtor_base": 0x00000400,
+    },
     "cp-fast": {
         "src": REPO / "hook" / "cp_ofdm.c",
         "ld": REPO / "hook" / "cp_ofdm.ld",
@@ -329,6 +348,7 @@ def compile_image(kind: str, tool: object, cfg: dict) -> tuple[bytes, bytes]:
 def main() -> int:
     ap = argparse.ArgumentParser(description="Build or verify hard-float assets/{ap,cp}_ofdm.bin")
     ap.add_argument("--target", choices=("ap", "ap-refine", "ap-refine-log", "cp", "cp-fast", "ap-log", "cp-every2", "ap-steady",
+                                         "ap-doubt", "ap-steady-doubt",
                                          "ap-steady-log", "ap-steady-refine", "ap-steady-refine-log", "cp-steady", "all"),
                     default="all",
                     help="Which Cortex-M7 image(s) to build (default: all)")
