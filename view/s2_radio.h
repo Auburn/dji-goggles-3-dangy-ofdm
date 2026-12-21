@@ -16,6 +16,8 @@
 
 #define S2_DEMOD_CHUNK_SYMS 32u
 #define S2_DEMOD_CHUNK_SZ   (S2_DEMOD_CHUNK_SYMS * sizeof(struct s2_ofdm_sym_pkt)) /* 15,360 B */
+/* The doubt images (ap_ofdm4fd2/4sd2 + dsp_rpc4d): the same 32 packets, then 32 x 112 B of the slicer's doubts */
+#define S2_DEMOD_CHUNK_DBT_SZ (S2_DEMOD_CHUNK_SZ + S2_DEMOD_CHUNK_SYMS * S2_OFDM_DOUBT_BYTES) /* 18,944 B */
 
 typedef struct {
     uint64_t chunks;
@@ -68,6 +70,10 @@ int s2_radio_gain(int gain_db, int two_ant);
 /* Pop next 32-symbol chunk (returns pointer to S2_DEMOD_CHUNK_SYMS packets, or NULL on timeout).
  * Pointer stays valid until s2_radio_done(). */
 const struct s2_ofdm_sym_pkt *s2_radio_next(int timeout_ms, size_t *out_count);
+
+/* The doubt block of the chunk that s2_radio_next() gave (32 x 112 B as ap_ofdm.c S2_AP_DOUBT lays them), or NULL when
+ * the AP sends none */
+const uint8_t *s2_radio_doubts(void);
 void s2_radio_done(void);
 /* When the chunk that s2_radio_next() gave came in over USB, us; before s2_radio_done() */
 uint64_t s2_radio_came(void);

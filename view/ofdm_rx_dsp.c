@@ -18,6 +18,7 @@
 #define BAD_SYM        0.05f   /* was 0.016: -18 dB, where the picture is still a good one; noise has its own test (SK_NOISE) */
 #define BAD_SEQ        0.085f  /* -10.7 dB: BAD_SYM while the sequences are known (seq_left), "DSP 4 antennas (upstream)" only */
 #define S2_FLAG_AXES   0x20u   /* upstream's S2_OFDM_SYM_FLAG_AXES (67d9f44): inner_q15 is the signed Q15 share on the axes */
+#define S2_FLAG_DOUBT  0x40u   /* S2_OFDM_SYM_FLAG_DOUBT: the chunk's doubt block holds this symbol's bits */
 #define S2_GAP_MOST    4096u
 #define S2_TWICE_MOST  96u     /* 3 chunks, all there are buffers for; more than that in a row is a new count */
 #define S2_LOCK_WINDOW 256u
@@ -492,7 +493,7 @@ static void fe_gap(ofdm_frontend_t *fe, uint32_t n, int ph) {
     const uint64_t s0 = fe->eq_sym_in, from = fe->frame_start + (uint64_t)fe->picture.from;
     if (!fe->in_frame || fe->seq_left <= 0 || s0 < from || s0 + n >= fe->frame_start + (uint64_t)m->frame) return;
     const size_t max = ofdm_mode_stream(m);
-    const int symbols = __atomic_load_n(&fe->doubt, __ATOMIC_RELAXED) == 4;
+    const int symbols = __atomic_load_n(&fe->doubt, __ATOMIC_RELAXED) >= 4;
     for (uint32_t i = 0; i < n; i++) {
         size_t c = (size_t)g_lay.n_cell[(ph + (int)(n - i)) & 3];
         if (c > max - fe->n_cells) c = max - fe->n_cells;
@@ -526,10 +527,11 @@ static uint8_t fe_marks(int mode, double err) {
     static float from[7];                                  /* only ever by the one thread that pushes symbols */
     if (!mode) return 0;
     int at = 0;
-    if (mode == 4) {
+    if (mode >= 4) {
         if (from[6] == 0.0f) for (int i = 0; i < 7; i++) from[i] = powf(10.0f, 0.1f * DB[i]);
         while (at < 7 && err > (double)from[at]) at++;
     }
+    if (mode == 5) return (uint8_t)(at << OFDM_SYMBOL_SHIFT);      /* OFDM_DOUBT_CELL is the slicer's, cell by cell */
     return (uint8_t)(at << OFDM_SYMBOL_SHIFT | (err > (double)DOUBT_EVM ? OFDM_DOUBT_SIGN : 0));
 }
 
@@ -719,10 +721,58 @@ static int fe_takes(ofdm_frontend_t *fe, uint64_t s, shares_t c, place_t at, int
     return 1;
 }
 
+void ofdm_dsp_doubt_of(const uint8_t *block, unsigned s, uint8_t out[S2_DOUBT_BYTES]) {
+    const uint8_t *bank = block + (size_t)(s >> 2) * 4u * S2_DOUBT_BYTES;
+    memcpy(out, bank + 64u * (s & 3u), 64u);
+    memcpy(out + 64, bank + 256u + 48u * (s & 3u), 48u);
+}
+
+/* 8 bits to 8 bytes of OFDM_DOUBT_CELL (0x10), byte i of bit i */
+static inline uint64_t dbt_spread(unsigned v) {
+    const uint64_t t = ((uint64_t)v * 0x0101010101010101ull) & 0x8040201008040201ull;
+    return ((t + 0x7f7f7f7f7f7f7f7full) & 0x8080808080808080ull) >> 3;
+}
+
+void ofdm_dsp_doubt_cells(uint8_t *q, const uint8_t doubt[S2_DOUBT_BYTES], unsigned ph) {
+    const unsigned b = (ph >> 4) & 15u, r = b & 7u;
+    uint8_t lin[S2_DOUBT_BYTES + 2];                   /* bin k at bit k: from base_f & 8 on, the halves' bytes swap */
+    for (unsigned w = 0; w < S2_DOUBT_BYTES; w += 2u) {
+        lin[w]      = doubt[w + (b >> 3 & 1u)];
+        lin[w + 1u] = doubt[w + 1u - (b >> 3 & 1u)];
+    }
+    lin[S2_DOUBT_BYTES] = lin[S2_DOUBT_BYTES + 1] = 0;
+    for (unsigned g = 0; 8u * g < (unsigned)OFDM_EQ_NB; g++) {     /* carriers 8g .. 8g + 7 are bins 8g + r .. */
+        unsigned v = ((unsigned)lin[g] | (unsigned)lin[g + 1u] << 8) >> r & 0xffu;
+        const unsigned left = (unsigned)OFDM_EQ_NB - 8u * g;
+        if (left < 8u) {
+            v &= (1u << left) - 1u;
+            for (unsigned i = 0; i < left; i++) q[8u * g + i] |= (uint8_t)(dbt_spread(v) >> (8u * i));
+            break;
+        }
+        uint64_t x;
+        memcpy(&x, q + 8u * g, 8);
+        x |= dbt_spread(v);
+        memcpy(q + 8u * g, &x, 8);
+    }
+}
+
+int ofdm_dsp_doubt_bit(const uint8_t doubt[S2_DOUBT_BYTES], unsigned ph, unsigned j) {
+    const unsigned b = (ph >> 4) & 15u, k = j + (b & 7u), t = k & 31u;
+    const unsigned bit = (((b & 8u) + t) & 15u) | (t & 16u);
+    return (doubt[4u * (k >> 5) + (bit >> 3)] >> (bit & 7u)) & 1;
+}
+
 void ofdm_dsp_push(ofdm_frontend_t *fe, uint32_t sym_idx, uint8_t ph, uint8_t flags,
                    uint16_t inner_q15, uint16_t evm_q15, float band_pwr,
                    const int16_t dl_iq[6], const uint8_t nib[448],
                    ofdm_frame_cb_t on_frame, void *ctx) {
+    ofdm_dsp_push_doubts(fe, sym_idx, ph, flags, inner_q15, evm_q15, band_pwr, dl_iq, nib, NULL, on_frame, ctx);
+}
+
+void ofdm_dsp_push_doubts(ofdm_frontend_t *fe, uint32_t sym_idx, uint8_t ph, uint8_t flags,
+                          uint16_t inner_q15, uint16_t evm_q15, float band_pwr,
+                          const int16_t dl_iq[6], const uint8_t nib[448], const uint8_t doubt[S2_DOUBT_BYTES],
+                          ofdm_frame_cb_t on_frame, void *ctx) {
     if (!fe || !nib) return;
     uint32_t gap = 0;
     fe->verdict = -1;
@@ -781,6 +831,11 @@ void ofdm_dsp_push(ofdm_frontend_t *fe, uint32_t sym_idx, uint8_t ph, uint8_t fl
         fe->eq_qcode[idx] = b;
         if (g_lay.all_data[idx] && (b & 0x0cu) == 0u) in_cnt++;
         ax_cnt += g_lay.all_data[idx] & ((b & 0x0cu) == 4u);
+    }
+    /* the slicer's own doubts (ap_ofdm.c S2_AP_DOUBT, dsp_ofdm_kernels.py _ref_rot_slice_doubt) */
+    if (doubt && (flags & S2_FLAG_DOUBT) && __atomic_load_n(&fe->doubt, __ATOMIC_RELAXED) == 5) {
+        ofdm_dsp_doubt_cells(fe->eq_qcode + B0, doubt, ph);
+        fe->count.doubt_syms++;
     }
     const float inner = (g_lay.n_all_data > 0)
                       ? ((float)in_cnt / (float)g_lay.n_all_data)

@@ -21,12 +21,14 @@ static int fails;
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
 
 static uint32_t rnd(uint32_t *s) { *s = *s * 1664525u + 1013904223u; return *s >> 16; }
+static int g_grades;                                          /* "Hide (cells)": a grade a symbol of 700 cells */
 static size_t picture(const ofdm_mode_t *m, uint32_t k, uint8_t *c) {
     uint32_t s = k * 7919u + 1u;
     size_t n = ofdm_mode_stream(m);
     for (size_t i = 0; i < n; i++) c[i] = (uint8_t)(rnd(&s) & 15u);
     if (k % 3 == 1) for (int i = 0; i < 40; i++) c[(rnd(&s) << 8 ^ rnd(&s)) % n] |= OFDM_DOUBT_SIGN;
     if (k % 5 == 2) n -= 1001;                                /* the end never came */
+    if (g_grades) for (size_t i = 0; i < n; i++) c[i] |= (uint8_t)(((i / 700u + k) % 8u) << OFDM_SYMBOL_SHIFT);
     return n;
 }
 static ofdm_osd_t *screen(uint32_t k) {
@@ -59,6 +61,9 @@ static unsigned look(const char *dir, const char *name, const ofdm_mode_t *m, ui
         CHECK(h->n_cells == len);
         cells_back(h, m, back, 1);
         CHECK(memcmp(in, back, len) == 0);
+        if (g_grades) CHECK(h->version == 2 && h->grade_n > 0 && h->marks == 1 + OFDM_CONCEAL_CELLS && h->engine == 3 &&
+                            !strcmp(h->image, "ap_ofdm4fd2.bin") && marks_of(h, MARKS_AS_RECORDED) == OFDM_CONCEAL_CELLS);
+        else CHECK(h->version == 1 && h->grade_n == 0 && marks_of(h, MARKS_AS_RECORDED) == OFDM_CONCEAL_SIGNS);
         const ofdm_osd_t *o = screen(k);
         CHECK(h->osd_cols == (o->cols ? 50 : 0));
         if (h->osd_cols) for (int r = 0; r < 18; r++) CHECK(!memcmp((const uint8_t *)h + h->osd_at + r * 100, o->cell[r], 100));
@@ -86,6 +91,23 @@ int main(int argc, char **argv) {
     }
     const ofdm_mode_t *m = OFDM_MODES[0];
     uint32_t first = C.seq;
+    g_grades = 1;                                             /* "Hide (cells)": version 2, the grades come back */
+    cells_rec_meta(OFDM_CONCEAL_CELLS, 2, "ap_ofdm4fd2.bin");
+    begin(dir);
+    for (uint32_t k = 0; k < 40; k++) { const size_t n = picture(m, k, in); cells_rec_picture(in, n, m, screen(k)); usleep(6000); }
+    cells_rec_stop();
+    snprintf(name, sizeof name, "OFDM_%04d.cells", ++file);
+    CHECK(look(dir, name, m, first) == 40 && I.skipped == 0);
+    g_grades = 0;
+    cells_rec_meta(OFDM_CONCEAL_SYMBOLS, -2, NULL);           /* "Hide": still version 1, as tools of before read it */
+    first = C.seq;
+    begin(dir);
+    for (uint32_t k = 0; k < 10; k++) { const size_t n = picture(m, k, in); cells_rec_picture(in, n, m, screen(k)); usleep(6000); }
+    cells_rec_stop();
+    snprintf(name, sizeof name, "OFDM_%04d.cells", ++file);
+    CHECK(look(dir, name, m, first) == 10 && I.skipped == 0);
+    cells_rec_meta(-1, -1, "");
+    first = C.seq;
     begin(dir);                                               /* the card stands still for 2.5 s: lost pictures, nothing else */
     g_stall_us = 2500000;
     uint64_t worst = 0;

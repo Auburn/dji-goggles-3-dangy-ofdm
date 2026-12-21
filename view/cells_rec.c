@@ -47,6 +47,17 @@ static uint64_t clock_us(clockid_t c) {
     return (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u;
 }
 
+static pthread_mutex_t meta_mu = PTHREAD_MUTEX_INITIALIZER;
+static cells_meta_t g_meta = { -1, -1, "" };
+
+void cells_rec_meta(int marks, int engine, const char *image) {
+    pthread_mutex_lock(&meta_mu);
+    if (marks != -2) g_meta.marks = marks;
+    if (engine != -2) g_meta.engine = engine;
+    if (image) { strncpy(g_meta.image, image, sizeof g_meta.image - 1u); g_meta.image[sizeof g_meta.image - 1u] = 0; }
+    pthread_mutex_unlock(&meta_mu);
+}
+
 /* ---- the decoder's thread ---- */
 static void pack(const uint8_t *cells, size_t n, const ofdm_mode_t *mode, const ofdm_osd_t *osd) {
     const uint64_t t = clock_us(CLOCK_MONOTONIC);
@@ -63,8 +74,12 @@ static void pack(const uint8_t *cells, size_t n, const ofdm_mode_t *mode, const 
         head += skip;
         at = 0;
     }
+    cells_meta_t meta;
+    pthread_mutex_lock(&meta_mu);
+    meta = g_meta;
+    pthread_mutex_unlock(&meta_mu);
     head += cells_put(C.ring + at, mode, cells, n, rows ? &osd->cell[0][0] : NULL, OFDM_OSD_COLS, cols, rows, seq, t,
-                      clock_us(CLOCK_REALTIME));
+                      clock_us(CLOCK_REALTIME), &meta);
     __atomic_store_n(&C.head, head, __ATOMIC_RELEASE);
     __atomic_fetch_add(&C.pictures, 1u, __ATOMIC_RELAXED);
     __atomic_fetch_add(&C.pack_us, clock_us(CLOCK_MONOTONIC) - t, __ATOMIC_RELAXED);

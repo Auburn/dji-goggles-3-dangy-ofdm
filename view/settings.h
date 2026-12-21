@@ -33,6 +33,8 @@ typedef struct {
     int hide;       /* 1 = badly received blocks are drawn softer, from this picture alone */
     int conceal;    /* 1 = single broken blocks are replaced by what is around them or was there before (ofdm_conceal.h);
                      * 2 = and rows with many doubts by the picture before, whole ("Hide rows") */
+    int doubt_cells;/* 1 = with conceal 1, "Hide (cells)": DSP 4 antennas also sends the slicer's doubt of every carrier
+                     * (ap_ofdm4fd2/4sd2 + dsp_rpc4d), Hide judges a block by them (OFDM_CONCEAL_CELLS) */
     int rx;         /* OFDM_RX_* (ofdm_rx.h): 0 = as flown, 1 = v3, 2 = v4 */
     int dc_frame;   /* 1 = the DC is taken off each radio frame by its own mean (not with the receiver as flown) */
     int pair;       /* 1 = two sums of the antennas, made one per carrier (ofdm_pair.h); with v4 only */
@@ -61,5 +63,7 @@ int ofdm_engine_pick(int cli, int raw_bw, const ofdm_settings_t *s);
  * when nothing follows, which is upstream's pair. Steadier picture in motion follows by itself and has a CP image of its own,
  * so Faster weights that follow do nothing with it. */
 int ofdm_dsp4_images(const ofdm_settings_t *s, const char **ap, const char **cp);
+/* 1: ofdm_dsp4_images gives the images with the slicer's doubts, which want dsp_rpc4d.bin */
+int ofdm_dsp4_doubts(const ofdm_settings_t *s);
 
 #endif /* OFDM_SETTINGS_H */

@@ -41,7 +41,8 @@ typedef struct {
     int             thread_started;
     pthread_t       th;
 
-    uint8_t        *ring;      /* S2_RING_SLOTS * S2_DEMOD_CHUNK_SZ */
+    uint8_t        *ring;      /* S2_RING_SLOTS * S2_DEMOD_CHUNK_DBT_SZ */
+    uint32_t        chunk_sz;  /* what one URB brings: S2_DEMOD_CHUNK_SZ or, with doubts, S2_DEMOD_CHUNK_DBT_SZ */
     uint64_t        came[S2_RING_SLOTS];       /* when, us */
     uint32_t        head;      /* producer slot */
     uint32_t        tail;      /* consumer slot */
@@ -367,7 +368,7 @@ int s2_radio_open(const char *dsp_boot_path, const char *dsp_rpc_path) {
         }
     }
 
-    g_s2.ring = (uint8_t *)malloc((size_t)S2_RING_SLOTS * S2_DEMOD_CHUNK_SZ);
+    g_s2.ring = (uint8_t *)malloc((size_t)S2_RING_SLOTS * S2_DEMOD_CHUNK_DBT_SZ);
     if (!g_s2.ring) {
         s2_radio_drop();
         return -1;
@@ -590,7 +591,8 @@ static void *s2_reader_fn(void *arg) {
     const struct sched_param sp = { .sched_priority = 10 };
     (void)pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
 
-    uint8_t *urb_mem = (uint8_t *)malloc((size_t)S2_NURBS * S2_DEMOD_CHUNK_SZ);
+    const uint32_t csz = g_s2.chunk_sz ? g_s2.chunk_sz : (uint32_t)S2_DEMOD_CHUNK_SZ;
+    uint8_t *urb_mem = (uint8_t *)malloc((size_t)S2_NURBS * S2_DEMOD_CHUNK_DBT_SZ);
     if (!urb_mem) {
         pthread_mutex_lock(&g_s2.mu);
         g_s2.st.failed = 1;
@@ -609,8 +611,8 @@ static void *s2_reader_fn(void *arg) {
         memset(&urbs[i], 0, sizeof urbs[i]);
         urbs[i].type          = USBDEVFS_URB_TYPE_BULK;
         urbs[i].endpoint      = S2_USB_EP_IN;
-        urbs[i].buffer        = urb_mem + (size_t)i * S2_DEMOD_CHUNK_SZ;
-        urbs[i].buffer_length = (int)S2_DEMOD_CHUNK_SZ;
+        urbs[i].buffer        = urb_mem + (size_t)i * S2_DEMOD_CHUNK_DBT_SZ;
+        urbs[i].buffer_length = (int)csz;
         urbs[i].usercontext   = (void *)(uintptr_t)i;
         if (ioctl(g_s2.fd, USBDEVFS_SUBMITURB, &urbs[i]) != 0) { fail = 1; break; }
         active[i] = 1;
@@ -657,12 +659,12 @@ static void *s2_reader_fn(void *arg) {
         }
         last_rx = now_us();
 
-        if ((size_t)reaped->actual_length == S2_DEMOD_CHUNK_SZ) {
+        if ((uint32_t)reaped->actual_length == csz) {
             pthread_mutex_lock(&g_s2.mu);
             uint32_t used = g_s2.head - g_s2.tail;
             if (used < S2_RING_SLOTS) {
                 uint32_t slot = g_s2.head & (S2_RING_SLOTS - 1u);
-                memcpy(g_s2.ring + (size_t)slot * S2_DEMOD_CHUNK_SZ, reaped->buffer, S2_DEMOD_CHUNK_SZ);
+                memcpy(g_s2.ring + (size_t)slot * S2_DEMOD_CHUNK_DBT_SZ, reaped->buffer, csz);
                 g_s2.came[slot] = last_rx;
                 g_s2.head++;
                 g_s2.st.chunks++;
@@ -675,7 +677,7 @@ static void *s2_reader_fn(void *arg) {
         }
 
         if (!stop_sent && !g_s2.stop_req) {
-            reaped->buffer_length = (int)S2_DEMOD_CHUNK_SZ;
+            reaped->buffer_length = (int)csz;
             reaped->actual_length = 0;
             reaped->status = 0;
             if (ioctl(g_s2.fd, USBDEVFS_SUBMITURB, reaped) != 0) { fail = 1; break; }
@@ -735,6 +737,12 @@ int s2_radio_start(int two_ant, int auto_fe) {
         fprintf(stderr, "s2_radio: DEMOD_STREAM start failed st=0x%08x\n", rsp.status);
         return -1;
     }
+    /* v1 = the AP's chunk: with the doubt images 32 x (480 + 112) B */
+    g_s2.chunk_sz = (rsp.v1 == (uint32_t)S2_DEMOD_CHUNK_DBT_SZ) ? (uint32_t)S2_DEMOD_CHUNK_DBT_SZ : (uint32_t)S2_DEMOD_CHUNK_SZ;
+    if (rsp.v1 != (uint32_t)S2_DEMOD_CHUNK_SZ && rsp.v1 != (uint32_t)S2_DEMOD_CHUNK_DBT_SZ)
+        fprintf(stderr, "s2_radio: DEMOD_STREAM chunk of %u B, reading %u\n", rsp.v1, g_s2.chunk_sz);
+    else if (g_s2.chunk_sz == (uint32_t)S2_DEMOD_CHUNK_DBT_SZ)
+        fprintf(stderr, "s2_radio: DEMOD_STREAM with the slicer's doubts (%u B chunks)\n", g_s2.chunk_sz);
     fprintf(stderr,
             "s2_radio: DEMOD_STREAM started (%d-ant track=%u slip=%d level=%d catchup=%d keep_shift=%d "
             "skip_ahead=%d agc_peaks=%d dc_hole=%d%s)\n",
@@ -784,13 +792,18 @@ const struct s2_ofdm_sym_pkt *s2_radio_next(int timeout_ms, size_t *out_count) {
     }
     uint32_t slot = g_s2.tail & (S2_RING_SLOTS - 1u);
     const struct s2_ofdm_sym_pkt *p =
-        (const struct s2_ofdm_sym_pkt *)(g_s2.ring + (size_t)slot * S2_DEMOD_CHUNK_SZ);
+        (const struct s2_ofdm_sym_pkt *)(g_s2.ring + (size_t)slot * S2_DEMOD_CHUNK_DBT_SZ);
     pthread_mutex_unlock(&g_s2.mu);
     if (out_count) *out_count = S2_DEMOD_CHUNK_SYMS;
     return p;
 }
 
 uint64_t s2_radio_came(void) { return g_s2.came[g_s2.tail & (S2_RING_SLOTS - 1u)]; }
+
+const uint8_t *s2_radio_doubts(void) {
+    if (g_s2.chunk_sz != (uint32_t)S2_DEMOD_CHUNK_DBT_SZ || !g_s2.ring) return NULL;
+    return g_s2.ring + (size_t)(g_s2.tail & (S2_RING_SLOTS - 1u)) * S2_DEMOD_CHUNK_DBT_SZ + S2_DEMOD_CHUNK_SZ;
+}
 
 void s2_radio_done(void) {
     pthread_mutex_lock(&g_s2.mu);

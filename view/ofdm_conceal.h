@@ -20,7 +20,8 @@
 enum {
     OFDM_CONCEAL_SIGNS,         /* OFDM_DOUBT_SIGN of single cells (ofdm_frontend_set_doubt 2) */
     OFDM_CONCEAL_GRADED,        /* OFDM_GRADE_* (3) */
-    OFDM_CONCEAL_SYMBOLS        /* OFDM_SYMBOL_*: how badly the whole symbol was received (ofdm_dsp_set_doubt 4) */
+    OFDM_CONCEAL_SYMBOLS,       /* OFDM_SYMBOL_*: how badly the whole symbol was received (ofdm_dsp_set_doubt 4) */
+    OFDM_CONCEAL_CELLS          /* OFDM_SYMBOL_* and the slicer's OFDM_DOUBT_CELL of single cells (ofdm_dsp_set_doubt 5) */
 };
 
 typedef struct {
