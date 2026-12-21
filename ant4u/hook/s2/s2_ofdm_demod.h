@@ -1802,47 +1802,22 @@ static S2_DEMOD_NOINLINE void s2_ofdm_demod_pre_mrc_gathered_n(struct s2_ofdm_de
             ui[i] = zr[i] * ws + zi[i] * wc;
         }
 
-        /* Try zero-slope g0 = 0 first (zero trig & immune to noisy pairwise atan2 wraps at low SNR!).
-         * Only adopt pairwise adjacent-pilot slope g0_s if zero-slope coherence is poor (< 0.50)
-         * AND g0_s improves amplitude coherence by > 1.5x (2.25x power), matching fpvdangy v4. */
-        float vr[24], vi[24];
-        float sre = 0.0f, sim = 0.0f, sum_p2 = 0.0f;
-        for (int i = 0; i < 24; i++) {
-            vr[i]   = ur[i];
-            vi[i]   = ui[i];
-            sre    += ur[i];
-            sim    += ui[i];
-            sum_p2 += ur[i] * ur[i] + ui[i] * ui[i];
-        }
-        float s2   = sre * sre + sim * sim;
-        float g0_s = 0.0f;
-        if (s2 < 6.0f * sum_p2 && sum_p2 > 1e-24f) {
-            float dr = 0.0f, di = 0.0f;
+        float dr = 0.0f, di = 0.0f;
 #if defined(__clang__)
 #pragma clang loop unroll(disable)
 #endif
-            for (int i = 0; i < 23; i++) {
-                if (i == 11) continue;
-                dr += ur[i + 1] * ur[i] + ui[i + 1] * ui[i];
-                di += ui[i + 1] * ur[i] - ur[i + 1] * ui[i];
-            }
-            float g_try = s2_atan2f(di, dr) * (22.0f / 776.0f);
-            float vr_t[24], vi_t[24];
-            float sre_t = 0.0f, sim_t = 0.0f, sum_p2_t = 0.0f;
-            s2_ofdm_pil_derot_exact(ur, ui, g_try, vr_t, vi_t, &sre_t, &sim_t, &sum_p2_t);
-            float s2_t = sre_t * sre_t + sim_t * sim_t;
-            if (s2_t > 2.25f * s2 && s2_t >= 8.0f * sum_p2_t) {
-                g0_s   = g_try;
-                sre    = sre_t;
-                sim    = sim_t;
-                s2     = s2_t;
-                sum_p2 = sum_p2_t;
-                for (int i = 0; i < 24; i++) { vr[i] = vr_t[i]; vi[i] = vi_t[i]; }
-            }
+        for (int i = 0; i < 23; i++) {
+            if (i == 11) continue;
+            dr += ur[i + 1] * ur[i] + ui[i + 1] * ui[i];
+            di += ui[i + 1] * ur[i] - ur[i + 1] * ui[i];
         }
-        float c0 = s2_atan2f(sim, sre);
-        /* 6.0 * sum_p2 ~= coh >= 0.50 while tracking; 7.2 * sum_p2 (~0.55) to break out of a fade
-         * (cuts pure-noise false-good spikes 3.3x during dropouts with negligible +0.4 dB hysteresis). */
+        float g0_s = s2_atan2f(di, dr) * (22.0f / 776.0f);
+
+        float vr[24], vi[24];
+        float sre = 0.0f, sim = 0.0f, sum_p2 = 0.0f;
+        s2_ofdm_pil_derot_exact(ur, ui, g0_s, vr, vi, &sre, &sim, &sum_p2);
+        float s2   = sre * sre + sim * sim;
+        float c0   = s2_atan2f(sim, sre);
         const float coh_gate = (d->bad_streak >= 2u) ? 7.2f : 6.0f;
         good = (s2 >= coh_gate * sum_p2 && sum_p2 > 1e-24f) ? 1 : 0;
 

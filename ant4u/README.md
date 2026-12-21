@@ -1,20 +1,25 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-# 4-antenna firmware of the DSP engine, upstream's newer version unchanged
+# 4-antenna firmware of the DSP engine, upstream's newer version with one fix
 
 For the setting **Reception engine: DSP 4 antennas (upstream)**, to compare it on the goggles with `DSP 4 antennas`
-(`../ant4/`). Everything in `hook/` comes unchanged from
+(`../ant4/`). Everything in `hook/` comes from
 [earlynerd/tinkerglass-mod-open-ofdm](https://github.com/earlynerd/tinkerglass-mod-open-ofdm), branch
 `phase-d/4ant-mrc-preflight`, commit `67d9f44` (full hash in `COMMIT`; AGPL-3.0-or-later, files marked so are MIT):
-the whole `hook/` directory of that commit.
+the whole `hook/` directory of that commit. One change, in `hook/s2/s2_ofdm_demod.h`: the pre-combining pilot fit
+estimates the phase slope across the continual pilots for every symbol again, as `1d34efe` did. `67d9f44` tried a zero
+slope first and kept it while the pilots stayed coherent above 0.5, so the timing loop saw no error until the symbol
+was already half a sample or more off; on the goggles the engine never got a clean window (evm -1 to -6 dB). The
+break-out hysteresis of the good test (7.2 instead of 6.0 after two bad symbols) is kept.
 
 | Here | From |
 |---|---|
-| `../assets/ap_ofdm4u2.bin`, `../assets/cp_ofdm4u2.bin` | built from `hook/ap_ofdm.c` and `hook/cp_ofdm.c` with `hook/build_ap_ofdm.py --toolchain ndk` (NDK 28.2.13676358), in a copy of `hook/` beside an empty `assets/` |
+| `../assets/ap_ofdm4u3.bin`, `../assets/cp_ofdm4u2.bin` | built from `hook/ap_ofdm.c` and `hook/cp_ofdm.c` with `hook/build_ap_ofdm.py --toolchain ndk` (NDK 28.2.13676358), in a copy of `hook/` beside an empty `assets/` |
 | `hook/l1c_ofdm.c`, `hook/l1c_ofdm.ld`, `hook/l1c/*` | the package builds `l1c_ofdm4u.bin` from them, as it builds `l1c_ofdm4.bin` from `../ant4/`; unchanged since `1d34efe` |
 | `../assets/ap_ofdm4u.bin`, `../assets/cp_ofdm4u.bin` | the images of the earlier commit `1d34efe`, byte for byte as committed there; no longer loaded |
+| `../assets/ap_ofdm4u2.bin` | built the same way from the unchanged `67d9f44` sources; no longer loaded |
 
 His own committed images of `67d9f44` were built with another compiler and differ from ours (AP 151444 B, CP 47772 B;
-ours 153616 B and 46976 B); his `--check` fails here for `1d34efe` too, so this is the compiler, not the sources. The DSP
+ours of the unchanged sources 153616 B and 46976 B); his `--check` fails here for `1d34efe` too, so this is the compiler, not the sources. The DSP
 image is the one of `8d7c166` (`../assets/dsp_rpc4.bin`), and `dsp_boot.bin` is the same for all.
 
 What `67d9f44` changed in the packets (`hook/s2/s2_usb_proto.h`): one flag, `S2_OFDM_SYM_FLAG_AXES` (0x20). With it,
