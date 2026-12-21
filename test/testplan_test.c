@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "../testplan.h"
+#include "../view/dev_conf.h"
 
 /* a few of mod.json's settings, as tgc_cfg_normalize takes them */
 static const char *const KEYS[][8] = {
@@ -159,6 +160,23 @@ int main(void) {
     char bin[] = { '[', '1', ']', '\n', 'a', 0x01, 'b', '\n', 0 };   /* bytes that are no text */
     broken(bin, "line 2: neither");
 
+    /* keys not in the menu any more go to dev.conf (channels.c tp_step): its text set key by key */
+    {
+        char t[256] = "", o[256], v[64];
+        assert(ofdm_dev_key("weights") && ofdm_dev_key("rx_log") && ofdm_dev_key("gain") && ofdm_dev_key("testmode"));
+        assert(!ofdm_dev_key("engine") && !ofdm_dev_key("rx") && !ofdm_dev_key("broken") && !ofdm_dev_key("recording"));
+        assert(ofdm_conf_set(t, "weights", "On", o, sizeof o) == 0 && !strcmp(o, "weights=On\n"));
+        strcpy(t, o);
+        assert(ofdm_conf_set(t, "engine", "DSP 4 antennas (upstream)", o, sizeof o) == 0);
+        assert(!strcmp(o, "weights=On\nengine=DSP 4 antennas (upstream)\n"));
+        strcpy(t, "# mine\r\nweights=On\r\n\ntestmode=1");
+        assert(ofdm_conf_set(t, "weights", "Faster", o, sizeof o) == 0);
+        assert(ofdm_conf_value(o, "weights", v, sizeof v) && !strcmp(v, "Faster"));
+        assert(ofdm_conf_value(o, "testmode", v, sizeof v) && !strcmp(v, "1"));
+        assert(ofdm_conf_value(o, "# mine", v, sizeof v) == 0 && strstr(o, "# mine"));
+        assert(!ofdm_conf_value(o, "weight", v, sizeof v));
+        assert(ofdm_conf_set(t, "weights", "Faster", o, 8) < 0);           /* too small: nothing half written */
+    }
     puts("testplan_test: all passed");
     return 0;
 }

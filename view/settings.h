@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/* Live OpenOFDM settings from mod.json's config (TG_PATH_CONFIG/open_ofdm.conf). */
+/* Live OpenOFDM settings from mod.json's config (TG_PATH_CONFIG/open_ofdm.conf), and the development switches of
+ * data/open_ofdm/dev.conf (dev_conf.h), which are not in the menu. */
 #ifndef OFDM_SETTINGS_H
 #define OFDM_SETTINGS_H
 
@@ -24,8 +25,10 @@ typedef struct {
     int match_first; /* with match: the panel is set before the pictures are shown and the recorder starts (panel_first.h) */
     int osd_font;   /* OSD_FONT_* (osd_font.h): 1 = Betaflight's symbols, 2 = its letters too */
     int warnings;   /* WARNINGS_* (hud_warn.h) */
-    int rec_switch; /* 1 = the OSD's "&0".."&9" is the pilot's record switch */
-    int cells;      /* 0 = off, else a recording is also, or only, made as it was received (cells_rec.h) */
+    int rec_switch; /* 1 = the OSD's "&0".."&9" is the pilot's record switch (always, but dev.conf rec_switch=0) */
+    int recording;  /* OFDM_REC_* (rec_mode.h): what the Record button and the switch start */
+    int rec_start;  /* OFDM_REC_START_*: also once by itself as soon as the picture is there */
+    int cells;      /* 0 = off, else a recording is also, or only, made as it was received (cells_rec.h); of recording */
     int c2d;        /* strips that the goggles' 2D unit stretches the picture in (c2d.h), 0 = the processor does it */
     int hide;       /* 1 = badly received blocks are drawn softer, from this picture alone */
     int conceal;    /* 1 = single broken blocks are replaced by what is around them or was there before (ofdm_conceal.h);
@@ -40,9 +43,16 @@ typedef struct {
     int rx_log;     /* with follow or steady: the AP image that tells its state in the stream, for the log (rxlog.h) */
     int steady;     /* follows too: the symbols wait 0.47 ms on the radio chip for weights of their own time */
     int follow_fix; /* with follow or steady: the AP image that corrects each bank by its own pilots after combining */
+    int testmode;   /* dev.conf testmode=1: "What do these do?" also offers Next test and Restart tests */
+    int dev;        /* 1 = dev.conf was there */
     int read;       /* 1 = the file was there; else all of this is defaults */
 } ofdm_settings_t;
 
+/* Where dev.conf is read: OFDM_DEV_PATH, NULL for none (the host tests set their own) */
+extern const char *ofdm_settings_dev_path;
+/* The menu's file at path, then dev.conf over it. The menu's engine "DSP (recommended)" is DSP 4 antennas whose weights
+ * follow, faster (the old "DSP 4 antennas" and the other DSP engines of before read as it); only dev.conf picks the
+ * others. With E3T, Glitch cleanup's Hide and Hide rows soften instead (E3T could not be flown with them). */
 void ofdm_settings_read(const char *path, ofdm_settings_t *s);
 /* The engine to start: the command line's (OFDM_ENGINE_*, -1: not given) before the settings'; raw_bw: --bw was given,
  * which only the raw stream of E3T has. */

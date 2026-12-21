@@ -13,8 +13,11 @@
  * can not be changed on the way, so a recording begun at 100 Hz stays at every second refresh when the panel changes. At
  * 100 Hz nothing is changed: DJI never records 100 a second.
  *
- * The setting "cells" has the viewer record what it receives, next to DJI's recorder or instead of it: a file in the run
- * folder tells it to (view/cells_rec.h). The viewer takes the file away if it cannot record.
+ * The setting "recording" (view/rec_mode.h; "cells" before it) says what the button and the switch start: DJI's recorder,
+ * the viewer recording what it receives (next to DJI's or instead of it: a file in the run folder tells it to,
+ * view/cells_rec.h; the viewer takes the file away if it cannot record), or nothing at all. With "rec_start" set to
+ * "As soon as the picture is there", a recording also starts once by itself each time a channel is opened, when the
+ * viewer first shows a picture (ofdm_record_live), and goes on until the button or the switch stops it or the viewer ends.
  *
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
@@ -34,10 +37,11 @@
 #include "record.h"
 #include "stock_ui.h"
 #include "view/cells_rec.h"
+#include "view/rec_mode.h"
 #include "view/panel_first.h"
 #include "wbdiv.h"
 
-enum { BY_MOTOR_UP = 4, BY_MOTOR_OFF = 5, BY_SWITCH = 100 };
+enum { BY_MOTOR_UP = 4, BY_MOTOR_OFF = 5, BY_SWITCH = 100, BY_PICTURE = 101 };
 enum { IDLE = 1, STARTING, RECORDING, STOPPING };       /* media_rec_record_status_e */
 #define STARTS_ROUNDS 8         /* 2 s: a start was accepted, but the state may not say so yet */
 #define SETTLE_ROUNDS 8         /* 2 s: the status file is still the last run's when a viewer starts */
@@ -168,11 +172,35 @@ enum { CELLS_OFF, CELLS_BOTH, CELLS_ONLY };
 static char g_wish[256];
 static volatile int g_wished;   /* CELLS_*: for the recording that runs */
 static int cells_runs(void) { return g_wished && access(g_wish, F_OK) == 0; }
+static char g_conf[256];         /* the menu's file: cfg_get cannot tell a "recording" never set from one set to Both */
+static volatile int g_live;     /* the viewer shows a picture (entry.c, from its status) */
+/* OFDM_REC_* (view/rec_mode.h) */
+static int rec_mode(void)
+{
+    char text[4096];
+    const int fd = g_conf[0] ? open(g_conf, O_RDONLY | O_CLOEXEC) : -1;
+    if (fd >= 0) {
+        const ssize_t n = read(fd, text, sizeof text - 1);
+        close(fd);
+        text[n > 0 ? n : 0] = 0;
+        return ofdm_rec_mode(text);
+    }
+    if (g_conf[0]) return ofdm_rec_mode(NULL);              /* no file yet: as released */
+    char r[40] = "", c[40] = "";
+    H->cfg_get(NULL, "recording", r, sizeof r);
+    const int had = H->cfg_get(NULL, "cells", c, sizeof c) > 0;
+    const int m = ofdm_rec_mode_of(r, had ? c : NULL);
+    return m < 0 ? OFDM_REC_BOTH : m;
+}
+static int rec_start_mode(void)
+{
+    char v[48] = "";
+    H->cfg_get(NULL, "rec_start", v, sizeof v);
+    return ofdm_rec_start_of(v);
+}
 static int cells_mode(void)
 {
-    char v[24] = "";
-    H->cfg_get(NULL, "cells", v, sizeof v);
-    return !g_wish[0] ? CELLS_OFF : !strcmp(v, "Both") ? CELLS_BOTH : !strcmp(v, "Lossless only") ? CELLS_ONLY : CELLS_OFF;
+    return !g_wish[0] ? CELLS_OFF : ofdm_rec_cells(rec_mode());
 }
 static int cells_wish(int how)
 {
@@ -245,6 +273,10 @@ static int ask(int want, int by)
         return 0;
     }
     if (!want) return go(0, by);
+    if (rec_mode() == OFDM_REC_OFF) {
+        TG_LOG(H, TG_INFO, "recording: not started, Recording is Off (by %d)", by);
+        return 0;
+    }
     if (cells_mode() == CELLS_ONLY) return go(1, by);       /* that one does not mind what the panel does */
     tell(REC_RUNS);                     /* said first, then looked: the viewer does it the other way round */
     if (panel_now(-1) == PANEL_FREE) return go(1, by);
@@ -275,9 +307,11 @@ void _ZN11GlassCoolie27handleRecordCaptureKeyEventEbh(void *self, _Bool long_pre
     if (!ofdm_record_press(trigger, long_press) && real) real(self, long_press, trigger);
 }
 
+void ofdm_record_live(int live) { g_live = live; }
+
 static void step(int on, int sw, int refresh)
 {
-    static int last = -1, rounds, tries;
+    static int last = -1, rounds, tries, by_picture;
     const int s = state();
     panel_now(refresh);
     all_step(on, E.refresh, s);
@@ -288,6 +322,7 @@ static void step(int on, int sw, int refresh)
     else if (s == IDLE && recorded) { cells_wish(CELLS_OFF); recorded = 0; }    /* DJI's stopped by itself: a full card */
     if (!on) {
         if (rounds) { last = -1; rounds = 0; tries = 0; }       /* it has just ended */
+        by_picture = 0;
         g_gate = (rec_gate_t){ 0 };
         /* a stop that is refused is tried again: nobody would end this recording otherwise */
         if (g_ours && (runs() || cells_runs()) && go(0, BY_SWITCH) != 0 && ++tries < TRIES) return;
@@ -301,6 +336,11 @@ static void step(int on, int sw, int refresh)
     if (want >= 0 && ask(want, BY_SWITCH) != 0 && ++tries < TRIES) return;      /* again next round */
     tries = 0;
     if (sw >= 0) last = sw;
+    /* "As soon as the picture is there": once each opening, at the first picture; not again after a stop */
+    if (!by_picture && g_live) {
+        by_picture = 1;
+        if (rec_start_mode() == OFDM_REC_START_PICTURE && !ofdm_record_runs()) ask(1, BY_PICTURE);
+    }
 
     const int now = rec_gate_step(&g_gate, panel_now(-1), runs(), state() == IDLE, g_ours);
     if (now == 0) {
@@ -333,6 +373,7 @@ void ofdm_record_start(const tg_host *host)
     H = host;
     char run[200] = "";
     if (host->path(TG_PATH_KIND_RUN, NULL, run, sizeof run) > 0) snprintf(g_wish, sizeof g_wish, "%s/" CELLS_WISH, run);
+    if (host->path(TG_PATH_KIND_CONFIG, NULL, g_conf, sizeof g_conf) <= 0) g_conf[0] = 0;
     void *get = dlsym(RTLD_DEFAULT, "_ZN13RecordManager11getInstanceEv");
     *(void **)&R.start = dlsym(RTLD_DEFAULT, "_ZN13RecordManager11startRecordEv");
     *(void **)&R.stop = dlsym(RTLD_DEFAULT, "_ZN13RecordManager10stopRecordEv");

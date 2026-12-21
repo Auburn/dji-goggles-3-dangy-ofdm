@@ -3,6 +3,11 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "dev_conf.h"
+#include "rec_mode.h"
+
+const char *ofdm_settings_dev_path = OFDM_DEV_PATH;
+
 static int on_flag(const char *v, int dflt) {
     return v[0] == '1' ? 1 : v[0] == '0' ? 0 : dflt;
 }
@@ -17,37 +22,59 @@ static int choice(const char *v, const char *const *labels, int dflt) {
 static const char *const HUD_SIDE[] = { "Off", "Left", "Right", "Center", NULL };
 static const char *const HUD_VPOS[] = { "Bottom", "Middle", "Top", NULL };
 static const char *const HUD_SIZE[] = { "Small", "Medium", "Large", "Extra large", NULL };
+/* dev.conf's engines, by OFDM_ENGINE_*; the menu has "DSP (recommended)" and "E3T" */
 static const char *const ENGINE[] = { "E3T", "DSP", "DSP 4 antennas", "DSP 4 antennas (upstream)", NULL };
+#define ENGINE_MENU_DSP "DSP (recommended)"
 static const char *const RX[] = { "Flown", "v3", "v4", NULL };
 static const char *const OSD_FONT[] = { "Letters only", "With symbols", "Betaflight font", NULL };
 static const char *const WARNINGS[] = { "Off", "Signal and battery", "Recording too", NULL };
-static const char *const CELLS[] = { "Off", "Both", "Lossless only", NULL };
 static const char *const C2D[] = { "Off", "4 strips", "9 strips", "15 strips", NULL };
 static const int C2D_STRIPS[] = { 0, 4, 9, 15 };
 static const char *const ASPECT[] = { "16:9 Fullscreen", "Native (1:1)", "Camera shape", NULL };
 static const char *const WEIGHTS[] = { "Off", "On", "Faster", "On + corrected", "Faster + corrected", "Steadier", "Steadier + corrected", NULL };
 static const char *const BROKEN[] = { "Show", "Soften", "Hide", "Soften + hide", "Hide rows", NULL };
 
+#define CONF_MAX 8192
+static int read_text(const char *path, char *buf, size_t n) {
+    buf[0] = 0;
+    if (!path || !*path) return 0;
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    const size_t got = fread(buf, 1, n - 1, f);
+    buf[got] = 0;
+    fclose(f);
+    return 1;
+}
+
+/* dev.conf first, then the menu's file for a key it may have */
+typedef struct { const char *cfg, *dev; } conf_t;
+static int get(const conf_t *c, const char *key, char *out, size_t n) {
+    if (c->dev && ofdm_conf_value(c->dev, key, out, n)) return 1;
+    return !ofdm_dev_key(key) && c->cfg && ofdm_conf_value(c->cfg, key, out, n);
+}
+
 void ofdm_settings_read(const char *path, ofdm_settings_t *s) {
-    s->engine = OFDM_ENGINE_E3T;
+    s->engine = OFDM_ENGINE_DSP4;
     s->osd = 1;
     s->osd_font = 0;
-    s->warnings = 0;
+    s->warnings = 1;    /* Signal and battery */
     s->hud_side = 3;    /* Center */
     s->hud_vpos = 2;    /* Top */
     s->hud_size = 1;    /* Medium */
     s->diversity = 1;   /* Quad (4 antennas) */
     s->aspect = 0;      /* 16:9 Fullscreen */
     s->early = 1;
-    s->match = 0;
+    s->match = 1;
     s->direct = 0;
     s->panel_rows = 0;
     s->match_first = 0;
-    s->lost = 0;
+    s->lost = 1;        /* with Warnings */
     s->hide = 0;
-    s->conceal = 0;
+    s->conceal = 1;     /* Glitch cleanup: Hide */
     s->c2d = 0;
-    s->rec_switch = 0;
+    s->rec_switch = 1;
+    s->recording = OFDM_REC_BOTH;
+    s->rec_start = OFDM_REC_START_SWITCH;
     s->cells = 0;
     s->rx = 0;          /* Flown (as mod.json: a setting never changed is not in the file) */
     s->dc_frame = 1;
@@ -59,63 +86,76 @@ void ofdm_settings_read(const char *path, ofdm_settings_t *s) {
     s->rx_log = 0;
     s->steady = 0;
     s->follow_fix = 0;
-    s->read = 0;
-    if (!path || !*path) return;
-    FILE *f = fopen(path, "r");
-    if (!f) return;
-    s->read = 1;
-    char line[128];
-    int weights = -1, broken = -1;
-    while (fgets(line, sizeof line, f)) {
-        line[strcspn(line, "\r\n")] = 0;
-        char *v = strchr(line, '=');
-        if (!v) continue;
-        *v++ = 0;
-        if (!strcmp(line, "osd")) s->osd = on_flag(v, 1);
-        else if (!strcmp(line, "osd_font")) s->osd_font = choice(v, OSD_FONT, 0);
-        else if (!strcmp(line, "warnings")) s->warnings = choice(v, WARNINGS, 0);
-        else if (!strcmp(line, "hud_side")) s->hud_side = choice(v, HUD_SIDE, 3);
-        else if (!strcmp(line, "hud_vpos")) s->hud_vpos = choice(v, HUD_VPOS, 2);
-        else if (!strcmp(line, "hud_size")) s->hud_size = choice(v, HUD_SIZE, 1);
-        else if (!strcmp(line, "diversity")) s->diversity = !strncmp(v, "Single", 6) ? 0 : 1;
-        else if (!strcmp(line, "early")) s->early = on_flag(v, 1);
-        else if (!strcmp(line, "match")) s->match = on_flag(v, 0);
-        else if (!strcmp(line, "direct")) s->direct = on_flag(v, 0);
-        else if (!strcmp(line, "panel_rows")) s->panel_rows = on_flag(v, 0);
-        else if (!strcmp(line, "match_first")) s->match_first = on_flag(v, 0);
-        else if (!strcmp(line, "lost")) s->lost = on_flag(v, 0);
-        else if (!strcmp(line, "c2d")) s->c2d = C2D_STRIPS[choice(v, C2D, 0)];
-        else if (!strcmp(line, "hide")) s->hide = on_flag(v, 0);
-        else if (!strcmp(line, "conceal")) s->conceal = on_flag(v, 0);
-        else if (!strcmp(line, "rec_switch")) s->rec_switch = on_flag(v, s->rec_switch);
-        else if (!strcmp(line, "engine")) s->engine = choice(v, ENGINE, OFDM_ENGINE_E3T);
-        else if (!strcmp(line, "cells")) s->cells = choice(v, CELLS, 0);
-        else if (!strcmp(line, "rx")) s->rx = choice(v, RX, 0);
-        else if (!strcmp(line, "dc_frame")) s->dc_frame = on_flag(v, 1);
-        else if (!strcmp(line, "pair")) s->pair = on_flag(v, 0);
-        else if (!strcmp(line, "ant_fast")) s->ant_fast = on_flag(v, 0);
-        else if (!strcmp(line, "look_short")) s->look_short = on_flag(v, 0);
-        else if (!strcmp(line, "follow")) s->follow = on_flag(v, 0);
-        else if (!strcmp(line, "follow_fast")) s->follow_fast = on_flag(v, 0);
-        else if (!strcmp(line, "rx_log")) s->rx_log = on_flag(v, 0);
-        else if (!strcmp(line, "steady")) s->steady = on_flag(v, 0);
-        else if (!strcmp(line, "follow_fix")) s->follow_fix = on_flag(v, 0);
-        else if (!strcmp(line, "aspect")) s->aspect = choice(v, ASPECT, 0);
-        else if (!strcmp(line, "weights")) weights = choice(v, WEIGHTS, 0);
-        else if (!strcmp(line, "broken")) broken = choice(v, BROKEN, 0);
-    }
-    fclose(f);
-    /* The menu's two choices stand for the switches of before, which a file of before still sets */
+    s->testmode = 0;
+    char cfg_text[CONF_MAX], dev_text[CONF_MAX];      /* not static: the HUD thread reads them too (hud.c) */
+    s->read = read_text(path, cfg_text, sizeof cfg_text);
+    s->dev = read_text(ofdm_settings_dev_path, dev_text, sizeof dev_text);
+    const conf_t c = { s->read ? cfg_text : NULL, s->dev ? dev_text : NULL };
+    char v[96];
+#define FLAG(key, field) do { if (get(&c, key, v, sizeof v)) s->field = on_flag(v, s->field); } while (0)
+#define PICK(key, field, labels) do { if (get(&c, key, v, sizeof v)) s->field = choice(v, labels, s->field); } while (0)
+    FLAG("osd", osd);
+    PICK("osd_font", osd_font, OSD_FONT);
+    PICK("warnings", warnings, WARNINGS);
+    s->lost = s->warnings != 0;
+    PICK("hud_side", hud_side, HUD_SIDE);
+    PICK("hud_vpos", hud_vpos, HUD_VPOS);
+    PICK("hud_size", hud_size, HUD_SIZE);
+    if (get(&c, "diversity", v, sizeof v)) s->diversity = !strncmp(v, "Single", 6) ? 0 : 1;
+    FLAG("early", early);
+    FLAG("match", match);
+    FLAG("direct", direct);
+    FLAG("panel_rows", panel_rows);
+    FLAG("match_first", match_first);
+    FLAG("lost", lost);
+    if (get(&c, "c2d", v, sizeof v)) s->c2d = C2D_STRIPS[choice(v, C2D, 0)];
+    FLAG("rec_switch", rec_switch);
+    PICK("rx", rx, RX);
+    FLAG("dc_frame", dc_frame);
+    FLAG("pair", pair);
+    FLAG("ant_fast", ant_fast);
+    FLAG("look_short", look_short);
+    FLAG("rx_log", rx_log);
+    FLAG("testmode", testmode);
+    PICK("aspect", aspect, ASPECT);
+
+    /* the engine: the menu's two, or one of dev.conf's */
+    if (c.dev && ofdm_conf_value(c.dev, "engine", v, sizeof v))
+        s->engine = !strcmp(v, ENGINE_MENU_DSP) ? OFDM_ENGINE_DSP4 : choice(v, ENGINE, s->engine);
+    else if (c.cfg && ofdm_conf_value(c.cfg, "engine", v, sizeof v))
+        s->engine = !strcmp(v, "E3T") ? OFDM_ENGINE_E3T : OFDM_ENGINE_DSP4;
+
+    /* DSP 4 antennas: weights that follow, faster, unless dev.conf says otherwise */
+    int weights = -1;
+    if (c.dev && ofdm_conf_value(c.dev, "weights", v, sizeof v)) weights = choice(v, WEIGHTS, 0);
+    const int raw = c.dev && (ofdm_conf_value(c.dev, "follow", v, sizeof v) || ofdm_conf_value(c.dev, "steady", v, sizeof v));
+    if (weights < 0 && !raw && s->engine == OFDM_ENGINE_DSP4) weights = 2;      /* Faster */
+    FLAG("follow", follow);
+    FLAG("follow_fast", follow_fast);
+    FLAG("steady", steady);
+    FLAG("follow_fix", follow_fix);
     if (weights >= 0) {
         s->follow = weights >= 1 && weights <= 4;
         s->follow_fast = weights == 2 || weights == 4;
         s->follow_fix = weights == 3 || weights == 4 || weights == 6;
         s->steady = weights >= 5;
     }
-    if (broken >= 0) {
+
+    /* Glitch cleanup; dev.conf's hide= and conceal= over it */
+    if (get(&c, "broken", v, sizeof v)) {
+        const int broken = choice(v, BROKEN, 2);
         s->hide = broken == 1 || broken == 3;
         s->conceal = broken == 4 ? 2 : broken >= 2;
     }
+    FLAG("hide", hide);
+    if (get(&c, "conceal", v, sizeof v)) s->conceal = v[0] == '2' ? 2 : on_flag(v, s->conceal);
+    if (s->engine == OFDM_ENGINE_E3T && s->conceal) { s->hide = 1; s->conceal = 0; }     /* E3T: Soften */
+
+    s->recording = ofdm_rec_mode(c.cfg);
+    s->rec_start = ofdm_rec_start(c.cfg);
+    s->cells = ofdm_rec_cells(s->recording);
+#undef FLAG
+#undef PICK
 }
 
 int ofdm_engine_pick(int cli, int raw_bw, const ofdm_settings_t *s) {
