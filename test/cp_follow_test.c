@@ -79,7 +79,7 @@ static void bank(int b, uint32_t mask)
                     k = -444 + 8 * m;
                     s = (((unsigned)(m * 7919 + sym * 104729) >> 3) & 1u) ? 1.3333333f : -1.3333333f;
                     if (m > 111 || m == 55 || m == 56) s = 0.0f;
-                    for (int p = 0; p < 24; p++) if (k_s2_ofdm_pilots[p] == k) s = k_s2_ofdm_pilot_signs[p];
+                    for (int p = 0; p < 24; p++) if (k_s2_ofdm_pilots[p] == k) s = 1.3333333f * k_s2_ofdm_pilot_signs[p]; /* as strong as a comb pilot (real.bin) */
                 }
                 cf v = s * chan(a, k, sym) * cexpf(I * (c[f] + g[f] * (float)k + 0.04908738521f * (float)(k + 1)));
                 v += noise * (gau() + I * gau());
