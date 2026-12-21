@@ -1,6 +1,6 @@
 {
   "schema": 3,
-  "sdk": "^1.0.0",
+  "sdk": "^1.5.0",
   "id": "open_ofdm",
   "name": "OpenOFDM",
   "version": "0.1.0",
@@ -12,7 +12,7 @@
     "source": "https://github.com/fpvdangy/dji-goggles-3-dangy-ofdm",
     "issues": "https://github.com/fpvdangy/dji-goggles-3-dangy-ofdm/issues"
   },
-  "platforms": { "zv902": "1.0.1600" },
+  "platforms": { "zv902": "1.0.1600", "zv300": "1.0.900" },
   "default": false,
   "maturity": "alpha",
   "capabilities": [

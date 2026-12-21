@@ -112,7 +112,7 @@ If nothing is recorded, look for `record switch on` / `off` in `open_ofdm.log`. 
 | Speed | The host decoder keeps up with `720p60` at 27 MS/s (`view/ofdm_frontend.c`, `view/ofdm_blocks.c`) |
 | Latency | Pictures are decoded while they arrive (`view/picstream.h`) and handed to the display ahead of the beam (`view/beam.h`, setting **Early display**) |
 | Picture | 16:9 full screen (`view/upscale.c`, setting **Picture**) |
-| Recording | The goggles' own recorder, by its Record button or a switch of the radio (`record.c`, `view/rec_switch.h`, setting **Record by radio switch**, off by default) |
+| Recording | The goggles' own recorder, by its Record button, on the N3 (no such button) the joystick's OK key, or a switch of the radio (`record.c`, `view/rec_switch.h`, setting **Record by radio switch**, off by default) |
 | Start | The last channel opens by itself after power-on (setting **Open at power-on**, off by default) |
 
 ## For developers

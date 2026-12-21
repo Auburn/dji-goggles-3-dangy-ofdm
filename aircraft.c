@@ -1,6 +1,6 @@
 /*
  * open_ofdm — the OPENOFDM row in the stock Select Aircraft menu, like the ANALOG row of the Analog mod
- * (Goggles 3, fw 01.00.1600; the class map and the three pointers are those of the Analog mod's
+ * (Goggles 3, fw 01.00.1600, and Goggles N3, fw 01.00.0900; the class map and the three pointers are those of the Analog mod's
  * RE-aircraft-switch.md, AGPL-3.0-or-later).
  *
  * Select Aircraft is one radio-group item fed by DuStatusMenuUavSwitchItemMenuDataSource: the group asks it for its
@@ -36,11 +36,13 @@
 #include <unistd.h>
 
 #include "tg.h"
+#include "tg_open_ofdm_contract.h"
 #include "tg_request.h"
 #include "aircraft.h"
 
-#define BUILD_LINE "ro.build.version.incremental=38460"   /* fw 01.00.1600 */
-#define SET_GOT_FROM_VMT 0x2bb80    /* the setter's GOT slot, relative to the tile class vtable */
+/* per goggles model in contract.json ("stock_menu", from tinkerglass-mod-analog#33): Goggles 3 fw 01.00.1600, N3 01.00.0900 */
+#define BUILD_LINE "ro.build.version.incremental=" TG_STOCK_MENU_BUILD
+#define SET_GOT_FROM_VMT TG_STOCK_MENU_SET_GOT    /* the setter's GOT slot, relative to the tile class vtable */
 #define SLOT_SIZE 11
 #define SLOT_AT   12
 #define SETTLE_MS 3000              /* after libew_gls.so: the Analog mod's checks come first */
@@ -257,7 +259,7 @@ void ofdm_aircraft_start(const tg_host *host)
     if (fd >= 0) close(fd);
     buf[n > 0 ? n : 0] = 0;
     if (!build_ok(buf)) {       /* the offsets are for this one build */
-        TG_LOG(H, TG_WARN, "aircraft row: off, needs fw 01.00.1600 (build 38460)");
+        TG_LOG(H, TG_WARN, "aircraft row: off, needs the firmware of build " TG_STOCK_MENU_BUILD);
         return;
     }
     pthread_t th;

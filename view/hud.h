@@ -8,6 +8,7 @@
 #define OFDM_OVERLAY_HUD_H
 
 #include "g3_analog_hud.h"
+#include "radio.h"
 #include "settings.h"
 #include "tg_popup.h"
 

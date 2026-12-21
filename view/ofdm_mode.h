@@ -44,6 +44,10 @@ typedef struct {
 #define OFDM_DOUBT_SIGN  0x10
 #define OFDM_DOUBT_LEVEL 0x20
 #define OFDM_DOUBT_ALL   0x30
+/* or, graded (ofdm_frontend_set_doubt 3, receiver v4): of the sign bit 0x01 in bits 4-5, of 0x02 in bits 6-7, how much it
+ * is doubted: 0 not (a log-likelihood ratio of 4 or more), 1, 2 (under 2), 3 (under 0.8). Nothing about the level bits. */
+#define OFDM_GRADE_I     4
+#define OFDM_GRADE_Q     6
 
 #define OFDM_TAIL_END    2
 #define OFDM_HEADER_SPAN 55
@@ -66,7 +70,11 @@ static inline int ofdm_mode_cycle(const ofdm_mode_t *m) {
 static const ofdm_mode_t OFDM_MODE_720P60     = { "720p60",      426,  7, 17, 1,  960,  720,  90, 60, {22,  9}, OFDM_BAND_WIDE,   OFDM_ASPECT_CAMERA   };
 static const ofdm_mode_t OFDM_MODE_540P90CROP = { "540p90 crop", 284, 11, 55, 1,  720,  536,  67, 45, {22,  9}, OFDM_BAND_WIDE,   OFDM_ASPECT_STANDARD };
 static const ofdm_mode_t OFDM_MODE_1080P30    = { "1080p30",     852,  4, 34, 1, 1440, 1080, 135, 90, {19,  8}, OFDM_BAND_WIDE,   OFDM_ASPECT_WIDE     };
+#ifdef RX_NAME     /* the flown receiver and v3 as they were (ofdm_rx.h) */
 static const ofdm_mode_t OFDM_MODE_960X720P60 = { "960x720p60",  426,  8, 55, 1,  960,  720,  90, 60, {20,  8}, OFDM_BAND_WIDE,   OFDM_ASPECT_CAMERA   };
+#else              /* where its pictures begin was never measured: taken from the first place they can, and learned */
+static const ofdm_mode_t OFDM_MODE_960X720P60 = { "960x720p60",  426,  8, 19, 0,  960,  720,  90, 60, {20,  8}, OFDM_BAND_WIDE,   OFDM_ASPECT_CAMERA   };
+#endif
 static const ofdm_mode_t OFDM_MODE_540P90     = { "540p90",      284, 11, 38, 1,  720,  536,  67, 45, {23, 10}, OFDM_BAND_WIDE,   OFDM_ASPECT_STANDARD };
 static const ofdm_mode_t OFDM_MODE_540P60     = { "540p60",      268,  3, 38, 1,  720,  536,  67, 45, {22,  9}, OFDM_BAND_NARROW, OFDM_ASPECT_STANDARD };
 
@@ -74,6 +82,13 @@ static const ofdm_mode_t *const OFDM_MODES[OFDM_NUM_MODES] = {
     &OFDM_MODE_720P60, &OFDM_MODE_540P90CROP, &OFDM_MODE_1080P30,
     &OFDM_MODE_960X720P60, &OFDM_MODE_540P90, &OFDM_MODE_540P60
 };
+
+/* The shape a picture is meant to be seen in: 1 16:9, 0 4:3, -1 not known yet. ratio: the status packet's byte for the
+ * camera (ofdm_osd_t.status[11]), 0 without a packet. The 540 modes are always 4:3 and 1080p30 always 16:9. */
+static inline int ofdm_mode_wide(const ofdm_mode_t *m, uint8_t ratio) {
+    if (m->shown != OFDM_ASPECT_CAMERA) return m->shown == OFDM_ASPECT_WIDE;
+    return ratio == 0x55 ? 1 : ratio == 0xAA ? 0 : -1;
+}
 
 typedef struct {
     uint8_t code;

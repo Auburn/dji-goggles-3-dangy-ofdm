@@ -15,6 +15,7 @@
 #include <dlfcn.h>
 
 #include "record.h"
+#include "tg_sym.h"
 #include "stock_ui.h"
 
 enum { BY_MOTOR_UP = 4, BY_MOTOR_OFF = 5, BY_SWITCH = 100 };
@@ -41,6 +42,8 @@ static int go(int want, int by)
 
 int ofdm_record_press(int trigger, int long_press)
 {
+    TG_LOG(H, TG_INFO, "record key: trigger %d%s, recorder %s, ours %d", trigger, long_press ? " (long)" : "",
+           R.get ? "found" : "missing", ofdm_stock_ui_active());
     if (!R.get || !ofdm_stock_ui_active()) return 0;
     if (!long_press && trigger != BY_MOTOR_UP && trigger != BY_MOTOR_OFF) go(!ofdm_record_runs(), trigger);
     return 1;
@@ -51,7 +54,7 @@ __attribute__((visibility("default")))
 void _ZN11GlassCoolie27handleRecordCaptureKeyEventEbh(void *self, _Bool long_press, unsigned char trigger)
 {
     static void (*real)(void *, _Bool, unsigned char);
-    if (!real) real = (void (*)(void *, _Bool, unsigned char))dlsym(RTLD_NEXT, "_ZN11GlassCoolie27handleRecordCaptureKeyEventEbh");
+    if (!real) real = (void (*)(void *, _Bool, unsigned char))tg_sym_next("_ZN11GlassCoolie27handleRecordCaptureKeyEventEbh", NULL);
     if (!ofdm_record_press(trigger, long_press) && real) real(self, long_press, trigger);
 }
 
@@ -75,10 +78,10 @@ void ofdm_record_step(int on, int sw)
 void ofdm_record_start(const tg_host *host)
 {
     H = host;
-    void *get = dlsym(RTLD_DEFAULT, "_ZN13RecordManager11getInstanceEv");
-    *(void **)&R.start = dlsym(RTLD_DEFAULT, "_ZN13RecordManager11startRecordEv");
-    *(void **)&R.stop = dlsym(RTLD_DEFAULT, "_ZN13RecordManager10stopRecordEv");
-    *(void **)&R.state = dlsym(RTLD_DEFAULT, "_ZN13RecordManager11getRecStateEv");
+    void *get = tg_sym("_ZN13RecordManager11getInstanceEv");
+    *(void **)&R.start = tg_sym("_ZN13RecordManager11startRecordEv");
+    *(void **)&R.stop = tg_sym("_ZN13RecordManager10stopRecordEv");
+    *(void **)&R.state = tg_sym("_ZN13RecordManager11getRecStateEv");
     if (get && R.start && R.stop && R.state) *(void **)&R.get = get;
     else TG_LOG(H, TG_WARN, "no recording while OpenOFDM runs: missing symbols");
 }

@@ -18,12 +18,13 @@
 
 #include "../../device/core/display/bgsupp.h"
 #include "record.h"
+#include "tg_sym.h"
 #include "stock_ui.h"
 
 #define EXPORT __attribute__((visibility("default")))
 #define REAL(ret, name, ...) \
     static ret (*real)(__VA_ARGS__); \
-    if (!real) real = (ret (*)(__VA_ARGS__))dlsym(RTLD_NEXT, name)
+    if (!real) real = (ret (*)(__VA_ARGS__))tg_sym_next(name, NULL)
 
 /* MxNotificationNotification */
 #define NOTE_KIND 0x80
@@ -292,7 +293,7 @@ void ofdm_stock_ui_start(const tg_host *host)
 {
     H = host;
     int ok = 1;
-#define S(f, n) (ok &= (*(void **)&(f) = dlsym(RTLD_DEFAULT, n)) != NULL)
+#define S(f, n) (ok &= (*(void **)&(f) = tg_sym(n)) != NULL)
     S(U.count, "CoreGroup_CountViews");
     S(U.at, "CoreGroup_GetViewAtIndex");
     S(U.get_opacity, "CoreGroup_OnGetOpacity");
@@ -308,23 +309,23 @@ void ofdm_stock_ui_start(const tg_host *host)
     S(U.capsule, "__vmt_DuNotificationViewCapsule");
     S(g_set_visible, "CoreGroup__OnSetVisible");
 #undef S
-    U.batt = dlsym(RTLD_DEFAULT, "__vmt_DuOSDGlassBatteryIndicator");
-    *(void **)&U.auto_object = dlsym(RTLD_DEFAULT, "EwGetAutoObject");
-    U.idle = dlsym(RTLD_DEFAULT, "DuPowerManagementgIdleManager");
-    U.idle_class = dlsym(RTLD_DEFAULT, "__vmt_DuPowerManagementIdleManager");
-    *(void **)&U.idle_state = dlsym(RTLD_DEFAULT, "MxPowerManagementIdleManager_OnGetState");
-    *(void **)&U.has_reason = dlsym(RTLD_DEFAULT, "MxPowerManagementIdleManager_Busy");
-    *(void **)&U.leave_busy = dlsym(RTLD_DEFAULT, "MxPowerManagementIdleManager_onLeaveBusy");
+    U.batt = tg_sym("__vmt_DuOSDGlassBatteryIndicator");
+    *(void **)&U.auto_object = tg_sym("EwGetAutoObject");
+    U.idle = tg_sym("DuPowerManagementgIdleManager");
+    U.idle_class = tg_sym("__vmt_DuPowerManagementIdleManager");
+    *(void **)&U.idle_state = tg_sym("MxPowerManagementIdleManager_OnGetState");
+    *(void **)&U.has_reason = tg_sym("MxPowerManagementIdleManager_Busy");
+    *(void **)&U.leave_busy = tg_sym("MxPowerManagementIdleManager_onLeaveBusy");
     if (U.idle && U.idle_class && U.idle_state && U.has_reason && U.leave_busy)
-        *(void **)&U.become_busy = dlsym(RTLD_DEFAULT, "MxPowerManagementIdleManager_onBecomeBusy");
-    for (int i = 0; i < NKEEP; i++) g_keep[i] = dlsym(RTLD_DEFAULT, KEEP[i]);
-    g_group_class = dlsym(RTLD_DEFAULT, "__vmt_CoreGroup");
-    g_image_class = dlsym(RTLD_DEFAULT, "__vmt_ViewsImage");
-    g_oa_layer = dlsym(RTLD_DEFAULT, "__vmt_DuOSDOALayer");
-    if (g_image_class) *(void **)&g_image_opacity = dlsym(RTLD_DEFAULT, "ViewsImage_OnSetOpacity");
-    *(void **)&U.load_str = dlsym(RTLD_DEFAULT, "EwLoadString");
-    U.rec_literals = dlsym(RTLD_DEFAULT, "__vmt_DuOSDRecStateGroup");
-    if (U.load_str && U.rec_literals) *(void **)&U.rec_flicker = dlsym(RTLD_DEFAULT, "DuOSDRecordIndicators_flickerTopRec");
+        *(void **)&U.become_busy = tg_sym("MxPowerManagementIdleManager_onBecomeBusy");
+    for (int i = 0; i < NKEEP; i++) g_keep[i] = tg_sym(KEEP[i]);
+    g_group_class = tg_sym("__vmt_CoreGroup");
+    g_image_class = tg_sym("__vmt_ViewsImage");
+    g_oa_layer = tg_sym("__vmt_DuOSDOALayer");
+    if (g_image_class) *(void **)&g_image_opacity = tg_sym("ViewsImage_OnSetOpacity");
+    *(void **)&U.load_str = tg_sym("EwLoadString");
+    U.rec_literals = tg_sym("__vmt_DuOSDRecStateGroup");
+    if (U.load_str && U.rec_literals) *(void **)&U.rec_flicker = tg_sym("DuOSDRecordIndicators_flickerTopRec");
     const tg_display_api *d = host->service_get(TG_SERVICE_DISPLAY, 2);
     if (!ok || !d) {
         TG_LOG(H, TG_WARN, "the stock UI keeps its O4 parts: missing %s", d ? "symbols" : "core.display");
