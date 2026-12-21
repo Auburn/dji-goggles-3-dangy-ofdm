@@ -1704,10 +1704,44 @@ OFDM_FP16 static float eq_pass1_f16(const float16_t *restrict br, const float16_
     return 8.0f * vaddvq_f32(vaddq_f32(pw0, pw1));
 }
 
+#ifndef EQ_WALK
+#define EQ_WALK(n) ((void)0)   /* (a test counts the carriers gone through) */
+#endif
+/* Adds to the decisions how much each of the two sign bits is doubted (ofdm_mode.h OFDM_GRADE_*). doubt: |x| / worse at a
+ * log-likelihood ratio of 3, which is linear in |x| (fe_doubts). */
+OFDM_FP16 static void eq_grades_f16(const float16_t *restrict eq_r, const float16_t *restrict eq_i, int j0, int j1, float k,
+                                   uint8_t *restrict qc, const float16_t *restrict worse, float doubt) {
+    EQ_WALK(j1 - j0);
+    const float t = doubt / (fabsf(k) + 1e-30f);            /* (the carriers as they are, before the scale k) */
+    const float16x8_t T = vdupq_n_f16((float16_t)(t < 40000.0f ? t : 40000.0f));
+    const float16x8_t A = vdupq_n_f16((float16_t)(4.0f / 3.0f)), B = vdupq_n_f16((float16_t)(2.0f / 3.0f)), C = vdupq_n_f16((float16_t)(0.8f / 3.0f));
+    for (int j = j0; j < j1; j += 8) {
+        const int n = j1 - j < 8 ? j1 - j : 8;
+        float16_t re[8] = { 0 }, im[8] = { 0 }, wo[8] = { 0 };
+        float16x8_t r, i, w;
+        if (n == 8) { r = vld1q_f16(eq_r + j); i = vld1q_f16(eq_i + j); w = vld1q_f16(worse + j - B0); }
+        else {
+            for (int q = 0; q < n; q++) { re[q] = eq_r[j + q]; im[q] = eq_i[j + q]; wo[q] = worse[j + q - B0]; }
+            r = vld1q_f16(re); i = vld1q_f16(im); w = vld1q_f16(wo);
+        }
+        const float16x8_t l = vmulq_f16(w, T), a = vmulq_f16(l, A), b = vmulq_f16(l, B), c = vmulq_f16(l, C);
+        const uint16x8_t gr = vaddq_u16(vaddq_u16(vcaltq_f16(r, a), vcaltq_f16(r, b)), vcaltq_f16(r, c));      /* 0 .. -3 */
+        const uint16x8_t gi = vaddq_u16(vaddq_u16(vcaltq_f16(i, a), vcaltq_f16(i, b)), vcaltq_f16(i, c));
+        const uint16x8_t z = vdupq_n_u16(0);
+        const uint16x8_t o = vorrq_u16(vshlq_n_u16(vsubq_u16(z, gr), OFDM_GRADE_I), vshlq_n_u16(vsubq_u16(z, gi), OFDM_GRADE_Q));
+        if (n == 8) vst1_u8(qc + j, vorr_u8(vld1_u8(qc + j), vmovn_u16(o)));
+        else {
+            uint8_t t8[8];
+            vst1_u8(t8, vmovn_u16(o));
+            for (int q = 0; q < n; q++) qc[j + q] |= t8[q];
+        }
+    }
+}
+
 OFDM_FP16 static void eq_pass2_f16(const float16_t *restrict eq_r, const float16_t *restrict eq_i,
                                   const uint16_t *restrict data_m,
                                   int j0, int j1, float k, int calc_err, uint8_t *restrict qc,
-                                  const float16_t *restrict worse, float doubt, int levels,
+                                  const float16_t *restrict worse, float doubt, int levels, float grade,
                                   float *out_inner, float *out_axes, float *out_err) {
     const float16x8_t K = vdupq_n_f16((float16_t)k), P = vdupq_n_f16((float16_t)0.67f);
     const float16x8_t N = vdupq_n_f16((float16_t)-0.67f), Z = vdupq_n_f16((float16_t)0.0f);
@@ -1717,12 +1751,23 @@ OFDM_FP16 static void eq_pass2_f16(const float16_t *restrict eq_r, const float16
     uint16x8_t a_in = vdupq_n_u16(0), a_ax = vdupq_n_u16(0);
     float16x8_t a_err_h = vdupq_n_f16((float16_t)0.0f);
     int j = j0;
+    EQ_WALK(j1 - j0);
     const uint16x8_t DS = vdupq_n_u16(OFDM_DOUBT_SIGN), DL = vdupq_n_u16(OFDM_DOUBT_LEVEL);
 /* adds to the code of 8 carriers whether their less sure sign / level bit is in doubt (fe_doubts) */
 #define EQ_DOUBT(C, AR, AI, LV, AT, PP, T) do { if (doubt > 0.0f) { \
         const float16x8_t t_ = vmulq_f16(vld1q_f16(worse + (AT) - B0), (T)); \
         (C) = vorrq_u16((C), vandq_u16(vcltq_f16((LV), t_), DS)); \
         if (levels) (C) = vorrq_u16((C), vandq_u16(vcltq_f16(vminq_f16(vabdq_f16((AR), (PP)), vabdq_f16((AI), (PP))), vaddq_f16(t_, t_)), DL)); } } while (0)
+    /* grade > 0: OFDM_GRADE_* as eq_grades_f16 adds them, the same values, from RR and RI as they came (only |x| counts) */
+    const float tg_ = grade > 0.0f ? grade / (fabsf(k) + 1e-30f) : 0.0f;
+    const float16x8_t GT = vdupq_n_f16((float16_t)(tg_ < 40000.0f ? tg_ : 40000.0f));
+    const float16x8_t GA = vdupq_n_f16((float16_t)(4.0f / 3.0f)), GB = vdupq_n_f16((float16_t)(2.0f / 3.0f)), GC = vdupq_n_f16((float16_t)(0.8f / 3.0f));
+#define EQ_GRADE(C, RR, RI, AT) do { if (grade > 0.0f) { \
+        const float16x8_t l_ = vmulq_f16(vld1q_f16(worse + (AT) - B0), GT); \
+        const float16x8_t a_ = vmulq_f16(l_, GA), b_ = vmulq_f16(l_, GB), c_ = vmulq_f16(l_, GC); \
+        const uint16x8_t gr_ = vaddq_u16(vaddq_u16(vcaltq_f16((RR), a_), vcaltq_f16((RR), b_)), vcaltq_f16((RR), c_)); \
+        const uint16x8_t gi_ = vaddq_u16(vaddq_u16(vcaltq_f16((RI), a_), vcaltq_f16((RI), b_)), vcaltq_f16((RI), c_)); \
+        (C) = vorrq_u16((C), vorrq_u16(vshlq_n_u16(vsubq_u16(vdupq_n_u16(0), gr_), OFDM_GRADE_I), vshlq_n_u16(vsubq_u16(vdupq_n_u16(0), gi_), OFDM_GRADE_Q))); } } while (0)
     if (calc_err) {
         const float16x8_t T = vdupq_n_f16((float16_t)doubt);
         for (; j + 16 <= j1; j += 16) {
@@ -1756,6 +1801,8 @@ OFDM_FP16 static void eq_pass2_f16(const float16_t *restrict eq_r, const float16
             c1 = vorrq_u16(c1, vandq_u16(vorrq_u16(vcleq_f16(im1, N), vcgtq_f16(im1, P)), U8));
             EQ_DOUBT(c0, ar0, ai0, lv0, j, P, T);
             EQ_DOUBT(c1, ar1, ai1, lv1, j + 8, P, T);
+            EQ_GRADE(c0, vld1q_f16(eq_r + j), vld1q_f16(eq_i + j), j);
+            EQ_GRADE(c1, vld1q_f16(eq_r + j + 8), vld1q_f16(eq_i + j + 8), j + 8);
             vst1q_u8(&qc[j], vcombine_u8(vmovn_u16(c0), vmovn_u16(c1)));
         }
         for (; j + 8 <= j1; j += 8) {
@@ -1775,6 +1822,7 @@ OFDM_FP16 static void eq_pass2_f16(const float16_t *restrict eq_r, const float16
             code = vorrq_u16(code, vandq_u16(vorrq_u16(vcleq_f16(re, N), vcgtq_f16(re, P)), U4));
             code = vorrq_u16(code, vandq_u16(vorrq_u16(vcleq_f16(im, N), vcgtq_f16(im, P)), U8));
             EQ_DOUBT(code, ar, ai, lv, j, P, T);
+            EQ_GRADE(code, vld1q_f16(eq_r + j), vld1q_f16(eq_i + j), j);
             vst1_u8(&qc[j], vmovn_u16(code));
         }
     } else {
@@ -1808,6 +1856,8 @@ OFDM_FP16 static void eq_pass2_f16(const float16_t *restrict eq_r, const float16
             c1 = vorrq_u16(c1, vandq_u16(vorrq_u16(vcleq_f16(im1, Nr), vcgtq_f16(im1, Pr)), U8));
             EQ_DOUBT(c0, ar0, ai0, lv0, j, Pr, T);
             EQ_DOUBT(c1, ar1, ai1, lv1, j + 8, Pr, T);
+            EQ_GRADE(c0, re0, im0, j);
+            EQ_GRADE(c1, re1, im1, j + 8);
             vst1q_u8(&qc[j], vcombine_u8(vmovn_u16(c0), vmovn_u16(c1)));
         }
         for (; j + 8 <= j1; j += 8) {
@@ -1824,6 +1874,7 @@ OFDM_FP16 static void eq_pass2_f16(const float16_t *restrict eq_r, const float16
             code = vorrq_u16(code, vandq_u16(vorrq_u16(vcleq_f16(re, Nr), vcgtq_f16(re, Pr)), U4));
             code = vorrq_u16(code, vandq_u16(vorrq_u16(vcleq_f16(im, Nr), vcgtq_f16(im, Pr)), U8));
             EQ_DOUBT(code, ar, ai, lv, j, Pr, T);
+            EQ_GRADE(code, re, im, j);
             vst1_u8(&qc[j], vmovn_u16(code));
         }
     }
@@ -1831,6 +1882,7 @@ OFDM_FP16 static void eq_pass2_f16(const float16_t *restrict eq_r, const float16
                                         vcvt_f32_f16(vget_high_f16(a_err_h)));
     float innerf = (float)vaddvq_u16(a_in), axesf = (float)vaddvq_u16(a_ax);
     float err = calc_err ? vaddvq_f32(a_err) : 0.0f;
+    const int tail = j;
     for (; j < j1; j++) {
         const float re = (float)eq_r[j] * k, im = (float)eq_i[j] * k;
         const float m = data_m[j - B0] ? 1.0f : 0.0f;
@@ -1851,43 +1903,24 @@ OFDM_FP16 static void eq_pass2_f16(const float16_t *restrict eq_r, const float16
             qc[j] |= (uint8_t)((lo_v < tj ? OFDM_DOUBT_SIGN : 0) | (levels && (lr < li ? lr : li) < 2.0f * tj ? OFDM_DOUBT_LEVEL : 0));
         }
     }
+    if (grade > 0.0f && tail < j1) eq_grades_f16(eq_r, eq_i, tail, j1, k, qc, worse, grade);      /* (after the tail's codes) */
     *out_inner += innerf; *out_axes += axesf;
     if (calc_err) *out_err += err;
+#undef EQ_GRADE
 #undef EQ_DOUBT
+}
+
+/* The decisions of a half of the symbol and what goes with them; mode: ofdm_frontend_set_doubt */
+OFDM_FP16 static void eq_decide_f16(const float16_t *restrict eq_r, const float16_t *restrict eq_i, const uint16_t *restrict data_m,
+                                   int j0, int j1, float k, int calc_err, uint8_t *restrict qc, const float16_t *restrict worse,
+                                   float doubt, int mode, float *out_inner, float *out_axes, float *out_err) {
+    const int graded = mode == 3;
+    /* graded: in the same walk, so the equalizer's thread goes over the carriers once (it had some 13 % more to do) */
+    eq_pass2_f16(eq_r, eq_i, data_m, j0, j1, k, calc_err, qc, worse, graded ? 0.0f : doubt, mode != 2, graded ? doubt : 0.0f,
+                 out_inner, out_axes, out_err);
 }
 #endif
 
-#if defined(__aarch64__)
-/* Adds to the decisions how much each of the two sign bits is doubted (ofdm_mode.h OFDM_GRADE_*). doubt: |x| / worse at a
- * log-likelihood ratio of 3, which is linear in |x| (fe_doubts). */
-OFDM_FP16 static void eq_grades_f16(const float16_t *restrict eq_r, const float16_t *restrict eq_i, int j0, int j1, float k,
-                                   uint8_t *restrict qc, const float16_t *restrict worse, float doubt) {
-    const float t = doubt / (fabsf(k) + 1e-30f);            /* (the carriers as they are, before the scale k) */
-    const float16x8_t T = vdupq_n_f16((float16_t)(t < 40000.0f ? t : 40000.0f));
-    const float16x8_t A = vdupq_n_f16((float16_t)(4.0f / 3.0f)), B = vdupq_n_f16((float16_t)(2.0f / 3.0f)), C = vdupq_n_f16((float16_t)(0.8f / 3.0f));
-    for (int j = j0; j < j1; j += 8) {
-        const int n = j1 - j < 8 ? j1 - j : 8;
-        float16_t re[8] = { 0 }, im[8] = { 0 }, wo[8] = { 0 };
-        float16x8_t r, i, w;
-        if (n == 8) { r = vld1q_f16(eq_r + j); i = vld1q_f16(eq_i + j); w = vld1q_f16(worse + j - B0); }
-        else {
-            for (int q = 0; q < n; q++) { re[q] = eq_r[j + q]; im[q] = eq_i[j + q]; wo[q] = worse[j + q - B0]; }
-            r = vld1q_f16(re); i = vld1q_f16(im); w = vld1q_f16(wo);
-        }
-        const float16x8_t l = vmulq_f16(w, T), a = vmulq_f16(l, A), b = vmulq_f16(l, B), c = vmulq_f16(l, C);
-        const uint16x8_t gr = vaddq_u16(vaddq_u16(vcaltq_f16(r, a), vcaltq_f16(r, b)), vcaltq_f16(r, c));      /* 0 .. -3 */
-        const uint16x8_t gi = vaddq_u16(vaddq_u16(vcaltq_f16(i, a), vcaltq_f16(i, b)), vcaltq_f16(i, c));
-        const uint16x8_t z = vdupq_n_u16(0);
-        const uint16x8_t o = vorrq_u16(vshlq_n_u16(vsubq_u16(z, gr), OFDM_GRADE_I), vshlq_n_u16(vsubq_u16(z, gi), OFDM_GRADE_Q));
-        if (n == 8) vst1_u8(qc + j, vorr_u8(vld1_u8(qc + j), vmovn_u16(o)));
-        else {
-            uint8_t t8[8];
-            vst1_u8(t8, vmovn_u16(o));
-            for (int q = 0; q < n; q++) qc[j + q] |= t8[q];
-        }
-    }
-}
-#endif
 
 /* ---- How sure each cell is (the idea and the threshold are fpvDROID's, native/dsp/hdz/doubt.h) ----
  * The equalizer divides by the channel, so a carrier's noise is the symbol's times (mean of |h|^2) / |h|^2: in a notch
@@ -2191,15 +2224,13 @@ static equalized_t fe_equalize_symbol(ofdm_frontend_t *fe, uint64_t s, const eq_
 #if defined(__aarch64__)
     /* the doubts go by the error of the last symbol it was counted for: at most three ago */
     const float doubt = fe->doubt && fe->doubt_ev > 0.0f ? 1.678f * fe->doubt_ev : 0.0f;
-    const int graded = fe->doubt == 3;
 #endif
     float t_own = 0.67f * size * sqrtf(pw);
     for (int half = 0; half < 2; half++) {
         float k = sc[half];
         int j0 = half ? MID_BIN : B0, j1 = half ? END_BIN : MID_BIN;
 #if defined(__aarch64__)
-        eq_pass2_f16(fe->eq_r, fe->eq_i, fe->eq_data_m, j0, j1, k, calc_err, fe->eq_qcode, fe->eq_worse, graded ? 0.0f : doubt, fe->doubt != 2, &innerf, &axesf, &err);
-        if (graded && doubt > 0.0f) eq_grades_f16(fe->eq_r, fe->eq_i, j0, j1, k, fe->eq_qcode, fe->eq_worse, doubt);
+        eq_decide_f16(fe->eq_r, fe->eq_i, fe->eq_data_m, j0, j1, k, calc_err, fe->eq_qcode, fe->eq_worse, doubt, fe->doubt, &innerf, &axesf, &err);
 #else
         (void)calc_err;
         const float *z = (const float *)fe->eq;
