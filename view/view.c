@@ -283,6 +283,12 @@ static void ch_remember(int ch, int locked) {
 static void ch_notice_set(int ch) {
     __atomic_store_n(&g_notice_ch, ch, __ATOMIC_RELAXED);
     __atomic_store_n(&g_notice_until, now_us() + CH_NOTICE_US, __ATOMIC_RELEASE);
+    if (ch >= 0 && ch < OFDM_NUM_CH) {         /* shown 2 s by the HUD (no lower-case z in its font) */
+        char t[32];
+        ch_notice_text(t, sizeof t, OFDM_CH[ch].label, OFDM_CH[ch].freq_mhz, " · ");
+        for (char *c = t; *c; c++) if (*c == 'z') *c = 'Z';
+        hud_toast(t);
+    }
 }
 
 int ofdm_ch_notice(char *out, size_t n, const char *sep) {
