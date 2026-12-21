@@ -24,13 +24,13 @@ tinkerglass `v0.4.0`, the version the app ships today, has none of this: it inst
 | Schema 3 `mod.json`, `sdk`, `platforms` | done: `"sdk": "^1.0.0"`, `"platforms": { "zv902": "1.0.1600" }` |
 | `.github/workflows/ci.yml` with `mod-build.yaml` and `mod-release.yml`, pinned to a tinkerglass commit | done |
 | `tools/pack.sh`: the same zip locally, byte for byte with the same NDK | done |
-| Topic `tinkerglass-mod` | **missing** (the repository has `tinkerglass`) |
-| A release `v<version>` with `tinkerglass-mod.zip` | **missing**; `mod.json` says `0.2.0-experimental` |
+| Topic `tinkerglass-mod` | done |
+| A release `v<version>` with `tinkerglass-mod.zip` | done from v0.2.1: tags run `mod-release.yml` and announce to the catalog (listed as untrusted) |
 | Manifest within limits | 11388 of 12288 bytes, 32 of 32 settings: no room left, see below |
 | Mod id | **to settle**: `open_ofdm` is also the id of [earlynerd/tinkerglass-mod-open-ofdm](https://github.com/earlynerd/tinkerglass-mod-open-ofdm). An install refuses two repositories with one id, and tinkerglass asks non-official mods for `<owner>_<name>` |
 | Sources of every binary | the `.bin` files in `assets/` and `ant4*/` are built outside `build.images`; reviewers need to rebuild them |
 | Goggles N3 (`zv300`) | not supported: other radio, other firmware. Keep `platforms` to `zv902` |
-| A release the app 0.4.0 can use | impossible: 0.4.0 cannot read `tinkerglass-mod.zip`. Listing starts with tinkerglass 0.5.0 |
+| A release the app 0.4.0 can use | 0.4.0 cannot read `tinkerglass-mod.zip`; releases also carry the full 0.4.0 download. The catalog is in tinkerglass 0.5.0 / dev.tinkerglass.org |
 
 ## What to do
 
@@ -46,9 +46,9 @@ tinkerglass `v0.4.0`, the version the app ships today, has none of this: it inst
 
 To open in [tinkerglass-org/tinkerglass-mods](https://github.com/tinkerglass-org/tinkerglass-mods/issues/new?template=mod-review.yml) once a release exists.
 
-**Title:** New mod: open_ofdm v0.2.0 *(id as agreed)*
+**Title:** New mod: open_ofdm v0.2.1 *(id as agreed)*
 
-**Release:** `https://github.com/fpvdangy/dji-goggles-3-dangy-ofdm/releases/tag/v0.2.0`
+**Release:** `https://github.com/fpvdangy/dji-goggles-3-dangy-ofdm/releases/tag/v0.2.1`
 
 **What the mod does:**
 Receives 5.8 GHz OFDM digital FPV video (HDZero-compatible, 720p60 tested) with the Goggles 3's own radio, no extra hardware. Three reception engines: E3T (demodulation on the main processor) and two on the radio chip's DSP (2 and 4 antennas). Shows the flight controller's OSD, records with the goggles' recorder, and gives the DJI radio back on exit. Alpha.
