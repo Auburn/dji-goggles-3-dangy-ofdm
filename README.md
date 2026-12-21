@@ -45,7 +45,7 @@ Step by step: [docs/INSTALL.md](docs/INSTALL.md)
 |---|---|---|
 | **Settings** | Simple / Advanced | Simple |
 | **Engine** | DSP / E3T | DSP (recommended) |
-| **Recording** | Off / DJI 30 fps / Lossless 60 fps / Both | Both |
+| **Recording** | Off / DJI 30 fps / Lossless 60 fps / Both | Lossless 60 fps |
 | **Start recording** | Switch or button / Automatic | Switch or button |
 | **Resume last channel** | On / Off | On |
 | **OSD** | On / Off | On |
@@ -55,6 +55,22 @@ Step by step: [docs/INSTALL.md](docs/INSTALL.md)
 - **E3T** decodes on the goggles' processor: about 10 ms more latency, needed for 540p60 / narrow band.
 
 Advanced settings: [docs/SETTINGS.md](docs/SETTINGS.md)
+
+## Your recordings as videos
+
+**Lossless 60 fps** is the default: the goggles write every received picture to the SD card (folder `OpenOFDM`, about 620 MB a minute, use a fast card). These `.cells` files do not play in the goggles; one command turns them into normal MP4 videos on your computer, 60 fps, with the OSD in it:
+
+1. Put the goggles' SD card into your computer.
+2. Get this repository (`git clone` or **Code → Download ZIP**) and install [ffmpeg](https://ffmpeg.org/download.html) (macOS: `brew install ffmpeg`, Linux: `sudo apt install ffmpeg build-essential`).
+3. In the repository's folder run:
+
+```bash
+python3 tools/cells2video.py
+```
+
+It finds the card by itself, builds its converter the first time (needs a C compiler: macOS `xcode-select --install`), and writes `OpenOFDM-videos/OFDM_0001.mp4` and so on. The card is only read. Options: `-o FOLDER`, `--small` for sharing, `--no-osd`, `--raw` (broken blocks as received, for comparing reception), `--list`. Windows: run it in WSL (Ubuntu), the card is `/mnt/d` or similar.
+
+*Both* (DJI's own recorder and lossless at the same time) is still there, but DJI's recording often breaks up then; use it only if you need the DJI file. More: [tools/README.md](tools/README.md#cells2videopy-lossless-recordings-to-mp4-the-easy-way).
 
 ## Results
 
@@ -72,7 +88,7 @@ Read [AGENTS.md](AGENTS.md) first.
 
 - [Integrating into tinkerglass](docs/TINKERGLASS.md)
 - [Technical notes](docs/TECHNICAL.md): how reception works, logs, command line
-- [Tools](tools/README.md): repair recordings, measure latency
+- [Tools](tools/README.md): lossless recordings to video, repair recordings, measure latency
 - **Help:** ask on [Discord](https://discord.gg/6zQ3ApQqKN) with your goggles firmware, VTX, camera, video mode, channel and the log (**Home → OpenOFDM log**; look through it before you post it).
 
 ## Credits

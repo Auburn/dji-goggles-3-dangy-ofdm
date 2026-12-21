@@ -4,7 +4,7 @@
  * (settings.c) and the recorder in the preload (record.c) alike. Pure C.
  *
  * "Recording" took the place of "Lossless recording" (cells): a file of before without it is read by its cells value
- * (Off: DJI's recorder alone, Both, Lossless only). Neither there: Both, as released.
+ * (Off: DJI's recorder alone, Both, Lossless only). Neither there: Lossless (60 fps); Both until v0.2.1.
  */
 #ifndef OFDM_REC_MODE_H
 #define OFDM_REC_MODE_H
@@ -37,7 +37,7 @@ static inline int ofdm_rec_mode(const char *text) {
     const int r = text && ofdm_conf_value(text, "recording", rec, sizeof rec);
     const int c = text && ofdm_conf_value(text, "cells", cells, sizeof cells);
     const int m = ofdm_rec_mode_of(r ? rec : NULL, c ? cells : NULL);
-    return m < 0 ? OFDM_REC_BOTH : m;
+    return m < 0 ? OFDM_REC_LOSSLESS : m;
 }
 
 static inline int ofdm_rec_start_of(const char *v) {

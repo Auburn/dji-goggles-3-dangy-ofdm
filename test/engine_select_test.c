@@ -33,7 +33,7 @@ int main(void) {
     ofdm_settings_read("there/is/no/such.conf", &s);
     /* the release's defaults, as mod.json has them */
     CHECK(!s.read && !s.dev && ofdm_engine_pick(-1, 0, &s) == DSP4 && s.follow && s.follow_fast && !s.steady && !s.follow_fix);
-    CHECK(!s.hide && s.conceal == 1 && s.recording == OFDM_REC_BOTH && s.cells == 1 && s.rec_start == OFDM_REC_START_SWITCH);
+    CHECK(!s.hide && s.conceal == 1 && s.recording == OFDM_REC_LOSSLESS && s.cells == 2 && s.rec_start == OFDM_REC_START_SWITCH);
     CHECK(s.osd && s.hud_side == 3 && s.early && s.match && s.warnings == 1 && s.lost && s.aspect == 0 && s.rec_switch);
     CHECK(!s.testmode && !s.rx_log && !s.pair && !s.c2d && !s.direct && !s.panel_rows);
     s = with("osd=1\n");                    CHECK(s.read && s.engine == DSP4);      /* saved by an older version */

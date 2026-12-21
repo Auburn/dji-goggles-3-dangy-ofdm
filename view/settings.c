@@ -73,7 +73,7 @@ void ofdm_settings_read(const char *path, ofdm_settings_t *s) {
     s->conceal = 1;     /* Glitch cleanup: Hide */
     s->c2d = 0;
     s->rec_switch = 1;
-    s->recording = OFDM_REC_BOTH;
+    s->recording = OFDM_REC_LOSSLESS;
     s->rec_start = OFDM_REC_START_SWITCH;
     s->cells = 0;
     s->rx = 0;          /* Flown (as mod.json: a setting never changed is not in the file) */
