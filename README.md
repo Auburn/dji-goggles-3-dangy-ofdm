@@ -15,17 +15,25 @@
 ## What you need
 
 - DJI Goggles 3 with firmware **01.00.1600**
-- [tinkerglass](https://github.com/tinkerglass-org/tinkerglass) **v0.4.0** (the version this mod was flown with)
 - An HDZero VTX (720p60 tested most)
-- A computer and a USB cable
+- A computer with Chrome, Edge or Brave and a USB cable
 
 ## Install
 
-1. Read tinkerglass' [safety notes](https://github.com/tinkerglass-org/tinkerglass/blob/main/docs/safety.md). There is no known way to reflash Goggles 3 if something goes badly wrong.
-2. Download the `tinkerglass-0.4.0-…` zip from [Releases](https://github.com/fpvdangy/dji-goggles-3-dangy-ofdm/releases): tinkerglass 0.4.0 with OpenOFDM built in. Or build it yourself.
-3. Install [Node.js](https://nodejs.org), unpack the zip and run `node serve.mjs`, then open <http://localhost:5199/app/> and connect the goggles by USB.
-4. Turn on **Developer mode** (OpenOFDM is experimental), tick **OpenOFDM** and install. **Just try it** keeps it until the next restart.
-5. On the goggles: **Apps → OpenOFDM**, pick your channel or press **Scan Now**. **BACK** leaves the mod and brings the DJI radio back.
+Read tinkerglass' [safety notes](https://github.com/tinkerglass-org/tinkerglass/blob/main/docs/safety.md) first. There is no known way to reflash Goggles 3 if something goes badly wrong.
+
+**Easiest: from the tinkerglass mod catalog**
+
+<img src="media/readme/catalog.png" alt="The mod in the tinkerglass catalog" width="260" align="right">
+
+1. Open <https://dev.tinkerglass.org/app/> and connect the goggles by USB. Install tinkerglass (or update to the version it offers).
+2. **More → Developer mode** on, then tick **Show and install untrusted mods** (only for this page visit).
+3. **Mods**: find **OpenOFDM** (from fpvdangy), pick the newest version (**v0.2.2**) and install. **Try** keeps it until the next restart.
+4. On the goggles: **Apps → OpenOFDM**, pick your channel or press **Scan Now**. **BACK** leaves the mod and brings the DJI radio back.
+
+dev.tinkerglass.org is tinkerglass' development build; *untrusted* means not reviewed by tinkerglass yet.
+
+**Or on tinkerglass 0.4.0 (tinkerglass.org):** download `tinkerglass-0.4.0-open-ofdm-0.2.2.zip` from the [latest release](https://github.com/fpvdangy/dji-goggles-3-dangy-ofdm/releases/latest) (tinkerglass 0.4.0 with the mod built in), run `node serve.mjs`, open <http://localhost:5199/app/>, turn on Developer mode and tick OpenOFDM.
 
 Step by step: [docs/INSTALL.md](docs/INSTALL.md)
 
@@ -37,7 +45,7 @@ Step by step: [docs/INSTALL.md](docs/INSTALL.md)
 |---|---|---|
 | **Settings** | Simple / Advanced | Simple |
 | **Engine** | DSP / E3T | DSP (recommended) |
-| **Recording** | Off / DJI 30 fps / Lossless 60 fps / Both | Both |
+| **Recording** | Off / DJI 30 fps / Lossless 60 fps / Both | Lossless 60 fps |
 | **Start recording** | Switch or button / Automatic | Switch or button |
 | **Resume last channel** | On / Off | On |
 | **OSD** | On / Off | On |
@@ -47,6 +55,22 @@ Step by step: [docs/INSTALL.md](docs/INSTALL.md)
 - **E3T** decodes on the goggles' processor: about 10 ms more latency, needed for 540p60 / narrow band.
 
 Advanced settings: [docs/SETTINGS.md](docs/SETTINGS.md)
+
+## Your recordings as videos
+
+**Lossless 60 fps** is the default: the goggles write every received picture to the SD card (folder `OpenOFDM`, about 620 MB a minute, use a fast card). These `.cells` files do not play in the goggles; one command turns them into normal MP4 videos on your computer, 60 fps, with the OSD in it:
+
+1. Put the goggles' SD card into your computer.
+2. Get this repository (`git clone` or **Code → Download ZIP**) and install [ffmpeg](https://ffmpeg.org/download.html) (macOS: `brew install ffmpeg`, Linux: `sudo apt install ffmpeg build-essential`).
+3. In the repository's folder run:
+
+```bash
+python3 tools/cells2video.py
+```
+
+It finds the card by itself, builds its converter the first time (needs a C compiler: macOS `xcode-select --install`), and writes `OpenOFDM-videos/OFDM_0001.mp4` and so on. The card is only read. Options: `-o FOLDER`, `--small` for sharing, `--no-osd`, `--raw` (broken blocks as received, for comparing reception), `--list`. Windows: run it in WSL (Ubuntu), the card is `/mnt/d` or similar.
+
+*Both* (DJI's own recorder and lossless at the same time) is still there, but DJI's recording often breaks up then; use it only if you need the DJI file. More: [tools/README.md](tools/README.md#cells2videopy-lossless-recordings-to-mp4-the-easy-way).
 
 ## Results
 
@@ -64,14 +88,14 @@ Read [AGENTS.md](AGENTS.md) first.
 
 - [Integrating into tinkerglass](docs/TINKERGLASS.md)
 - [Technical notes](docs/TECHNICAL.md): how reception works, logs, command line
-- [Tools](tools/README.md): repair recordings, measure latency
+- [Tools](tools/README.md): lossless recordings to video, repair recordings, measure latency
 - **Help:** ask on [Discord](https://discord.gg/6zQ3ApQqKN) with your goggles firmware, VTX, camera, video mode, channel and the log (**Home → OpenOFDM log**; look through it before you post it).
 
 ## Credits
 
 - **[yi5 / 0x796935](https://github.com/0x796935)**: the E3T demodulator, most of the code this mod runs on.
 - **[earlynerd](https://github.com/earlynerd)**: the Sparrow2 / DSP engine and the [original mod](https://github.com/earlynerd/tinkerglass-mod-open-ofdm).
-- **[Spacebug](https://github.com/SpaceBug199)**: the 240 fps latency bench (ESP32-S3 LED panel, phone capture app, analysis and audit tools) and the measurements against HDZero goggles; the 60 Hz panel and radio start-up fixes in this release; Setup D, a faster DSP 4-antenna pipeline (on `dev`); lots of testing and help on Discord.
+- **[Spacebug](https://github.com/SpaceBug199)**: had HDZero video running on Goggles 3 on his own early on ([r/hackg3](https://www.reddit.com/r/hackg3/comments/1ym4q04/)) and joined forces; latency bench and measurements, panel and radio fixes, Setup D (on `dev`), testing.
 - **Decoder:** [Auburn/fpvDROID](https://github.com/Auburn/fpvDROID) and [gilankpam/kepyur](https://github.com/gilankpam/kepyur) (`GPL-2.0`).
 - **Platform and hook:** [tinkerglass](https://github.com/tinkerglass-org/tinkerglass), [OpenDJI](https://github.com/LAP87/OpenDJI); Sparrow2 DSP tracking work by lukdmine (see [NOTICE](NOTICE)).
 - **OSD font:** [betaflight-configurator](https://github.com/betaflight/betaflight-configurator) (`GPL-3.0`).
