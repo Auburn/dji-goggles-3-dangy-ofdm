@@ -3,6 +3,16 @@
 All notable changes to OpenOFDM. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions marked `-experimental` are test builds: fly them only where losing the picture is safe.
 
+## [v0.2.2] – lossless recording by default, recordings to video in one command
+
+- **Recording: Lossless (60 fps)** is the new default. With *Both*, DJI's own recording often broke up while the
+  lossless one ran beside it. Who chose *Both* or another value keeps it; *Both* is still in the menu.
+- **`tools/cells2video.py`**: turns the lossless recordings on the SD card into normal MP4 videos (60 fps, 1280x720,
+  OSD drawn in, broken blocks hidden as in the goggles) with `python3 tools/cells2video.py`. It finds the card,
+  builds the converter once and joins split recordings. Options `--small`, `--raw`, `--no-osd`, `--list`.
+  Needs ffmpeg and a C compiler; on Windows WSL.
+- README: new section "Your recordings as videos"; SETTINGS and tools/README describe the new default and script.
+
 ## [v0.2.1] – in the tinkerglass mod catalog
 
 Same mod as v0.2.0-experimental, now released the official way: the tag builds `tinkerglass-mod.zip` with
