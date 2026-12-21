@@ -2088,7 +2088,10 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
             again = 1;
             continue;
         }
-        const int cur_div = ant_force < 0 && __atomic_load_n(&g_diversity, __ATOMIC_RELAXED);
+        const int div_set = __atomic_load_n(&g_diversity, __ATOMIC_RELAXED);
+        /* N3: the four are always combined (the Antennas setting is E3T-only in the menu, hidden otherwise); only test.txt ant= picks one */
+        const int cur_div = ant_force < 0 && (div_set || (!TG_CAPS_WIDE && TG_CAPS_CP && !n3_cp_off));
+        fprintf(stderr, "open_ofdm: antennas setting %s, using %s\n", div_set ? "quad" : "single", cur_div ? "all four" : "one");
         __atomic_store_n(&g_div_changed, 0, __ATOMIC_RELAXED);
         int ant = 2;
         const int test_band = auto_band && !band_memo_take(&memo, freq_mhz, &band);
@@ -2604,7 +2607,7 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
                 }
                 __atomic_store_n(&g_hud_rec_sw, g_rec_switch.is, __ATOMIC_RELAXED);
             }
-            if (rx_id == OFDM_RX_FLOWN) {           /* as it was, the wait for a lock with it */
+            if (rx_id == OFDM_RX_FLOWN && TG_CAPS_WIDE) {   /* as it was, the wait for a lock with it (the N3: agc.h, from every frame: the flown one's 6 dB steps every 1.5 s swung 40 dB in the log of 2026-12-21) */
                 if (!have_ast && agc_flown_asks(last_peak, now - last_agc)) {
                     g_rx->status(fe, &ast);
                     have_ast = 1;
@@ -3292,13 +3295,13 @@ out_screen:
 static int run_dsp_test(const char *hook_path, const char *boot_path, const char *rpc_path) {
     int loaded_here = 0, rc = 1;
     if (!radio_hooked()) {
-        if (radio_load(hook_path, &g_stop) < 0) { radio_stock(1); return 1; }
+        if (radio_load(hook_path, &g_stop) < 0) { fprintf(stderr, "dsp-test: radio_load failed (hook %s)\n", hook_path); radio_stock(1); return 1; }
         loaded_here = 1;
     }
-    if (radio_open() < 0) { if (loaded_here) radio_stock(1); return 1; }
+    if (radio_open() < 0) { fprintf(stderr, "dsp-test: radio_open failed (USB attach)\n"); if (loaded_here) radio_stock(1); return 1; }
 
     uint32_t boot_cyc = 0u, noop_cyc = 0u, fft_cyc = 0u;
-    if (radio_dsp_load(boot_path, rpc_path, &boot_cyc) < 0) goto out;
+    if (radio_dsp_load(boot_path, rpc_path, &boot_cyc) < 0) { fprintf(stderr, "dsp-test: radio_dsp_load failed (boot %s, rpc %s)\n", boot_path, rpc_path); goto out; }
     if (radio_dsp_rpc(DSP_OP_NOOP, 0u, 0u, 0u, 0u, 0u, &noop_cyc, NULL) < 0) {
         fprintf(stderr, "dsp-test: OP_NOOP failed\n");
         goto out;

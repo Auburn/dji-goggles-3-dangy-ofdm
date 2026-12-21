@@ -51,8 +51,9 @@ Antenna names: the log counts by mask bit, the HUD by position, and on the N3 th
     - Blocker 1: about 160 fixed addresses from the Goggles 3's DJI radio firmware: `s2_l1c_amt.h` 61, `ap_ofdm.c` 38, `view/load.c` 21, `cp_ofdm.c` 16, `s2_ipc.h` 11, `s2_dsp.h` 11. Each must be found again in the N3's L1C (01.00.0900), by searching with the hook as `radio_n3_filter` does, and dumped to the SD card (ADB does not work, item 10).
     - Blocker 2: the engine needs 27.000 MS/s from the radio, and that rate hangs L1C's tuning on the N3 (item 4). It would need 30.72 MS/s and a new resampler, on the DSP or the AP, and the AP is already the tight part.
     - Blocker 3: the 4-antenna engine is unfinished, and the 2-antenna one loses the picture earlier on a weak signal (simulated): against the range goal.
-    - Blocker 4: our tree has the older s2 code. ccef188's engines (`ant4/`, `dsp_rpc4.bin`, the new `ap_ofdm.c`) must be merged first.
-    - Estimate: weeks, and many flashes. Not before the `cpu` lines show the main CPU cannot be freed otherwise.
+    - Blocker 4: gone: the merge `5f238d3` brought in upstream's engines (`ant4/`, `dsp_rpc4.bin`, the new `ap_ofdm.c`).
+    - Plan, phases and gates: [N3-DSP-MIGRATION.md](N3-DSP-MIGRATION.md).
+    - Estimate: weeks, and many RAM tests (no flashes). Not before the `cpu` lines show the main CPU cannot be freed otherwise.
 
 Calibration read on 2026-12-20 (`cal N`): bits 0 and 1 re=2048 im=0 (none); bit 2 (A3) re=1859 im=-100, taps `01ff0005 0005ffeb`; bit 3 (A2) re=2088 im=-31, taps `005effec ffec01ca`. Bit 2's EVM stays near -11 dB whatever its power (100k to 1.9M), so a fixed distortion, not noise.
 

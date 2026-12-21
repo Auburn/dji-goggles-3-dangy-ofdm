@@ -337,7 +337,6 @@ void cp_hook_idle(void)
                     }
 #endif
                 }
-#endif
                 c->last_cycles = REG32(DWT_CYCCNT) - t0;
 #if TG_CP_LAYOUT == 2
                 c->rsv_cp[1] = 0u;

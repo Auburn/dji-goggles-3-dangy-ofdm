@@ -89,7 +89,11 @@ typedef int      (*dev_write_fn)(void *dev, uint32_t off, const void *buf, uint3
  * words, bandwidth code << 16 | channel, twice for each of two slots, the channel in the low 16 bits of cur_nf. Layout 2
  * (Goggles N3): the scan word and two slot words, the channel in the high 16 bits of cur_nf (tinkerglass-mod-analog#33). */
 #define TUNE_LAYOUT          TG_TUNE_LAYOUT
+#ifdef HOOK_PAIR
+#define PK_N3                0      /* the pair image is the Goggles 3's */
+#else
 #define PK_N3                (TG_TUNE_LAYOUT == 2)
+#endif
 /* the N3's receivers for OpenOFDM: all four. The inner two (R0, R1) have no I/Q calibration, but decoded as well as A2 alone
  * (2026-12-20 16:14: R0 -14.8..-18.9 dB, R1 -15.6..-17.4, A2 -14.7..-17.7); bit 2 (A3) still counts 18 dB less (N3_OFDM_DOUBT) */
 #define N3_OFDM_ANTS         0x0fu
@@ -636,6 +640,13 @@ static ap_pair_t g_mrc4;
 #define QUAD_AP            10u     /* the AP's part of 25: it sends more to USB than with one sum */
 #else
 static ap_mrc4_t g_mrc4;
+#define QUAD_RESET     ap_mrc4_reset
+#define QUAD_UPDATE    ap_mrc4_update
+#define QUAD_STEP(ph, n)   (((ph) + 31u * (n)) / 225u)
+#define QUAD_PH(ph, n)     (((ph) + 31u * (n)) % 225u)
+#define QUAD_FIT(rec)      (((rec) > 5u) ? (((rec) - 5u) * 225u / 256u) & ~1u : 0u)
+#define QUAD_AP            12u
+#endif
 #if PK_N3
 /* the weights of the frame's head, which this core combines: half way from the last frame's to g_mrc4's, the CP's for the
  * tail (ap_mrc4_frame); so the equaliser sees each step in two halves */
@@ -1781,8 +1792,10 @@ COLD static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_m
 #if PK_N3
     g_pk_doubt = (flags & 0x80000000u) ? ((flags >> 26) & 3u) + 1u : 0u;
 #endif
+#if PK_N3
     frames &= 0xffffu;          /* the analog mod's reader puts the picture's fields above (none from OpenOFDM's) */
     ant_mask &= 0xffu;
+#endif
 #if PK_N3
     if (!g_usb_wide) g_usb_wide = usb_pool_widen_n3(dev);
 #endif
@@ -1864,8 +1877,11 @@ COLD static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_m
     pk_stats_init(&st);
     const uint32_t t0 = XTASK_GET_TICK();
     struct odji_rsp hdr = { ODJI_MAGIC, CMD_IQ_STREAM_PACKED,
-                            IQP_STATUS(n, fmt, resumed) | (hw27 ? IQP_STATUS_HW27_BIT : 0u) |
-                            (mrc4 ? IQP_STATUS_MRC_BIT : 0u),
+                            IQP_STATUS(n, fmt, resumed) | (hw27 ? IQP_STATUS_HW27_BIT : 0u)
+#if PK_N3
+                            | (mrc4 ? IQP_STATUS_MRC_BIT : 0u)
+#endif
+                            ,
                             frames * frame_bytes + (uint32_t)sizeof(st) };
     if (usb_send_all(dev, (const uint8_t *)&hdr, sizeof(hdr)) < 0) {
         if (cp_on && !g_cp_pending_seq) ((cp_ctrl_t *)(uintptr_t)CP_CTRL_ADDR)->active_hint = 0u;
@@ -1890,6 +1906,7 @@ COLD static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_m
     uint32_t mrc_tile[304] __attribute__((aligned(32)));
 #ifndef HOOK_PAIR
     uint32_t mrc_out_tile[100] __attribute__((aligned(32)));
+#endif
 #endif
     int ok = 1;
     while (st.frames < frames) {
@@ -1946,7 +1963,7 @@ COLD static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_m
                     if (mrc4) g_mrc_ph = 0u;
                 }
             } else {
-                const uint32_t mrc_adv_p = m27 ? (take + (g_mrc_ph + 31u * take) / 225u) : 0u;
+                const uint32_t mrc_adv_p = m27 ? (take + QUAD_STEP(g_mrc_ph, take)) : 0u;
                 const uint32_t need_d = m27 ? ((mrc_adv_p + 4u) * 8u) : r27 ? ofdm27_in_bytes(take) : n * 4u * stride;
                 if (d < need_d) {
                     if (m27) {
@@ -1990,7 +2007,7 @@ COLD static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_m
         }
         if (cp_on || fmt == IQP_FMT_IQ66_27M) take &= ~1u;
         if (stride == 3u) take &= ~1u;
-        const uint32_t mrc_adv = m27 ? (take + (g_mrc_ph + 31u * take) / 225u) : take;
+        const uint32_t mrc_adv = m27 ? (take + QUAD_STEP(g_mrc_ph, take)) : take;
         const uint32_t need_take = m27 ? ((mrc_adv + 4u) * 8u) : r27 ? ofdm27_in_bytes(take) : (take * 4u * stride);
 #if PK_N3
         /* (combined: after 16 frames too while under a quarter of the ring is unread, 1.5 ms, which a 1 ms sleep cannot
@@ -2117,11 +2134,26 @@ COLD static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_m
 #else
         if (mrc4) {
             const uint32_t c0 = REG32(DWT_CYCCNT);
-            /* The CP starts first, with the weights and level from the last update; the cache and the update come after,
-             * while it works: before, the CP waited for them every frame (2026-12-20 17:07, N3: 418 us a frame of 404) */
+            if (cached) pk_dcache_all(SCB_DCISW);
+            /* every 2nd frame (1.6 ms): every one is hardly better and takes the AP close to its limit, where
+             * the ring loses samples now and then (18.8 cycles a sample; 18.6 so) */
+#ifdef HOOK_PAIR
+            if (!g_mrc4.have || other || (mrc_upd_cnt++ & 1u) == 0u)
+                QUAD_UPDATE(&g_mrc4, (const uint32_t *)(uintptr_t)PK_RING_BASE, PK_RING_LEN, rd, mrc_adv + 3u);
+#else
+            /* IQP_F_MRC_FAST: every frame all the same, from half the records and in one turn, about as much work as that */
+            uint32_t w_half[6];
+            const uint32_t *w_ap = &g_mrc4.wr01;
+            if (g_mrc4.fast) {
+                ap_mrc4_frame(&g_mrc4, (const uint32_t *)(uintptr_t)PK_RING_BASE, PK_RING_LEN, rd, mrc_adv, !other, w_half);
+                w_ap = w_half;
+            } else if (!g_mrc4.have || other || (mrc_upd_cnt++ & 1u) == 0u)
+                ap_mrc4_update(&g_mrc4, (const uint32_t *)(uintptr_t)PK_RING_BASE, PK_RING_LEN, rd, mrc_adv + 3u);
             shift = ap_mrc4_pick_shift(&g_mrc4, shift);
+#endif
+            other = 0u;
 
-            uint32_t n_ap = (take >= 256u) ? MRC_AP_SHARE(take) : 0u;
+            uint32_t n_ap = (take >= 256u) ? (((take * QUAD_AP / 25u) & ~63u) + 32u) : 0u;
             if (n_ap >= take) n_ap = 0u;
             const uint32_t n_cp   = take - n_ap;
             const uint32_t adv_ap = n_ap + QUAD_STEP(g_mrc_ph, n_ap);
@@ -2155,18 +2187,13 @@ COLD static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_m
             const uint32_t seq = cp_start_job(CP_OP_OFDM27_MRC4_IQ66, 0u, PK_RING_BASE, PK_RING_LEN, rd_cp,
                                               cp_dst, n_cp, shift + 4u, 1u);
             if (!seq) { ok = 0; break; }
-            if (cached) pk_dcache_all(SCB_DCISW);
 
             uint32_t peak = n_ap
                           ? cp_ofdm27_mrc4_iq66_tiled(w_ap, (const uint32_t *)(uintptr_t)PK_RING_BASE,
                                                      PK_RING_LEN, rd, g_mrc_ph, n_ap, shift + 4u,
                                                      buf + sizeof(*fh), mrc_tile, mrc_out_tile)
                           : g_mrc4.rf_peak;
-            /* the weights for the next frame (both halves of this one had the same): every 2nd frame, and at once after
-             * a jump of the ring */
-            if (!g_mrc4.have || other || (mrc_upd_cnt++ & MRC_UPD_MASK) == 0u)
-                ap_mrc4_update(&g_mrc4, (const uint32_t *)(uintptr_t)PK_RING_BASE, PK_RING_LEN, rd, mrc_adv + 3u);
-            other = 0u;
+#endif
             cycles += (uint32_t)(REG32(DWT_CYCCNT) - c0);
 
             int sent = 0;
@@ -2176,10 +2203,6 @@ COLD static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_m
                 usb_cycles += (uint32_t)(REG32(DWT_CYCCNT) - u0);
                 cp_prev = (uint8_t *)0;
             }
-#if PK_N3
-            if (cp->done_seq != seq) { if (g_mrc_dq < 88) g_mrc_dq++; }
-            else if (g_mrc_dq > -80) g_mrc_dq--;
-#endif
             if (!cp_wait_job(seq) || sent < 0) { ok = 0; break; }
             cp_cycles += cp->last_cycles;
 #ifndef HOOK_PAIR
@@ -2321,7 +2344,7 @@ COLD static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_m
     st.cp_cycles_lo  = (uint32_t)cp_cycles;
     st.cp_cycles_hi  = (uint32_t)(cp_cycles >> 32);
     st.cycles_per_tick = g_pk_gw.cpt;
-#if TG_CP_LAYOUT == 2
+#if PK_N3
     st.align = g_pk_dup2;
 #if PK_N3
     st.align |= MRC_Q << 24;      /* bits 24..31: the AP's share of a combined frame, 1/256 */
