@@ -5,6 +5,13 @@
     "status_file": "open_ofdm.status",
     "log_file": "open_ofdm.log",
     "pid_file": "open_ofdm_view.pid",
+    "boot_id": "/proc/sys/kernel/random/boot_id",
+    "analog_lock": "service.lock",
+    "analog_radio": "radio",
+    "analog_leave": "analog-leave",
+    "analog_wait_ms": 30000,
+    "analog_poll_ms": 100,
+    "analog_notice_ms": 6000,
     "default_freq": 5658,
     "min_freq": 5470,
     "max_freq": 5969

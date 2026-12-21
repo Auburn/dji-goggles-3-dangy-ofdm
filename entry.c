@@ -64,7 +64,7 @@ static int read_hud_battery(int *record, int *refresh, int *live) {
 /* Once each power-on, not once each start of the UI: a pilot who left OpenOFDM stays in DJI's menus */
 static int first_of_boot(void) {
     char id[64] = "", was[64] = "";
-    int fd = open("/proc/sys/kernel/random/boot_id", O_RDONLY | O_CLOEXEC);
+    int fd = open(TG_OPEN_OFDM_BOOT_ID, O_RDONLY | O_CLOEXEC);
     if (fd < 0 || !g_opened[0]) { if (fd >= 0) close(fd); return 0; }
     ssize_t n = read(fd, id, sizeof id - 1);
     close(fd);
@@ -110,7 +110,7 @@ static void power_on_open(void) {
     g_po.log_at = log_size();
     const int r = ofdm_open_last();
     TG_LOG(g_host, r < 0 ? TG_WARN : TG_INFO, "power-on: %s", r > 0 ? "opening the last channel" :
-           r == 0 ? "not opened, analog has the radio" : "the launch request cannot be written");
+           r == 0 ? "not opened, radio unavailable" : "the launch request cannot be written");
     g_po.watch = r > 0;
     g_po.began = g_po.rounds = 0;
 }
