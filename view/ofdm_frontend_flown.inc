@@ -233,7 +233,7 @@ static float corr_add(const float *restrict x, const float *restrict y,
 
 #if defined(__aarch64__)
 #define OFDM_FP16 __attribute__((target("fullfp16")))
-_Static_assert(OFDM_RING_F16_SCALE == OFDM_FFT_H_SCALE, "f16 ring scale must match FFT scale");
+_Static_assert((int)OFDM_RING_F16_SCALE == (int)OFDM_FFT_H_SCALE, "f16 ring scale must match FFT scale");
 
 OFDM_FP16 static float corr_add_f16(const ofdm_cf16_t *restrict x, const ofdm_cf16_t *restrict y,
                                    float *restrict fr, float *restrict fi, int n) {
