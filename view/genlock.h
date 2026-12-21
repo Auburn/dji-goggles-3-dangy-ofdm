@@ -299,7 +299,7 @@ static inline int gl_watch(genlock_t *g, const beam_t *b) {
     g->good = 0;
     if (++g->bad < GL_BAD) return 0;
     g->bad = g->set = 0;
-    if (g->sets >= GL_SETS + g->moved) { g->off = 1; g->due = 0; } else g->due = g->m >= GL_FIRST;
+    if (g->sets >= GL_SETS + g->moved) { g->off = 1; g->due = 0; } else g->due = (g->m >= GL_FIRST || g->known);
     return 1;
 }
 #endif /* OFDM_GENLOCK_H */

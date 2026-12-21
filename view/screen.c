@@ -396,9 +396,10 @@ void screen_put_back(screen_buf_t *b) {
     pthread_mutex_unlock(&S.mu);
 }
 
-int screen_push(screen_buf_t *sb) {
+static int screen_push_internal(screen_buf_t *sb, int rows_ready) {
     buf_t *b = (buf_t *)sb;
-    H.mem_sync(PTR(b->fb, FRM_MEM), 1);
+    if (rows_ready > 0) screen_rows(sb, 0, rows_ready);
+    else H.mem_sync(PTR(b->fb, FRM_MEM), 1);
     pthread_mutex_lock(&S.mu);
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
@@ -411,6 +412,14 @@ int screen_push(screen_buf_t *sb) {
         screen_put_back(sb);
     }
     return r ? -1 : 0;
+}
+
+int screen_push(screen_buf_t *sb) {
+    return screen_push_internal(sb, 0);
+}
+
+int screen_push_rows(screen_buf_t *sb, int rows_ready) {
+    return screen_push_internal(sb, rows_ready);
 }
 
 screen_buf_t *screen_front(void) {

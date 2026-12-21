@@ -96,7 +96,11 @@ int s2_amt_lite_init_afe(void)
         { 0x0004u, 0x0001u }, { 0x0010u, 0x0000u }, { 0x0000u, 0x0001u },
     };
 
-    if ((S2_REG32(AFE_LOCK_REGISTER) & 1u) != 0u) return 1;
+    if ((S2_REG32(AFE_LOCK_REGISTER) & 1u) != 0u) {
+        /* Force clean 247 MHz PLL & 4-ADC re-init if warm reset preserved stock O4 AFE lock. */
+        S2_REG32(AFE_PLL_EN_REGISTER) = 0u;
+        delay_us(20u);
+    }
 
     for (size_t i = 0u; i < sizeof(pre_pll) / sizeof(pre_pll[0]); i++) {
         S2_REG32(AFE_BASE + pre_pll[i].off) = pre_pll[i].val;
