@@ -25,7 +25,7 @@ tinkerglass `v0.4.0`, the version the app ships today, has none of this: it inst
 | `.github/workflows/ci.yml` with `mod-build.yaml` and `mod-release.yml`, pinned to a tinkerglass commit | done |
 | `tools/pack.sh`: the same zip locally, byte for byte with the same NDK | done |
 | Topic `tinkerglass-mod` | **missing** (the repository has `tinkerglass`) |
-| A release `v<version>` with `tinkerglass-mod.zip` | **missing**; `mod.json` says `0.1.0` |
+| A release `v<version>` with `tinkerglass-mod.zip` | **missing**; `mod.json` says `0.2.0-experimental` |
 | Manifest within limits | 11388 of 12288 bytes, 32 of 32 settings: no room left, see below |
 | Mod id | **to settle**: `open_ofdm` is also the id of [earlynerd/tinkerglass-mod-open-ofdm](https://github.com/earlynerd/tinkerglass-mod-open-ofdm). An install refuses two repositories with one id, and tinkerglass asks non-official mods for `<owner>_<name>` |
 | Sources of every binary | the `.bin` files in `assets/` and `ant4*/` are built outside `build.images`; reviewers need to rebuild them |

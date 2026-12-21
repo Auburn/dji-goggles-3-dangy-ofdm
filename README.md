@@ -22,9 +22,9 @@
 ## Install
 
 1. Read tinkerglass' [safety notes](https://github.com/tinkerglass-org/tinkerglass/blob/main/docs/safety.md). There is no known way to reflash Goggles 3 if something goes badly wrong.
-2. Set up tinkerglass on your computer.
-3. Get `tinkerglass-mod.zip` from [Releases](https://github.com/fpvdangy/dji-goggles-3-dangy-ofdm/releases), or build it from source.
-4. Install it on the goggles over USB. It runs in RAM only: a restart removes it.
+2. Download the `tinkerglass-0.4.0-…` zip from [Releases](https://github.com/fpvdangy/dji-goggles-3-dangy-ofdm/releases): tinkerglass 0.4.0 with OpenOFDM built in. Or build it yourself.
+3. Install [Node.js](https://nodejs.org), unpack the zip and run `node serve.mjs`, then open <http://localhost:5199/app/> and connect the goggles by USB.
+4. Turn on **Developer mode** (OpenOFDM is experimental), tick **OpenOFDM** and install. **Just try it** keeps it until the next restart.
 5. On the goggles: **Apps → OpenOFDM**, pick your channel or press **Scan Now**. **BACK** leaves the mod and brings the DJI radio back.
 
 Step by step: [docs/INSTALL.md](docs/INSTALL.md)
@@ -38,7 +38,7 @@ Step by step: [docs/INSTALL.md](docs/INSTALL.md)
 | **Settings** | Simple / Advanced | Simple |
 | **Engine** | DSP / E3T | DSP (recommended) |
 | **Recording** | Off / DJI 30 fps / Lossless 60 fps / Both | Both |
-| **Start recording** | With switch or button / As soon as the picture is there | With switch or button |
+| **Start recording** | Switch or button / Automatic | Switch or button |
 | **Resume last channel** | On / Off | On |
 | **OSD** | On / Off | On |
 | **HUD** | Position of the reception strip, or Off | Your choice |

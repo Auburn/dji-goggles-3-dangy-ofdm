@@ -1,5 +1,13 @@
 # Settings
 
+![Advanced settings](../media/readme/settings-advanced.png)
+
+![What do these do? on the goggles](../media/readme/what-do-these-do.png)
+
+![Channel list: last used, edge of band, outside 5.8 GHz SRD](../media/readme/channels.png)
+
+![Status page while searching, with the channel shown after UP/DOWN](../media/readme/status-page.png)
+
 The released defaults are the ones that flew best here. "Flown" means a few flights by one pilot with one pair of Goggles 3.
 The goggles do not show a mod's help texts: **What do these do?** on the mod's page explains the main settings there.
 
@@ -11,7 +19,7 @@ setting that belongs to one engine only is shown with that engine. A hidden sett
 | Setting | Default | What it does | Tested |
 |---|---|---|---|
 | **Settings** | `Simple` | `Simple`: the settings of this table. `Advanced`: all | – |
-| **Engine** | `DSP (recommended)` | `DSP` (by earlynerd): in the radio chip, all 4 antennas, weights that follow, faster; about 17 ms latency, the cleanest picture in our flights, wide band only. `E3T` (by yi5): in the goggles' main processor, about 10 ms more and more glitches; needed for 540p60 (narrow band). Used the next time a channel is opened | Both flown |
+| **Engine** | `DSP (recommended)` | `DSP` (by earlynerd): in the radio chip, all 4 antennas, weights that follow, faster; about 3 ms behind the HDZero goggles, the cleanest picture in our flights, wide band only. `E3T` (by yi5): in the goggles' main processor, about 10 ms more and more glitches; needed for 540p60 (narrow band). Used the next time a channel is opened | Both flown |
 | **Recording** | `Both` | What the Record button and the radio switch start. `Off`: nothing. `DJI (30 fps)`: the goggles' own recorder, small files. `Lossless (60 fps)`: every received picture as it is, 620 MB a minute, folder `OpenOFDM`; [`tools/cells.c`](../tools/README.md) makes a video of it. `Both`: the two side by side | DJI flown, Lossless on the computer |
 | **Start recording** | `Switch or button` | The Record button, and the sign `&0`..`&9` of the flight controller's OSD (Betaflight: AUX value, see the [README](../README.md#record-with-a-switch-on-your-radio)), always. A switch that is already on when the channel opens starts the recording too. `Automatic`: also starts once by itself at the first picture of each opening; the button or the switch stop it | Switch flown |
 | **Resume last channel** | On | Opens the channel last watched once after power-on, with either engine. If the radio is not ready yet for `DSP` (`IPC not ready` in the log), it is opened again after 5 s, twice at most | Flown with `E3T` |
@@ -73,7 +81,7 @@ The goggles keep a mod.json of at most 12 KiB as compact JSON (`limits.mod_manif
 `tools/test/test_manifest_size.py`). The full text of each setting:
 
 - **Settings** (`ui_mode`): Simple shows Engine, Recording, Start recording, Resume last channel, OSD and HUD; Advanced all the settings. Only what is shown changes: a hidden setting keeps its value and still counts.
-- **Engine** (`engine`): Where the signal is demodulated. DSP (recommended), by earlynerd: in the radio chip itself, with all 4 antennas and weights that follow a moving aircraft, faster; the lowest latency (about 17 ms) and the cleanest picture in our flights; wide band only. E3T, by yi5: in the goggles' main processor, from raw samples of 4 antennas; about 10 ms more latency and more glitches, but it also receives the narrow band (540p60) and holds on longer at distance. Takes effect the next time a channel is opened: leave with BACK and open it again. If DSP does not start, a message says so; nothing else is tried in its place. A file of before with DSP, DSP 4 antennas or DSP 4 antennas (upstream) is read as DSP (recommended); the others are in dev.conf.
+- **Engine** (`engine`): Where the signal is demodulated. DSP (recommended), by earlynerd: in the radio chip itself, with all 4 antennas and weights that follow a moving aircraft, faster; the lowest latency (about 3 ms behind the HDZero goggles) and the cleanest picture in our flights; wide band only. E3T, by yi5: in the goggles' main processor, from raw samples of 4 antennas; about 10 ms more latency and more glitches, but it also receives the narrow band (540p60) and holds on longer at distance. Takes effect the next time a channel is opened: leave with BACK and open it again. If DSP does not start, a message says so; nothing else is tried in its place. A file of before with DSP, DSP 4 antennas or DSP 4 antennas (upstream) is read as DSP (recommended); the others are in dev.conf.
 - **Recording** (`recording`): What the Record button and the radio switch start, as long as OpenOFDM runs. Off: nothing. DJI (30 fps): the goggles' own recorder, a DJI_nnnn.MOV with the OSD in it. Lossless (60 fps): every received picture written to the SD card as it came off the air, all 60 a second, at their true times, not encoded again; 620 MB a minute and a fast card; the files (folder OpenOFDM) do not play in the goggles, tools/cells.c turns them into a video on a computer. Both: the two at the same time; if DJI's recorder stops by itself (a full card), the lossless one stops too. Takes the place of Lossless recording (cells): Off there is DJI here, Both is Both, Lossless only is Lossless.
 - **Start recording** (`rec_start`): Switch or button: the Record button, and Betaflight's OSD element AUX value as &0 .. &9 (the radio switch), which is always on now: a change of the switch starts or stops, and a switch that is on already when the channel opens starts too. The sign comes with the picture, so a picture of another pilot can carry it as well. Automatic: also once by itself at the first picture each time a channel is opened; the button or the switch stop it, and it does not start again until the channel is opened again. Leaving OpenOFDM ends every recording. Record by radio switch (rec_switch) is gone; dev.conf rec_switch=0 turns the switch off.
 - **Resume last channel** (`at_start`): Opens the channel last watched by itself, once after the goggles are switched on, 10 seconds after the menus are up, with either engine. If the radio's own processors are not through with their start yet for DSP (IPC not ready in the log), it is opened again 5 seconds later, twice at most. BACK leads to DJI's menus as always. Not while Analog has the radio.

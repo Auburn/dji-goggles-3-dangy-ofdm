@@ -118,6 +118,9 @@ static void draw(tg_ui *ui, const line_t *lines, int n, int first, int *shown, i
 }
 
 static int testmode_on(void) {
+#ifndef OFDM_TESTMODE                       /* the test plan is a development tool: only in builds for it (dev branch) */
+    return 0;
+#endif
     char p[300], text[4096], v[8];
     const char *data = getenv("TG_DATA_DIR");
     if (data && *data) snprintf(p, sizeof p, "%s/%s", data, OFDM_DEV_FILE);
