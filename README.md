@@ -5,7 +5,7 @@
 [![Discord](https://img.shields.io/badge/Discord-join%20us-5865F2?logo=discord&logoColor=white)](https://discord.gg/6zQ3ApQqKN)
 ![Status](https://img.shields.io/badge/status-experimental-orange)
 
-[![Demo video: a flight seen through the goggles](media/demo.jpg)](media/demo.mp4)
+<a href="media/demo.mp4"><img src="media/demo.jpg" alt="Demo video: a flight seen through the goggles" width="480"></a>
 
 *Click for the demo video. Music: ZERTAL, "pyro - slowed" (not covered by this repository's license).*
 
@@ -31,7 +31,7 @@ Step by step: [docs/INSTALL.md](docs/INSTALL.md)
 
 ## Settings
 
-![The Simple settings page on the goggles](media/readme/settings-simple.png)
+<img src="media/readme/settings-simple.png" alt="The Simple settings page on the goggles" width="300">
 
 | Setting | Options | Start with |
 |---|---|---|
@@ -50,15 +50,11 @@ Advanced settings: [docs/SETTINGS.md](docs/SETTINGS.md)
 
 ## Results
 
-- **Latency:** about 3 ms behind the HDZero Goggle 2 on the same flashes (own bench +2.6 ms with lossy DVR, Spacebug's monitor setup +2.6 ms).
+- **Latency:** about 3 ms behind the HDZero Goggle 2 on the same flashes (own bench +2.6 ms with lossy DVR, Spacebug's LED bench +2.6 ms).
 - **In flight (R5, DSP):** 88 % of 2-second windows with a clean picture.
 - Small tests on few goggles: take them as a rough guide.
 
 Details: [docs/RESULTS.md](docs/RESULTS.md) · [docs/MEASUREMENTS.md](docs/MEASUREMENTS.md) · Help testing: [docs/TESTING.md](docs/TESTING.md)
-
-## Channels and the law
-
-In Germany and the EU, 5.8 GHz FPV is allowed as SRD in **5725–5875 MHz at 25 mW**. Channels and power are set on your VTX; staying within your local rules is your responsibility. The mod itself only receives.
 
 ## For AI agents
 

@@ -12,11 +12,11 @@ Both goggles were filmed in the same 240 fps clip, so each flash gives one diffe
 
 Absolute values were roughly 25.8 / 26.3 ms for OpenOFDM and 21.7 / 23.0 ms for HDZero. They come from a hand-held flashlight and include the camera's frame wait, so only the difference is meaningful. Whether lossless recording really costs about 2 ms cannot be separated with this setup.
 
-### Monitor flash (tests by Spacebug)
+### LED flash (tests by Spacebug)
 
-![Latency with a monitor flash, setup D](../media/results/latency-monitor-flash.png)
+![Latency with an LED flash, setup D](../media/results/latency-led-flash.png)
 
-A monitor switching from dark to full white, both goggles in the same 240 fps clip, HDZero on R1, older build `0.1.0-setupd`. HDZero: **12.0 ms** (± 1.8), Goggles 3 with DSP, 4 antennas: **13.0 ms** (± 1.9; an earlier session gave 11.0 ms ± 1.1). Flash by flash, Goggles 3 was **+2.6 ms** (± 0.5) behind over 23 pairs.
+An 8×8 LED panel switching from dark to full white (ESP32-S3, uneven times), filmed by a Pixel 8 Pro at 240 fps, both goggles in the same clip, HDZero on R1, older build `0.1.0-setupd`. HDZero: **12.0 ms** (± 1.8), Goggles 3 with DSP, 4 antennas: **13.0 ms** (± 1.9; an earlier session gave 11.0 ms ± 1.1). Flash by flash, Goggles 3 was **+2.6 ms** (± 0.5) behind over 23 pairs.
 
 Absolute values differ from the bench above because the light source and setup differ. The per-flash difference agrees.
 
@@ -39,7 +39,7 @@ Lossless recording dropped **0 frames** in all test flights.
 ## Measure it yourself
 
 - Put both goggles in front of the phone and film them in the **same** 240 fps clip. Compare per flash, not separate averages.
-- A monitor switching from dark to full white is cleaner than a flashlight.
+- An LED (or a monitor) switching from dark to full white is cleaner than a flashlight. Spacebug's bench is in [#1](https://github.com/fpvdangy/dji-goggles-3-dangy-ofdm/pull/1) and on the `dev` branch (`tools/g2g_bench`).
 - Lock exposure and focus on the phone before recording.
 - Use many flashes (50+) and report the **median** difference.
 - Note the channel, resolution, engine, DVR mode and build.
