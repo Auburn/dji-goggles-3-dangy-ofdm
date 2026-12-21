@@ -311,19 +311,28 @@ static const uint8_t *g3h_glyph_strokes(char ch, float *out_adv)
     static const uint8_t G_G[] = { P(8,2),P(6,0),P(2,0),P(0,2),P(0,10),P(2,12),P(6,12),P(8,10),P(8,6),P(5,6), END };
     static const uint8_t G_H[] = { P(0,0),P(0,12), BRK, P(8,0),P(8,12), BRK, P(0,6),P(8,6), END };
     static const uint8_t G_I[] = { P(2,0),P(6,0), BRK, P(4,0),P(4,12), BRK, P(2,12),P(6,12), END };
+    static const uint8_t G_J[] = { P(8,0),P(8,10),P(6,12),P(2,12),P(0,10), END };
+    static const uint8_t G_K[] = { P(0,0),P(0,12), BRK, P(8,0),P(0,7), BRK, P(3,5),P(8,12), END };
     static const uint8_t G_L[] = { P(0,0),P(0,12),P(7,12), END };
     static const uint8_t G_M[] = { P(0,12),P(0,0),P(4,7),P(8,0),P(8,12), END };
     static const uint8_t G_N[] = { P(0,12),P(0,0),P(8,12),P(8,0), END };
     static const uint8_t G_O[] = { P(2,0),P(6,0),P(8,2),P(8,10),P(6,12),P(2,12),P(0,10),P(0,2),P(2,0), END };
     static const uint8_t G_P[] = { P(0,12),P(0,0),P(6,0),P(8,2),P(8,5),P(6,7),P(0,7), END };
+    static const uint8_t G_Q[] = { P(2,0),P(6,0),P(8,2),P(8,10),P(6,12),P(2,12),P(0,10),P(0,2),P(2,0), BRK, P(5,9),P(8,12), END };
     static const uint8_t G_R[] = { P(0,12),P(0,0),P(6,0),P(8,2),P(8,5),P(6,7),P(0,7), BRK, P(5,7),P(8,12), END };
     static const uint8_t G_S[] = { P(8,2),P(6,0),P(2,0),P(0,2),P(0,4),P(2,6),P(6,6),P(8,8),P(8,10),P(6,12),P(2,12),P(0,10), END };
     static const uint8_t G_T[] = { P(0,0),P(8,0), BRK, P(4,0),P(4,12), END };
     static const uint8_t G_U[] = { P(0,0),P(0,10),P(2,12),P(6,12),P(8,10),P(8,0), END };
+    static const uint8_t G_V[] = { P(0,0),P(4,12),P(8,0), END };
+    static const uint8_t G_W[] = { P(0,0),P(2,12),P(4,5),P(6,12),P(8,0), END };
     static const uint8_t G_X[] = { P(0,0),P(8,12), BRK, P(8,0),P(0,12), END };
+    static const uint8_t G_Y[] = { P(0,0),P(4,6),P(8,0), BRK, P(4,6),P(4,12), END };
     static const uint8_t G_Z[] = { P(0,0),P(8,0),P(0,12),P(8,12), END };
     static const uint8_t G_d[] = { P(7,0),P(7,12), BRK, P(7,6),P(5,4),P(2,4),P(0,6),P(0,10),P(2,12),P(5,12),P(7,10), END };
     static const uint8_t G_m[] = { P(0,12),P(0,4), BRK, P(0,6),P(2,4),P(4,6),P(4,12), BRK, P(4,6),P(6,4),P(8,6),P(8,12), END };
+    static const uint8_t G_DOT[] = { P(1,12),P(1,12), END };
+    static const uint8_t G_MID[] = { P(2,6),P(2,6), END };        /* "\xc2\xb7", the middle dot */
+    static const uint8_t G_SL[] = { P(7,0),P(1,12), END };
     static const uint8_t G_MIN[] = { P(1,6),P(7,6), END };
     static const uint8_t G_PLS[] = { P(1,6),P(7,6), BRK, P(4,3),P(4,9), END };
     static const uint8_t G_COL[] = { P(3,3),P(3,4), BRK, P(3,9),P(3,10), END };
@@ -357,16 +366,22 @@ static const uint8_t *g3h_glyph_strokes(char ch, float *out_adv)
     case 'G': return G_G;
     case 'H': return G_H;
     case 'I': *out_adv = 7.4f; return G_I;
+    case 'J': *out_adv = 9.4f; return G_J;
+    case 'K': return G_K;
     case 'L': *out_adv = 9.4f; return G_L;
     case 'M': *out_adv = 11.4f; return G_M;
     case 'N': return G_N;
     case 'O': return G_O;
     case 'P': return G_P;
+    case 'Q': return G_Q;
     case 'R': return G_R;
     case 'S': return G_S;
     case 'T': return G_T;
     case 'U': return G_U;
+    case 'V': return G_V;
+    case 'W': *out_adv = 11.4f; return G_W;
     case 'X': return G_X;
+    case 'Y': return G_Y;
     case 'Z': return G_Z;
     case 'd': *out_adv = 9.8f; return G_d;
     case 'm': *out_adv = 11.2f; return G_m;
@@ -374,6 +389,10 @@ static const uint8_t *g3h_glyph_strokes(char ch, float *out_adv)
     case '+': *out_adv = 9.2f; return G_PLS;
     case ':': *out_adv = 6.0f; return G_COL;
     case '%': *out_adv = 11.6f; return G_PCT;
+    case '.': *out_adv = 5.0f; return G_DOT;
+    case '/': *out_adv = 8.6f; return G_SL;
+    case '\xc2': *out_adv = 0.0f; return NULL;            /* the first byte of the middle dot in UTF-8 */
+    case '\xb7': *out_adv = 6.0f; return G_MID;
     case ' ': *out_adv = 5.4f; return NULL;
     default:  *out_adv = 6.0f; return NULL;
     }

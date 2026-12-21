@@ -14,8 +14,14 @@
 #define CP_OFDM27_OPT_SIZE __attribute__((optimize("Os")))
 #endif
 
+/* aligned(8) where a build asks for it: the packer's loops and the filter's table (an ldrd a sample) lose cycles off an
+ * 8-byte boundary, and where the linker puts them hangs on the size of everything before */
+#ifndef CP_OFDM27_HOT
+#define CP_OFDM27_HOT
+#endif
+
 /* Auto-generated exact Q14 phases matching ofdm_resample.c (up=225, down=256, beta=2.5, fc=12.9 MHz, each phase sums to 16384) */
-static const uint32_t g_ofdm27_taps[225][2] = {
+static const uint32_t g_ofdm27_taps[225][2] CP_OFDM27_HOT = {
     {0x33cb0744u, 0xfd780779u}, {0x33d20711u, 0xfd6d07b0u}, {0x33da06deu, 0xfd6107e7u}, {0x33e006abu, 0xfd56081fu},
     {0x33e50679u, 0xfd4b0857u}, {0x33ea0647u, 0xfd40088fu}, {0x33ef0615u, 0xfd3408c8u}, {0x33f305e3u, 0xfd290901u},
     {0x33f605b2u, 0xfd1d093bu}, {0x33f70582u, 0xfd120975u}, {0x33f80551u, 0xfd0709b0u}, {0x33f90521u, 0xfcfb09ebu},
@@ -396,7 +402,7 @@ CP_OFDM27_IQ66_ASM_FN(cp_ofdm27_iq66_s8_asm, 8)
 /* Immediate-shift 4-byte-stride IQ66 assembly loop for hot DTCM / L1D tiles:
  * fused ssat #6, asr #SH (no variable shift load, no SHARERAM pld). */
 #define CP_OFDM27_IQ66_S4_SH_ASM(NAME, SH)                                      \
-__attribute__((noinline, naked))                                               \
+__attribute__((noinline, naked)) CP_OFDM27_HOT                                 \
 static void NAME(cp_ofdm27_ctx_t *ctx __attribute__((unused)),                  \
                  uint8_t *dst __attribute__((unused)),                         \
                  uint8_t *end __attribute__((unused)),                         \
@@ -550,7 +556,7 @@ CP_OFDM27_IQ66_S4_SH_ASM(cp_ofdm27_iq66_s4_sh22_asm, 22)
 CP_OFDM27_IQ66_S4_SH_ASM(cp_ofdm27_iq66_s4_sh23_asm, 23)
 CP_OFDM27_IQ66_S4_SH_ASM(cp_ofdm27_iq66_s4_sh24_asm, 24)
 
-__attribute__((noinline, naked))
+__attribute__((noinline, naked)) CP_OFDM27_HOT
 static void cp_copy16_asm(const uint32_t *src __attribute__((unused)),
                           uint32_t *dst __attribute__((unused)),
                           uint32_t n_bytes __attribute__((unused)))

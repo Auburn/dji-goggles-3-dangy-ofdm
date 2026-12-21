@@ -1,4 +1,3 @@
-/* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* record — DJI's own recorder while OpenOFDM runs: the Record button, and the pilot's switch on the radio (record.c). */
 #ifndef OFDM_RECORD_H
 #define OFDM_RECORD_H
@@ -10,9 +9,14 @@ HID void ofdm_record_start(const tg_host *host);
 HID int  ofdm_record_runs(void);                            /* any thread */
 HID int  ofdm_record_press(int trigger, int long_press);    /* any thread; 0: not ours */
 #define OFDM_RECORD_BY_QUICK_BAR 1
+/* The run directory, through which the viewer and the recorder tell each other (view/panel_first.h) */
+HID void ofdm_record_files(const char *run);
 /* The worker, every 250 ms: `on`: the viewer runs; `sw`: the switch in the flight controller's OSD, 1 on, 0 off,
- * -1 not seen */
-HID void ofdm_record_step(int on, int sw);
+ * -1 not seen; `refresh`: the panel's, us, 0 not known */
+HID void ofdm_record_step(int on, int sw, int refresh);
+/* Before each step: 1 while the viewer shows a picture (its status says Live), for "Start recording: As soon as the
+ * picture is there" */
+HID void ofdm_record_live(int live);
 
 /* What the switch asks for: 1 start, 0 stop, -1 nothing. `last`: where it stood when it was last obeyed (-1: not yet).
  * Only a change counts, as with an ELRS backpack: a recording begun by a button is not stopped by a switch that stays off,

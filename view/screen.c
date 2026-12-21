@@ -16,6 +16,7 @@
 #include <unistd.h>
 #include "tg_contract.h"
 #include "quickkey.h"
+#include "c2d.h"
 
 #define PANEL_W 1920
 #define PANEL_H 1080
@@ -86,7 +87,10 @@ static struct {
     pthread_mutex_t mu;
     screen_stats_t st;
     beam_t beam;
+    beam_other_t other;                 /* the refresh it may have instead */
+    double given;                       /* the last one that we gave it */
     int lease;
+    volatile int own;                   /* the panel has, or may have, a timing of ours: never leave it so */
 } S = { .mu = PTHREAD_MUTEX_INITIALIZER, .lease = -1 };
 static int g_hal_init = 0;
 
@@ -171,6 +175,8 @@ static void lease_give(void) {
 }
 
 /* ---- the plane ---- */
+/* The panel runs at the other refresh: with ours it has to be put back in the end */
+static void beam_note(int swapped) { if (swapped && S.beam.own > 0.0) S.own = 1; }
 /* Frames come back in order, but the ones the display skipped do not come back at all: when
  * one returns, everything queued before it is free too. */
 static int on_pop(void *inst, int8_t plane, void *fb, void *user) {
@@ -183,7 +189,7 @@ static int on_pop(void *inst, int8_t plane, void *fb, void *user) {
         struct timespec t;
         clock_gettime(CLOCK_MONOTONIC, &t);
         const uint64_t now = (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u;
-        beam_seen(&S.beam, now);
+        beam_note(beam_both(&S.beam, &S.other, now));
         if (S.last && S.last->state == QUEUED) {
             const uint32_t us = (uint32_t)(now - S.last->t_push);
             S.st.flips++; S.st.flip_sum += us;
@@ -247,6 +253,7 @@ static int timing_set(int h, int v) {
     memcpy(w, NTSC, sizeof NTSC);
     w[T_H] = (uint32_t)h; w[T_V] = (uint32_t)v;
     w[T_VSYNC] = (uint32_t)v - TG_PANEL_BLANK; w[T_VSYNC_END] = (uint32_t)v - TG_PANEL_BLANK + NTSC[T_VSYNC_END] - NTSC[T_VSYNC];
+    S.own = 1;
     if (H.timing_set(S.disp, w)) return -1;
     S.h = h; S.v = v;
     return 0;
@@ -259,6 +266,30 @@ static int timing_set(int h, int v) {
 #define MODE_OWN   1000u
 #define MODE_PANEL 0u                   /* the panel's default: it reads as 2026 then, 100 Hz */
 static int mode_set(uint32_t mode) { uint32_t w[64] = { mode }; return H.mode_set(S.disp, w); }
+
+/* A crash must not leave the panel in MODE_OWN either (a SIGKILL still does: timing_open() of the next start mends it) */
+static const int CRASH[] = { SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT };
+static struct sigaction g_crash_old[sizeof CRASH / sizeof *CRASH];
+static void on_crash(int sig) {
+    if (S.own && S.disp) {
+        S.own = 0;
+        signal(SIGALRM, SIG_DFL);
+        alarm(2);                       /* DJI's library may hang here: then we are gone all the same */
+        (void)mode_set(MODE_PANEL);
+        (void)H.output(S.disp, 1);
+    }
+    for (size_t i = 0; i < sizeof CRASH / sizeof *CRASH; i++) sigaction(CRASH[i], &g_crash_old[i], NULL);
+    raise(sig);
+}
+static void crash_guard(void) {
+    static int done;
+    if (done) return;
+    done = 1;
+    struct sigaction a;
+    memset(&a, 0, sizeof a);
+    a.sa_handler = on_crash;
+    for (size_t i = 0; i < sizeof CRASH / sizeof *CRASH; i++) sigaction(CRASH[i], &a, &g_crash_old[i]);
+}
 
 /* Where only DJI's modes can be had (the clock does the rest, trim.c): the one for NTSC, whatever a picture that was killed or
  * DJI's liveview left. S.h stays 0 where the panel does not take it or stays dark. */
@@ -280,6 +311,7 @@ static void fixed_open(void) {
 }
 
 static void timing_open(void) {
+    crash_guard();
     uint32_t w[64] = { 0 };
     S.h = S.v = 0;
     if (TG_PANEL_FIXED) { fixed_open(); return; }
@@ -307,13 +339,20 @@ static void timing_open(void) {
 int screen_timing(int *h, int *v) { *h = S.h; *v = S.v; return S.h ? 0 : -1; }
 
 int screen_stop(int h, int v, int pal) {
+    if (TG_PANEL_FIXED) {       /* one timing, the modes are DJI's */
+        H.wait_sync(S.disp);
+        if (H.output(S.disp, 0)) return -1;
+        if (S.v == v) return 0;
+        if (mode_set(pal ? TG_PANEL_PAL_MODE : S.mode)) return -1;
+        S.h = h; S.v = v;
+        return 0;
+    }
+    if (h != S.h || v != S.v || !S.own) {
+        if (timing_set(h, v)) return -1;
+        usleep(60000);
+    }
     H.wait_sync(S.disp);
-    if (H.output(S.disp, 0)) return -1;
-    if (!TG_PANEL_FIXED) return timing_set(h, v) ? -1 : 0;
-    if (S.v == v) return 0;
-    if (mode_set(pal ? TG_PANEL_PAL_MODE : S.mode)) return -1;
-    S.h = h; S.v = v;
-    return 0;
+    return H.output(S.disp, 0) ? -1 : 0;
 }
 
 int screen_start(void) {
@@ -330,6 +369,24 @@ int screen_back(void) {
     H.display_close(S.dev, &S.disp);
     H.device_close(S.dev);
     return S.h ? 0 : -1;
+}
+
+void screen_rhythm(double own) {
+    pthread_mutex_lock(&S.mu);
+    if (own > 0.0) S.given = own;
+    S.beam = (beam_t){ .own = own };
+    S.other = (beam_other_t){ .b = { .own = own > 0.0 ? 0.0 : S.given } };
+    pthread_mutex_unlock(&S.mu);
+}
+
+int screen_own_rate(void) {
+    if (!S.disp || !S.own) return 0;
+    const int r = mode_set(MODE_PANEL);
+    if (r) return -1;                   /* S.own stays: screen_close() tries again */
+    S.own = 0;
+    S.h = S.v = 0;
+    screen_rhythm(0.0);
+    return 0;
 }
 
 int screen_open(int w, int h, int (*wait)(void)) {
@@ -427,6 +484,26 @@ void screen_rows(screen_buf_t *b, int row0, int row1) {
 
 int screen_vsync(void) { return H.wait_sync(S.disp) ? -1 : 0; }
 
+int screen_is_ours(void) { return S.own; }
+
+int screen_refresh(void) { return S.own && S.beam.own > 0.0 ? (int)(S.beam.own + 0.5) : 10000; }
+
+int screen_tick(void) {
+    uint64_t at[2];
+    const int n = S.given > 0.0 ? 2 : 1;                        /* which refresh it has: two in a row */
+    for (int i = 0; i < n; i++) {
+        if (screen_vsync() < 0) return -1;
+        struct timespec t;
+        clock_gettime(CLOCK_MONOTONIC, &t);
+        at[i] = (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u;
+    }
+    pthread_mutex_lock(&S.mu);
+    beam_seen(&S.beam, at[0]);
+    if (n > 1) beam_note(beam_vote(&S.beam, &S.other, at[1], (double)(at[1] - at[0])));
+    pthread_mutex_unlock(&S.mu);
+    return 0;
+}
+
 void screen_beam(beam_t *b) {
     pthread_mutex_lock(&S.mu);
     *b = S.beam;
@@ -442,13 +519,93 @@ void screen_stats(screen_stats_t *s) {
 
 void screen_close(void) {
     if (S.disp) {
-        if (S.h && (!TG_PANEL_FIXED || S.v != (int)NTSC[T_V]) && mode_set(S.mode)) fprintf(stderr, "screen: the panel keeps our timing\n");
+        if (TG_PANEL_FIXED ? (S.h && S.v != (int)NTSC[T_V]) : (S.own || S.h)) {
+            if (mode_set(S.mode)) fprintf(stderr, "screen: the panel keeps our timing\n");
+            else S.own = 0;
+        }
         if (S.plane >= 0) H.release_plane(S.disp, S.plane);
         H.display_close(S.dev, &S.disp);
     }
     if (S.dev) H.device_close(S.dev);
-    if (S.ion) { H.device_close(S.ion); S.ion = NULL; }
+    c2d_close();
+    if (S.ion) { if (!c2d_stuck()) H.device_close(S.ion); S.ion = NULL; }
     for (int i = 0; i < BUFS; i++) { free(S.buf[i].fb); S.buf[i].fb = NULL; S.buf[i].state = FREE; }
     S.disp = S.dev = NULL;
     lease_give();
+}
+
+void *screen_ion(void) { return S.ion; }
+void *screen_frame(screen_buf_t *b) { return ((buf_t *)b)->fb; }
+
+/* Takes the processor's copy of these lines back, written out first: what the unit wrote is read then */
+static void forget(const uint8_t *p, size_t n) {
+#if defined(__aarch64__)
+    for (size_t i = 0; i < n; i += 64) __asm__ volatile("dc civac, %0" :: "r"(p + i));
+    __asm__ volatile("dsb sy");
+#else
+    (void)p; (void)n;
+#endif
+}
+
+static int test_run(buf_t *b, int strips, int times, uint32_t *mean, uint32_t *max) {
+    c2d_stats_t s;
+    c2d_stats(&s);
+    for (int k = 0; k < times; k++)
+        for (int i = 0; i < strips; i++) {
+            const int r0 = 90 * i / strips, r1 = 90 * (i + 1) / strips, o = i ? C2D_OVER : 0;
+            if (c2d_strip(b->fb, 960, 8 * r0 - o, 8 * r1, 1920, 12 * r0 - o * 3 / 2, 12 * r1, 200000)) return -1;
+        }
+    c2d_stats(&s);
+    *mean = s.us_sum / (s.strips ? s.strips : 1u);
+    *max = s.us_max;
+    return 0;
+}
+
+int screen_c2d_test(void) {
+    static const int STRIPS[] = { 1, 4, 9, 15, 30 };
+    uint8_t *uv, *y, *first = NULL;
+    int stride, bad = 1;
+    if (load() < 0 || make_buffers(PANEL_W, PANEL_H) < 0 || c2d_open(S.ion, 960, 720) < 0) goto out;
+    y = c2d_source(&uv, &stride);
+    buf_t *const b = &S.buf[0];
+    const size_t size = (size_t)b->b.stride * PANEL_H * 3 / 2;
+    if (!(first = malloc(size))) goto out;
+    uint32_t seed = 1, mean, max;
+    for (int i = 0; i < stride * 720 * 3 / 2; i++) { seed = seed * 1103515245u + 12345u; y[i] = (uint8_t)(seed >> 16); }
+    /* the buffers are new to the processor's caches and are written by the unit alone */
+    memset(b->b.y, 0, size);
+    forget(b->b.y, size);
+    for (size_t k = 0; k < sizeof STRIPS / sizeof *STRIPS; k++) {
+        if (test_run(b, STRIPS[k], 30, &mean, &max) < 0) goto out;
+        fprintf(stderr, "c2d-test: %2d strips: %u us a strip, longest %u, %u us a picture", STRIPS[k], mean, max, mean * (uint32_t)STRIPS[k]);
+        forget(b->b.y, size);
+        if (!k) memcpy(first, b->b.y, size);
+        int rows = 0, most = 0;
+        for (int r = 0; k && r < PANEL_H; r++) {
+            int d = 0;
+            for (int x = 0; x < PANEL_W; x++) { const int e = abs(b->b.y[r * b->b.stride + x] - first[r * b->b.stride + x]); if (e > d) d = e; }
+            rows += d > 0;
+            if (d > most) most = d;
+        }
+        if (k) fprintf(stderr, ", against one strip: %d lines differ, by %d at most\n", rows, most); else fprintf(stderr, "\n");
+    }
+    /* one bright line, one bright column: what is seen of them is the filter */
+    for (int way = 0; way < 2; way++) {
+        memset(y, 0, (size_t)stride * 720);
+        memset(uv, 128, (size_t)stride * 360);
+        for (int i = 0; i < (way ? 720 : 960); i++) y[way ? i * stride + 480 : 360 * stride + i] = 240;
+        if (test_run(b, 1, 1, &mean, &max) < 0) goto out;
+        forget(b->b.y, size);
+        fprintf(stderr, "c2d-test: %s, around %d:", way ? "a column of 240 at 480" : "a line of 240 at 360", way ? 960 : 540);
+        for (int i = -6; i <= 8; i++) fprintf(stderr, " %d", way ? b->b.y[540 * b->b.stride + 960 + i] : b->b.y[(540 + i) * b->b.stride + 960]);
+        fprintf(stderr, "\n");
+    }
+    bad = 0;
+out:
+    fprintf(stderr, "c2d-test: %s\n", bad ? "failed" : "done");
+    free(first);
+    c2d_close();
+    if (c2d_stuck()) _exit(1);          /* the unit may still write: the memory goes with the process, not before */
+    if (S.ion) { H.device_close(S.ion); S.ion = NULL; }
+    return bad ? 1 : 0;
 }

@@ -18,6 +18,7 @@
 #include <sys/syscall.h>
 #endif
 #include "ofdm_blocks.h"
+#include "ofdm_conceal.h"
 #include "ofdm_datalink.h"
 #include "ofdm_mode.h"
 #include "upscale.h"
@@ -35,6 +36,9 @@ typedef struct {
     ofdm_osd_t         osd;        /* valid with PS_DONE, as n_cells and t_done are */
     size_t             n_cells;
     uint64_t           t_done;
+    uint64_t           t_begin;
+    uint64_t           t_came;     /* the samples or symbols that it begins with, over USB; 0: not known */
+    uint32_t           t_row[OFDM_MAX_H / 8];  /* when each row came, us (its low bits): for the log */
     uint32_t           word;       /* rows here | PS_DONE | PS_ABORT */
     int                waiters;
 } pic_slot_t;
@@ -89,7 +93,7 @@ static inline uint32_t ps_wait(pic_slot_t *s, int row) {
 }
 
 /* ---- the equalizer's thread ---- */
-static inline void ps_begin(pic_stream_t *p, const ofdm_mode_t *mode) {
+static inline void ps_begin(pic_stream_t *p, const ofdm_mode_t *mode, uint64_t t_came) {
     if (p->open) {
         __atomic_fetch_or(&p->open->word, PS_ABORT, __ATOMIC_SEQ_CST);
         ps_wake(p->open);
@@ -104,6 +108,8 @@ static inline void ps_begin(pic_stream_t *p, const ofdm_mode_t *mode) {
         if (s->cells) {
             s->mode = mode;
             s->n_cells = 0;
+            s->t_begin = ps_clock_us(CLOCK_MONOTONIC);
+            s->t_came = t_came;
             __atomic_store_n(&s->word, 0u, __ATOMIC_SEQ_CST);
             p->begun = q;
             p->open = s;
@@ -117,8 +123,9 @@ static inline void ps_row(pic_stream_t *p, int row, const uint8_t *cells, size_t
     pic_slot_t *s = p->open;
     if (!s || s->mode != mode || (uint32_t)row != __atomic_load_n(&s->word, __ATOMIC_RELAXED)) return;
     memcpy(s->cells + (size_t)row * n, cells, n);
+    if ((size_t)row < sizeof s->t_row / sizeof s->t_row[0]) s->t_row[row] = (uint32_t)ps_clock_us(CLOCK_MONOTONIC);
     __atomic_store_n(&s->word, (uint32_t)row + 1u, __ATOMIC_SEQ_CST);
-    if ((row + 1) % 4 == 0) ps_wake(s);
+    ps_wake(s);             /* every one: with every fourth only, the last of a radio block lay there until the next block came */
 }
 
 static inline void ps_end(pic_stream_t *p, const uint8_t *cells, size_t n, const ofdm_mode_t *mode, const ofdm_osd_t *osd) {
@@ -184,15 +191,26 @@ static inline void ps_free(pic_stream_t *p) {
 /* Draws the OSD on rows top..top+n of the shown picture, y = the first of them; y NULL: is there any? */
 typedef int (*pic_over_t)(void *ctx, uint8_t *y, int stride, int top, int n);
 
+/* Something that stretches whole strips, from a buffer of its own into which the rows are decoded (c2d.h); run: -1 = not done */
+typedef struct {
+    uint8_t *y, *uv;
+    int      stride, strips;
+    int    (*run)(void *ctx, int w, int from, int to, int dw, int d0, int d1);
+    void    *ctx;
+} pic_hw_t;
+
 typedef struct {
     pic_over_t      over;                       /* set before the first picture; may be NULL */
     void           *over_ctx;
     void          (*row_done)(void *ctx, int row);      /* after each row, in order; only without a helper */
     void           *row_ctx;
     ofdm_hide_t    *hide;                       /* what is hidden with what was shown before; NULL: nothing */
+    ofdm_conceal_t *conceal;                    /* replaces single broken blocks; NULL: not */
+    int             marks;                      /* with conceal: what the cells are marked with, OFDM_CONCEAL_* */
+    const pic_hw_t *hw;                         /* for the next picture; NULL: none. Only with fill and without a helper */
     pic_slot_t     *s;
     uint8_t        *y, *uv;
-    int             stride, fill;
+    int             stride, fill;               /* fill: the width to stretch to, 0: as it is */
     int             next, dead;                 /* atomic */
     pthread_mutex_t mu;
     pthread_cond_t  go, done;
@@ -202,15 +220,73 @@ typedef struct {
     uint32_t        cpu_us;                     /* atomic: both threads, this picture */
 } pic_job_t;
 
-/* rows of 8 lines that come to a whole number of panel lines (720 -> 12, 1080 -> 8) */
+/* panel lines a row of 8 lines is stretched to: 720 -> 12, 1080 -> 8, 536 -> 16 (then 1072 in all: 4 stay black above
+ * and below) */
+static inline int band_lines(const ofdm_mode_t *m) { return 8 * 1080 / m->h; }
 static inline int bands_ok(const ofdm_mode_t *m) {
-    return m->h == m->rows * 8 && (8 * 1080) % m->h == 0 && (4 * 1080) % m->h == 0;
+    const int lh = band_lines(m);
+    return m->h == m->rows * 8 && lh % 2 == 0 && lh * m->rows >= 1072;
+}
+
+/* A row's cells, as many as came of it */
+static inline size_t pic_row_cells(const pic_slot_t *s, uint32_t v, int r, size_t rc) {
+    const size_t at = (size_t)r * rc;
+    if ((int)(v & 0xffffu) > r) return rc;
+    const size_t left = at < s->n_cells ? s->n_cells - at : 0u;         /* ended short of this row */
+    return left < rc ? left : rc;
+}
+
+/* Luma of a row with OSD: put together in the cache, the screen is slow. 0: there is no OSD on it */
+static inline int pic_row_over(pic_job_t *j, int r, int lh, const uint8_t *by, int stride) {
+    uint8_t oy[1920 * 16] __attribute__((aligned(64)));
+    if (lh > 16 || !j->over || !j->over(j->over_ctx, NULL, 0, r * lh, lh)) return 0;
+    const int dw = j->fill;
+    uint8_t *dy = j->y + (size_t)(r * lh) * (size_t)j->stride;
+    nv12_upscale_planes(by, stride, j->s->mode->w, 8, oy, 1920, dw, lh, NULL, NULL);
+    j->over(j->over_ctx, oy, 1920, r * lh, lh);
+    for (int i = 0; i < lh; i++) memcpy(dy + (size_t)i * (size_t)j->stride, oy + (size_t)i * 1920u, (size_t)dw);
+    return 1;
+}
+
+#define PIC_OVER 4      /* lines of the strip before, for the filter at the seam: 4 -> 6 or 8, so the chroma stays whole */
+
+/* The picture in strips with j->hw. Returns the first row that is not on the screen: the caller goes on from there */
+static inline int pic_job_strips(pic_job_t *j) {
+    const pic_hw_t *const hw = j->hw;
+    pic_slot_t *s = j->s;
+    const ofdm_mode_t *m = s->mode;
+    const size_t rc = ofdm_mode_row_cells(m);
+    const int lh = band_lines(m), n = hw->strips;
+    const uint64_t c0 = ps_clock_us(CLOCK_THREAD_CPUTIME_ID);
+    int from = 0, was_over = 1;                         /* OSD on the row before: that one is not touched again */
+    for (int k = 0; k < n; k++) {
+        const int to = m->rows * (k + 1) / n;
+        for (int r = from; r < to; r++) {
+            const uint32_t v = ps_wait(s, r);
+            if (!v) { __atomic_store_n(&j->dead, 1, __ATOMIC_RELAXED); goto out; }
+            if (j->hide) __atomic_store_n(&j->hide->hurry, (int)(v & 0xffffu) - r > 4, __ATOMIC_RELAXED);
+            const size_t nc = pic_row_cells(s, v, r, rc);
+            ofdm_decode_row_nv12_hide(m, s->cells + (size_t)r * rc, nc, r, r, hw->y, hw->uv, hw->stride, j->hide);
+            if (j->conceal)                                 /* the unit's source is plain memory: read and mended in place */
+                ofdm_conceal_row(j->conceal, s->cells + (size_t)r * rc, nc, r, hw->y + (size_t)(8 * r) * (size_t)hw->stride,
+                                 hw->uv + (size_t)(4 * r) * (size_t)hw->stride, hw->stride);
+        }
+        const int o = was_over ? 0 : PIC_OVER;
+        if (hw->run(hw->ctx, m->w, 8 * from - o, 8 * to, j->fill, lh * from - o * lh / 8, lh * to)) break;
+        for (int r = from; r < to; r++) {
+            was_over = pic_row_over(j, r, lh, hw->y + (size_t)(8 * r) * (size_t)hw->stride, hw->stride);
+            if (j->row_done) j->row_done(j->row_ctx, r);
+        }
+        from = to;
+    }
+out:
+    __atomic_fetch_add(&j->cpu_us, (uint32_t)(ps_clock_us(CLOCK_THREAD_CPUTIME_ID) - c0), __ATOMIC_RELAXED);
+    return from;
 }
 
 static inline void pic_job_rows(pic_job_t *j, int helper) {
     uint8_t by[BAND_STRIDE * 8] __attribute__((aligned(64)));
     uint8_t buv[BAND_STRIDE * 4] __attribute__((aligned(64)));
-    uint8_t oy[1920 * 16] __attribute__((aligned(64)));      /* rows with OSD are put together here: the screen is slow */
     pic_slot_t *s = j->s;
     const ofdm_mode_t *m = s->mode;
     const size_t rc = ofdm_mode_row_cells(m);
@@ -222,28 +298,32 @@ static inline void pic_job_rows(pic_job_t *j, int helper) {
         if (r >= lim || __atomic_load_n(&j->dead, __ATOMIC_RELAXED)) break;
         const uint32_t v = ps_wait(s, r);
         if (!v) { __atomic_store_n(&j->dead, 1, __ATOMIC_RELAXED); break; }
+        /* a radio block brings four or five rows: with more than that waiting, catching up goes before mending */
+        if (j->hide) __atomic_store_n(&j->hide->hurry, (int)(v & 0xffffu) - r > 4, __ATOMIC_RELAXED);
         const size_t at = (size_t)r * rc;
-        size_t nc = rc;
-        if ((int)(v & 0xffffu) <= r) {                      /* ended short of this row */
-            const size_t left = at < s->n_cells ? s->n_cells - at : 0u;
-            if (left < rc) nc = left;
-        }
+        const size_t nc = pic_row_cells(s, v, r, rc);
         if (!j->fill) {
-            ofdm_decode_row_nv12_hide(m, s->cells + at, nc, r, r, j->y, j->uv, j->stride, j->hide);
-            if (j->over) j->over(j->over_ctx, j->y + (size_t)(r * 8) * (size_t)j->stride, j->stride, r * 8, 8);
+            uint8_t *const py = j->y + (size_t)(r * 8) * (size_t)j->stride, *const puv = j->uv + (size_t)(r * 4) * (size_t)j->stride;
+            if (!j->conceal) {
+                ofdm_decode_row_nv12_hide(m, s->cells + at, nc, r, r, j->y, j->uv, j->stride, j->hide);
+            } else {                                        /* it reads what was drawn: not from the slow screen */
+                ofdm_decode_row_nv12_hide(m, s->cells + at, nc, r, 0, by, buv, BAND_STRIDE, j->hide);
+                ofdm_conceal_row(j->conceal, s->cells + at, nc, r, by, buv, BAND_STRIDE);
+                for (int i = 0; i < 8; i++) memcpy(py + (size_t)i * (size_t)j->stride, by + i * BAND_STRIDE, (size_t)m->w);
+                for (int i = 0; i < 4; i++) memcpy(puv + (size_t)i * (size_t)j->stride, buv + i * BAND_STRIDE, (size_t)m->w);
+            }
+            if (j->over) j->over(j->over_ctx, py, j->stride, r * 8, 8);
             if (j->row_done && !j->have_helper) j->row_done(j->row_ctx, r);
             continue;
         }
-        const int lh = 8 * 1080 / m->h;
+        const int lh = band_lines(m), dw = j->fill;
         ofdm_decode_row_nv12_hide(m, s->cells + at, nc, r, 0, by, buv, BAND_STRIDE, j->hide);
+        if (j->conceal) ofdm_conceal_row(j->conceal, s->cells + at, nc, r, by, buv, BAND_STRIDE);
         uint8_t *dy = j->y + (size_t)(r * lh) * (size_t)j->stride, *duv = j->uv + (size_t)(r * lh / 2) * (size_t)j->stride;
-        if (lh <= 16 && j->over && j->over(j->over_ctx, NULL, 0, r * lh, lh)) {
-            nv12_upscale_planes(by, BAND_STRIDE, m->w, 8, oy, 1920, 1920, lh, NULL, NULL);
-            j->over(j->over_ctx, oy, 1920, r * lh, lh);
-            for (int i = 0; i < lh; i++) memcpy(dy + (size_t)i * (size_t)j->stride, oy + (size_t)i * 1920u, 1920u);
-            nv12_upscale_planes(NULL, BAND_STRIDE, m->w, 8, NULL, j->stride, 1920, lh, buv, duv);
+        if (pic_row_over(j, r, lh, by, BAND_STRIDE)) {
+            nv12_upscale_planes(NULL, BAND_STRIDE, m->w, 8, NULL, j->stride, dw, lh, buv, duv);
         } else {
-            nv12_upscale(by, buv, BAND_STRIDE, m->w, 8, dy, duv, j->stride, 1920, lh);
+            nv12_upscale(by, buv, BAND_STRIDE, m->w, 8, dy, duv, j->stride, dw, lh);
         }
         if (j->row_done && !j->have_helper) j->row_done(j->row_ctx, r);
     }
@@ -294,10 +374,11 @@ static inline void pic_job_stop(pic_job_t *j) {
 
 /* 1 = the whole picture is in y/uv, 0 = it was given up. Neither thread touches the slot or the buffer afterwards. */
 static inline int pic_job_run(pic_job_t *j, pic_slot_t *s, uint8_t *y, uint8_t *uv, int stride, int fill) {
-    if (fill) nv12_upscale_prepare(s->mode->w, 1920);
+    if (fill) nv12_upscale_prepare(s->mode->w, fill);
     pthread_mutex_lock(&j->mu);
     while (j->busy) pthread_cond_wait(&j->done, &j->mu);     /* woke up late for the last one */
     if (j->hide) ofdm_hide_mode(j->hide, s->mode);
+    if (j->conceal) ofdm_conceal_begin(j->conceal, s->mode, j->marks, s->t_begin);
     j->s = s; j->y = y; j->uv = uv; j->stride = stride; j->fill = fill;
     __atomic_store_n(&j->next, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&j->dead, 0, __ATOMIC_RELAXED);
@@ -305,6 +386,7 @@ static inline int pic_job_run(pic_job_t *j, pic_slot_t *s, uint8_t *y, uint8_t *
     j->gen++;
     pthread_cond_signal(&j->go);
     pthread_mutex_unlock(&j->mu);
+    if (j->hw && fill && !j->have_helper) __atomic_store_n(&j->next, pic_job_strips(j), __ATOMIC_RELAXED);
     pic_job_rows(j, 0);
     pthread_mutex_lock(&j->mu);
     while (j->busy) pthread_cond_wait(&j->done, &j->mu);

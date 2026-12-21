@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #endif
 #include "hud.h"
+#include "rec_mode.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
@@ -17,6 +18,8 @@
 #include <sys/resource.h>
 #include <poll.h>
 #include <unistd.h>
+#include <time.h>
+#include "cells_rec.h"
 #include "tg_contract.h"
 
 #ifndef TG_FILE_OVERLAY
@@ -139,8 +142,12 @@ void hud_params(const hud_in_t *in, const ofdm_settings_t *set, hud_shown_t *sho
     settle(&shown->db, in->signal_db, 1);
     settle(&shown->evm10, in->evm_db_x10, 10);
     out->sig_db = shown->db;
-    const int bars = shown->evm10 < -165 ? 4 : shown->evm10 < -135 ? 3 : shown->evm10 < -105 ? 2 : 1;
+    int bars = shown->evm10 < -165 ? 4 : shown->evm10 < -135 ? 3 : shown->evm10 < -105 ? 2 : 1;
     out->quality = shown->evm10 < -135 ? 3 : shown->evm10 < -105 ? 2 : 1;
+    if (set->rx == 2 && set->engine == OFDM_ENGINE_E3T) {     /* v4: by how much of the picture is wrong (hud_warn.h) */
+        bars = hud_link_bars(shown->evm10);
+        out->quality = bars > 2 ? 3 : bars;
+    }
     uint32_t active_pwr = 0u;
     for (int a = 0; a < 4; a++) {
         if ((in->ants >> a) & 1u) {
@@ -169,37 +176,37 @@ static void hud_withdraw(hud_out_t *o) {
     }
 }
 
-int hud_publish(hud_out_t *o, const g3h_cache_t *c) {
-    if (!c->main_valid) {
+int hud_publish(hud_out_t *o, const hud_card_t *c) {
+    if (!c->valid) {
         const int u = unlink(o->path);
         if (u < 0 && errno != ENOENT) return -1;
         if (o->map) { munmap(o->map, o->len); o->map = NULL; return 1; }
         return u == 0 ? 1 : 0;
     }
     tg_popup_hdr *m = o->map;
-    if (m && m->x == c->main_x && m->y == c->main_y && m->w == c->main_w && m->h == c->main_h)
-        return hud_popup_write_card(m, c->main_px, c->main_w, 1);
+    if (m && m->x == c->x && m->y == c->y && m->w == c->w && m->h == c->h)
+        return hud_popup_write_card(m, c->px, c->w, 1);
     char tmp[300];
     snprintf(tmp, sizeof tmp, "%s.new", o->path);
-    const size_t len = sizeof(tg_popup_hdr) + (size_t)c->main_w * (size_t)c->main_h * 4u;
+    const size_t len = sizeof(tg_popup_hdr) + (size_t)c->w * (size_t)c->h * 4u;
     const int fd = open(tmp, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
     if (fd < 0) {
-        if (o->map && !c->last_main.cvbs_ok) hud_withdraw(o);
+        if (o->map && !c->quiet) hud_withdraw(o);
         return -1;
     }
     m = posix_fallocate(fd, 0, (off_t)len) == 0 ? mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;
     close(fd);
     if (m == MAP_FAILED) {
         unlink(tmp);
-        if (o->map && !c->last_main.cvbs_ok) hud_withdraw(o);
+        if (o->map && !c->quiet) hud_withdraw(o);
         return -1;
     }
-    *m = (tg_popup_hdr){ .magic = TG_POPUP_MAGIC, .x = c->main_x, .y = c->main_y, .w = c->main_w, .h = c->main_h };
-    hud_popup_write_card(m, c->main_px, c->main_w, 1);
+    *m = (tg_popup_hdr){ .magic = TG_POPUP_MAGIC, .x = c->x, .y = c->y, .w = c->w, .h = c->h };
+    hud_popup_write_card(m, c->px, c->w, 1);
     if (rename(tmp, o->path) < 0) {
         munmap(m, len);
         unlink(tmp);
-        if (o->map && !c->last_main.cvbs_ok) hud_withdraw(o);
+        if (o->map && !c->quiet) hud_withdraw(o);
         return -1;
     }
     if (o->map) munmap(o->map, o->len);
@@ -220,9 +227,47 @@ static struct {
 static int wait_quit(void) { return poll(&(struct pollfd){ R.quit, POLLIN, 0 }, 1, 200) > 0; }
 static g3h_cache_t g_cache;
 
+static int g_ui_adv;
+int hud_ui_advanced(void) { return __atomic_load_n(&g_ui_adv, __ATOMIC_RELAXED); }
+void hud_ui_read(const char *config) { __atomic_store_n(&g_ui_adv, conf_is(config, "ui_mode", "Advanced"), __ATOMIC_RELAXED); }
+
+static uint64_t mono_us(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u;
+}
+static struct { pthread_mutex_t mu; char text[48]; uint64_t at; } g_toast = { .mu = PTHREAD_MUTEX_INITIALIZER };
+void hud_toast(const char *text) {
+    const uint64_t now = mono_us();
+    pthread_mutex_lock(&g_toast.mu);
+    snprintf(g_toast.text, sizeof g_toast.text, "%s", text ? text : "");
+    g_toast.at = g_toast.text[0] ? (now ? now : 1) : 0;
+    pthread_mutex_unlock(&g_toast.mu);
+}
+static void toast_now(char *out, size_t n) {
+    const uint64_t now = mono_us();
+    pthread_mutex_lock(&g_toast.mu);
+    snprintf(out, n, "%s", hud_toast_on(g_toast.at, now) ? g_toast.text : "");
+    pthread_mutex_unlock(&g_toast.mu);
+}
+
 static void run_path(char *out, size_t n, const char *name) {
     const char *root = getenv("TG_RUN_ROOT");
     snprintf(out, n, "%s/%s", root && *root ? root : TG_PATH_RUN, name);
+}
+
+/* The goggles' recorder: its REC_* word, as record.c tells it; -1: not known. *ll: the lossless one is wished for */
+static int recorder_word(int *ll) {
+    const char *dir = getenv("TG_RUN_DIR");
+    char path[300];
+    snprintf(path, sizeof path, "%s/" CELLS_WISH, dir && *dir ? dir : "/tmp");
+    *ll = access(path, F_OK) == 0;
+    snprintf(path, sizeof path, "%s/" RECORDER_FILE, dir && *dir ? dir : "/tmp");
+    FILE *f = fopen(path, "re");
+    if (!f) return -1;
+    const int c = fgetc(f);
+    fclose(f);
+    return c == EOF ? -1 : c - '0';
 }
 
 static void *run(void *arg) {
@@ -241,11 +286,19 @@ static void *run(void *arg) {
     ofdm_settings_t set;
     hud_shown_t shown = { 0 };
     hud_battery_t batt = HUD_BATTERY_NONE;
+    warn_t warn = { 0 };
+    unsigned warned = 0;
+    long card_mb = -2;
     for (unsigned tick = 0;; tick++) {
         if (tick % 5 == 0) {
             ofdm_settings_read(R.config, &set);
+            hud_ui_read(R.config);
             if (R.on_settings) R.on_settings(&set);
         }
+        int ll = 0;
+        const int word = recorder_word(&ll);
+        const unsigned kind = word < 0 ? 0u : rec_kind(word, ll);
+        if ((set.warnings == WARNINGS_ALL || kind) && tick % 25 == 0) card_mb = warn_card("/proc/mounts");
         if (tick % 10 == 0) hud_battery_look(&batt, TG_PATH_BLACKBOX_LOG);
         hud_in_t in;
         g3h_params_t p;
@@ -254,13 +307,26 @@ static void *run(void *arg) {
         in.batt_charging = batt.charging;
         hud_params(&in, &set, &shown, &p);
         g3h_update_cache(&g_cache, &p);
-        const int published = hud_publish(&out, &g_cache) >= 0;
+        /* with DJI's recorder in the setting it is the one that counts: lossless alone is not the recording asked for */
+        const int dji_wanted = set.recording == OFDM_REC_DJI || set.recording == OFDM_REC_BOTH, dji = word < 0 || word == REC_WAITS ? -1 : word == REC_RUNS;     /* (waits: for the panel, not stopped) */
+        const int rec = set.warnings != WARNINGS_ALL || word < 0 || set.recording == OFDM_REC_OFF ? -1 : dji_wanted && warn_rec(word) >= 0 ? dji : warn_rec(word);
+        const warn_in_t wi = { .level = set.warnings, .locked = in.locked, .evm10 = in.evm_db_x10, .armed = in.armed, .rec_switch = in.rec_switch,
+                               .rec = rec, .card_mb = card_mb, .batt_pct = in.batt_pct, .batt_charging = in.batt_charging,
+                               .lost = in.lost, .dji = dji, .dji_wanted = dji_wanted };
+        const unsigned w = warn_step(&warn, &wi);
+        if (w != warned) fprintf(stderr, "hud: warnings 0x%02x (evm %.1f, armed %d, switch %d, recorder %d, card %ld MB, battery %d)\n", w,
+                                 wi.evm10 * 0.1, wi.armed, wi.rec_switch, wi.rec, wi.card_mb, wi.batt_pct);
+        warned = w;
+        char toast[48], rec_s[48];
+        toast_now(toast, sizeof toast);
+        rec_label(rec_s, sizeof rec_s, kind, card_mb);
+        const hud_card_t card = warn_card_draw_all(&g_cache, w, toast, rec_s);
+        const int published = hud_publish(&out, &card) >= 0;
         __atomic_store_n(&g_battery, published && g_cache.main_valid && batt.pct >= 0, __ATOMIC_RELAXED);
         if (wait_quit()) break;
     }
     __atomic_store_n(&g_battery, 0, __ATOMIC_RELAXED);
-    g_cache.main_valid = 0;
-    hud_publish(&out, &g_cache);
+    hud_publish(&out, &(hud_card_t){ 0 });
     return NULL;
 }
 

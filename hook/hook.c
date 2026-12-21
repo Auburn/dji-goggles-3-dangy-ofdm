@@ -15,7 +15,9 @@
 #include <stddef.h>
 #include "../gen/tg_open_ofdm_contract.h"
 
-#define IQP_NO_PAIR     /* the pair format (ofdm_pair.h) is not sent from here: not a byte of the image for it */
+#ifndef HOOK_PAIR
+#define IQP_NO_PAIR
+#endif
 #include "../view/iq_pack.h"
 #include "../view/antenna.h"
 #include "cp_offload.h"
@@ -32,6 +34,10 @@
 #define AP_MRC4_AVG 3u
 #endif
 #include "ap_mrc4.h"
+#define CP_OFDM27_HOT __attribute__((aligned(8)))
+#ifdef HOOK_PAIR
+#include "ap_pair.h"
+#endif
 #include "cp_ofdm27.h"
 #if TG_TUNE_LAYOUT == 2
 #include "n3_scan_slot.h"
@@ -620,6 +626,15 @@ COLD static uint32_t tune_5g_sync(uint32_t nf, uint32_t *out_ms)
 #define DWT_CYCCNT    0xe0001004u
 #define DWT_LAR       0xe0001fb0u
 
+#ifdef HOOK_PAIR                /* hook_pair.c: with four antennas two sums as they are in the ring instead of one at 27 MS/s */
+static ap_pair_t g_mrc4;
+#define QUAD_RESET     ap_pair_reset
+#define QUAD_UPDATE    ap_pair_update
+#define QUAD_STEP(ph, n)   0u      /* samples the ring is ahead of the frame's n */
+#define QUAD_PH(ph, n)     0u
+#define QUAD_FIT(rec)      ((rec) & ~1u)
+#define QUAD_AP            10u     /* the AP's part of 25: it sends more to USB than with one sum */
+#else
 static ap_mrc4_t g_mrc4;
 #if PK_N3
 /* the weights of the frame's head, which this core combines: half way from the last frame's to g_mrc4's, the CP's for the
@@ -1408,6 +1423,10 @@ COLD static void pk_args(uint32_t *ant_mask, uint32_t *n, uint32_t flags, uint32
         if (*n > max_n) *n = max_n;
         *n &= ~1u;
         if (*n < 2u) *n = 2u;
+#ifdef HOOK_PAIR
+        /* asked for in samples at 12 bits, sent at 20: as many as the same transfer holds, less the weights */
+        if (want_mrc4) { *fmt = IQP_FMT_PAIR55; *n = *n > 128u ? (*n * 3u / 5u - 16u) & ~63u : 64u; }
+#endif
     } else {
         *fmt = (n3_mrc || (flags & IQP_F_OFDM30)) ? IQP_FMT_IQ44_30M :
                (flags & IQP_F_OFDM20) ? IQP_FMT_IQ44_20M :
@@ -1422,6 +1441,9 @@ COLD static void pk_args(uint32_t *ant_mask, uint32_t *n, uint32_t flags, uint32
     }
     *stride = (*fmt == IQP_FMT_IQ44_20M) ? 3u : (*fmt == IQP_FMT_IQ44_30M || *fmt == IQP_FMT_IQ44_27M || *fmt == IQP_FMT_IQ88_27M || *fmt == IQP_FMT_IQ66_27M) ? 2u : ((flags >> 12) & 15u);
     if (*stride != 1u && *stride != 3u && *stride != 4u) *stride = 2u;
+#ifdef HOOK_PAIR
+    if (*fmt == IQP_FMT_PAIR55) *stride = 2u;
+#endif
 }
 
 COLD static uint32_t pk_ring_len(uint32_t flags, uint32_t hw27)
@@ -1808,7 +1830,7 @@ COLD static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_m
         if (mrc4) {
             uint32_t x[ANTENNAS];
             pk_antenna_read_meters(x);
-            ap_mrc4_reset(&g_mrc4);
+            QUAD_RESET(&g_mrc4);
             g_mrc_ph = 0u;
 #if PK_N3
             g_mrc4.fast = 1u;                                  /* new weights every frame, of half the records */
@@ -1829,6 +1851,9 @@ COLD static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_m
     } else if (flags & IQP_F_HOLD) {
         search_hold(0u);        /* a tune between two chunks released it */
     }
+#ifndef HOOK_PAIR
+    g_mrc4.fast = (flags & IQP_F_MRC_FAST) ? 1u : 0u;
+#endif
     g_pk_armed = 1u;
 #if TG_GAIN_LAYOUT == 2
     n3_gain_look(resumed);
@@ -1863,6 +1888,7 @@ COLD static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_m
 #if !PK_N3
     uint32_t mrc_upd_cnt = 0u;
     uint32_t mrc_tile[304] __attribute__((aligned(32)));
+#ifndef HOOK_PAIR
     uint32_t mrc_out_tile[100] __attribute__((aligned(32)));
 #endif
     int ok = 1;
@@ -1925,7 +1951,7 @@ COLD static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_m
                 if (d < need_d) {
                     if (m27) {
                         const uint32_t rec = d / 8u;
-                        take = (rec > 5u) ? (((rec - 5u) * 225u) / 256u) & ~1u : 0u;
+                        take = QUAD_FIT(rec);
                     } else {
                         take = r27 ? ((d / 8u > 4u) ? ((d / 8u - 4u) * 225u) / 256u : 0u) : (d / (4u * stride));
                     }
@@ -2098,12 +2124,27 @@ COLD static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_m
             uint32_t n_ap = (take >= 256u) ? MRC_AP_SHARE(take) : 0u;
             if (n_ap >= take) n_ap = 0u;
             const uint32_t n_cp   = take - n_ap;
-            const uint32_t adv_ap = n_ap + (g_mrc_ph + 31u * n_ap) / 225u;
-            const uint32_t ph_cp  = (g_mrc_ph + 31u * n_ap) % 225u;
+            const uint32_t adv_ap = n_ap + QUAD_STEP(g_mrc_ph, n_ap);
+            const uint32_t ph_cp  = QUAD_PH(g_mrc_ph, n_ap);
             const uint32_t rd_cp  = (rd + adv_ap * 8u) % PK_RING_LEN;
+#ifdef HOOK_PAIR
+            uint8_t *const out = buf + sizeof(*fh) + sizeof(struct iqp_pair_prelude);
+            const uint32_t cp_dst = (uint32_t)(uintptr_t)(out + (n_ap >> 1) * 5u);     /* (on a cache line, as below) */
+            (void)ph_cp;
+            ap_pair_prelude(&g_mrc4, (struct iqp_pair_prelude *)(void *)(buf + sizeof(*fh)));
+#else
             const uint32_t cp_dst = (uint32_t)(uintptr_t)(buf + sizeof(*fh) + (n_ap >> 1) * 3u);
+#endif
 
             cp_ctrl_t *const cp = (cp_ctrl_t *)(uintptr_t)CP_CTRL_ADDR;
+#ifdef HOOK_PAIR
+            cp->mrc_ph   = g_mrc4.first;
+            for (uint32_t i = 0u; i < 5u; i++) cp->mrc_w[i] = (&g_mrc4.cr_a)[i];
+            const uint32_t seq = cp_start_job(CP_OP_PAIR55, 0u, PK_RING_BASE, PK_RING_LEN, rd_cp, cp_dst, n_cp, 0u, 1u);
+            if (!seq) { ok = 0; break; }
+            if (n_ap) ap_pair_pack(&g_mrc4.cr_a, g_mrc4.first, (const uint32_t *)(uintptr_t)PK_RING_BASE, PK_RING_LEN, rd, n_ap, out, mrc_tile);
+            uint32_t peak = g_mrc4.rf_peak;
+#else
             cp->mrc_ph   = ph_cp;
             cp->mrc_w[0] = g_mrc4.wr01;
             cp->mrc_w[1] = g_mrc4.wr23;
@@ -2117,7 +2158,7 @@ COLD static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_m
             if (cached) pk_dcache_all(SCB_DCISW);
 
             uint32_t peak = n_ap
-                          ? cp_ofdm27_mrc4_iq66_tiled(&g_mrc4.wr01, (const uint32_t *)(uintptr_t)PK_RING_BASE,
+                          ? cp_ofdm27_mrc4_iq66_tiled(w_ap, (const uint32_t *)(uintptr_t)PK_RING_BASE,
                                                      PK_RING_LEN, rd, g_mrc_ph, n_ap, shift + 4u,
                                                      buf + sizeof(*fh), mrc_tile, mrc_out_tile)
                           : g_mrc4.rf_peak;
@@ -2141,10 +2182,12 @@ COLD static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_m
 #endif
             if (!cp_wait_job(seq) || sent < 0) { ok = 0; break; }
             cp_cycles += cp->last_cycles;
+#ifndef HOOK_PAIR
             if (n_ap == 0u) peak = cp->out_peak;
+#endif
 
             rd       = (rd + mrc_adv * 8u) % PK_RING_LEN;
-            g_mrc_ph = (g_mrc_ph + 31u * take) % 225u;
+            g_mrc_ph = QUAD_PH(g_mrc_ph, take);
             if (take < 1024u) peak = g_pk_peak;
             else              g_pk_peak = peak;
 

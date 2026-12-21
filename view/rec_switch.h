@@ -45,4 +45,16 @@ static inline int rec_switch_step(rec_switch_t *s, int read, int need) {
     return 1;
 }
 
+/* Betaflight's OSD element "Disarmed": is the craft on the ground? Only a 1 says so */
+static inline int osd_disarmed(const ofdm_osd_t *o) {
+    static const char T[] = "DISARMED";
+    for (int r = 0; r < o->rows && r < OFDM_OSD_ROWS; r++)
+        for (int c = 0; c + 8 <= o->cols && c + 8 <= OFDM_OSD_COLS; c++) {
+            int k = 0;
+            while (k < 8 && o->cell[r][c + k] == (uint16_t)T[k]) k++;
+            if (k == 8) return 1;
+        }
+    return 0;
+}
+
 #endif

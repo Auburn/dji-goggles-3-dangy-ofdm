@@ -22,6 +22,11 @@ int main(void)
     put(&o, 0, 0, "&0"); assert(rec_switch_read(&o) == -1);             /* twice */
     memset(o.cell, 0, sizeof o.cell); put(&o, 19, 52, "&"); assert(rec_switch_read(&o) == -1);
 
+    memset(o.cell, 0, sizeof o.cell); assert(!osd_disarmed(&o));
+    put(&o, 0, 12, "ARMED"); assert(!osd_disarmed(&o));
+    put(&o, 0, 10, "DISARMED ANGL"); assert(osd_disarmed(&o));
+    put(&o, 0, 10, "DISARMEN"); put(&o, 19, 45, "DISARMED"); assert(osd_disarmed(&o));      /* the last corner */
+
     rec_switch_t s = { -1, -1, 0 };
     assert(!rec_switch_step(&s, 1, 3) && !rec_switch_step(&s, 1, 3) && rec_switch_step(&s, 1, 3) && s.is == 1);
     for (int i = 0; i < 9; i++) assert(!rec_switch_step(&s, -1, 3));    /* link lost: stays */

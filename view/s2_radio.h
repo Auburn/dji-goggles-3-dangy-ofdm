@@ -10,7 +10,9 @@
 
 #include <stddef.h>
 #include <stdint.h>
-#include "../hook/s2/s2_usb_proto.h"
+/* The 4-antenna firmware's headers: its telemetry is the 2-antenna one's (80 bytes) with more behind it */
+#include "../ant4/hook/s2/s2_usb_proto.h"
+#include "../ant4/hook/s2/s2_cp_mrc.h"
 
 #define S2_DEMOD_CHUNK_SYMS 32u
 #define S2_DEMOD_CHUNK_SZ   (S2_DEMOD_CHUNK_SYMS * sizeof(struct s2_ofdm_sym_pkt)) /* 15,360 B */
@@ -27,6 +29,24 @@ typedef struct {
     uint32_t usb_speed;    /* 4 = SuperSpeed, 0 = HighSpeed */
     int      failed;
 } s2_radio_stats_t;
+
+#define S2_GAIN_HOLD_OFF (-128)
+
+typedef struct {
+    int track;         /* -1 = Auto (13 for 2-ant, 15 for 4-ant, 10 for 1-ant), or 0..15 */
+    int slip;          /* S2_DEMOD_SLIP (default 1) */
+    int level;         /* S2_DEMOD_LEVEL (default 1) */
+    int catchup;       /* S2_DEMOD_CATCHUP (default 1) */
+    int keep_shift;    /* S2_DEMOD_KEEP_SHIFT (default 1) */
+    int skip_ahead;    /* S2_DEMOD_SKIP_AHEAD (default 1) */
+    int agc_peaks;     /* S2_DEMOD_AGC_PEAKS (default 1) */
+    int gain_hold_db;  /* S2_GAIN_HOLD_OFF or -15..45 */
+    int iqmc_mode;     /* 2 = neutral/valid=0 (default), 1 = AUTO_IQMC, 0 = leave L1C untouched */
+} s2_stream_opts_t;
+
+/* Configure standalone Phase C demod/tune feature switches (defaults applied if never called). */
+void s2_radio_get_opts(s2_stream_opts_t *out);
+void s2_radio_set_opts(const s2_stream_opts_t *opts);
 
 /* Non-intrusive sysfs probe: returns 1 if standalone ap_ofdm (1209:5332) is currently enumerated. */
 int s2_radio_present(void);
@@ -49,23 +69,36 @@ int s2_radio_gain(int gain_db, int two_ant);
  * Pointer stays valid until s2_radio_done(). */
 const struct s2_ofdm_sym_pkt *s2_radio_next(int timeout_ms, size_t *out_count);
 void s2_radio_done(void);
+/* When the chunk that s2_radio_next() gave came in over USB, us; before s2_radio_done() */
+uint64_t s2_radio_came(void);
 
-/* Read current host + AP telemetry snapshot. */
+/* Read current host + AP telemetry snapshot (128 B including 4-ant RMS/peak/gain/clip/CP stats). */
 void s2_radio_stats(s2_radio_stats_t *out);
 int  s2_radio_telem(struct s2_ofdm_telem *out);
+
+/* Read seqlock-stamped 4-antenna unweighted comb-pilot CSI snapshot from CP DTCM (0x70201000). */
+int  s2_radio_csi_snap(struct s2_csi_snap *out);
 
 /* Stop streaming cleanly (mid-stream stop + URB reap + final AP stats query). */
 void s2_radio_stop(void);
 
 /* Stop streaming, restore stock NCO/resampler/filter, exit AMT mode, halt DSP, and close USB. */
 void s2_radio_close(void);
+/* Close without a word to a radio that no longer answers (each call would wait for seconds); it has to be reset next. */
+void s2_radio_drop(void);
+/* Once *stop is set, no call waits longer than S2_STOP_MS for an answer: whoever stops us kills us 3 s later, and the stock
+ * firmware has to be on its way back by then. */
+void s2_radio_set_stop(const volatile int *stop);
+/* 1: tune as earlynerd's view of 1d34efe does with his L1C firmware (ant4u/): RC code per RFIC, factory gain trims, analog
+ * DC offset. Only for that firmware; ours does not know the commands. Default 0. */
+void s2_radio_set_upstream_cal(int on);
 
 typedef struct {
     const char *iq_path;
     const char *out_path;     /* file path or "-" for stdout */
     const char *boot_path;
     const char *rpc_path;
-    int         ants;         /* 1 or 2 */
+    int         ants;         /* 1, 2, or 4 (4 = 4x8-bit packed IQ) */
     double      offset_hz;    /* coarse capture LO offset (default -487000.0) */
     uint32_t    max_syms;     /* 0 = auto from dur_sec or full file */
     uint32_t    loop_syms;    /* exact symbol count per loop wrap (0 = full file) */
@@ -81,5 +114,15 @@ typedef struct {
 /* Zero-VTX silicon replay: feeds a saved 2-ant 27 MS/s IQ capture through real Sparrow2 AP + CEVA-XC DSP
  * via S2_USB_OP_DEMOD_BATCH and writes 480 B/sym `struct s2_ofdm_sym_pkt` packets to cfg->out_path ("-" = stdout). */
 int s2_radio_demod_batch(const s2_demod_batch_cfg_t *cfg);
+
+/* Direct CEVA-XC DSP memory + RPC access (while s2_radio_open() is active and not streaming). */
+int s2_radio_dsp_write(uint32_t dmem_off, const void *buf, uint32_t len);
+int s2_radio_dsp_read(uint32_t dmem_off, void *buf, uint32_t len);
+int s2_radio_dsp_call(uint32_t op, uint32_t in_dmem, uint32_t out_dmem, uint32_t scratch_dmem,
+                      uint32_t *exec_cyc);
+
+/* Capture a single snapshot of 16-bit I/Q samples (pairs of int16) on antenna `ant` (0..3) while stopped.
+ * Returns number of int16 I/Q pairs captured, or -1 on error. */
+int s2_radio_iq_capture(uint32_t ant, int16_t *out_iq, size_t max_pairs);
 
 #endif /* OFDM_S2_RADIO_H */

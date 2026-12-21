@@ -46,11 +46,11 @@
 #define IQP_FMT_IQ44_27M 7u   /* OpenOFDM wideband: bw=5 CP-resampled (30.72 -> 27.00 MS/s) 4+4-bit I/Q */
 #define IQP_FMT_IQ88_27M 8u   /* OpenOFDM wideband: bw=5 CP-resampled (30.72 -> 27.00 MS/s) 8+8-bit I/Q */
 #define IQP_FMT_IQ66_27M 9u   /* OpenOFDM wideband: 27.00 MS/s (native RXDFE or CP-resampled) 6+6-bit packed I/Q */
-#define IQP_FMT_IQ8_MRC4 10u  /* four antennas combined on CP: 16-byte prelude (4 x uint32 ant_p), then [I Q] int8 a sample: the goggles filter it and take the phase */
+#define IQP_FMT_IQ8_MRC4 11u  /* four antennas combined on CP: 16-byte prelude (4 x uint32 ant_p), then [I Q] int8 a sample: the goggles filter it and take the phase */
 #define IQP_IQ8_MRC4_PRELUDE 16u
 #define IQP_IQ8_MRC4_UP(w)   ((w) >> 24)          /* in the prelude's first word: the samples are this many bits finer, 0 .. 3 */
 #define IQP_IQ8_MRC4_POWER(w) ((w) & 0xffffffu)   /* in each of its words; the top bytes of the second and third: headband.h */
-#define IQP_FMT_PAIR55   11u  /* upstream's two sums of the four antennas (ofdm_pair.h): not sent by the N3 hook */
+#define IQP_FMT_PAIR55   10u  /* OpenOFDM wideband: two sums of the four antennas, 30.72 MS/s, 5+5 bits each: ofdm_pair.h */
 #define IQP_FMT_MASK     0x0fu
 #define IQP_FMT_ANT(f)   (((f) >> 4) & 3u)   /* in a frame header's fmt: which antenna, with ant mask 0x0f */
 #define IQP_FMT_PAUSE    0x80u   /* in a frame header's fmt: `lost` holds a receiver pause */

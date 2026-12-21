@@ -14,7 +14,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-enum { LATER_STATUS, LATER_LOG, LATER_READ, LATER_N };
+enum { LATER_STATUS, LATER_LOG, LATER_LOG2 /* after LATER_LOG */, LATER_READ, LATER_RATES, LATER_N };
 
 static struct {
     sem_t sem;
