@@ -26,6 +26,11 @@ OC_TUNE int OC_AGE = 2;
 OC_TUNE int OC_SPARE_ROW = 6;       /* blocks a row may look at closely (2 each) or replace (1 each), and what is left over is kept */
 OC_TUNE int OC_SPARE_MAX = 1150;    /* up to this, from the start of the picture: so a picture costs a Cortex-A55 1 ms at most */
 OC_TUNE int OC_COLOURS = 6;         /* so many of a row's units are looked at even without any to spare */
+/* With whole_rows ("Hide rows"): a row with at least 1/OC_ROW_SHARE of its cells in doubt (or cut short) is shown whole as in the picture before, at most
+ * OC_ROW_AGE pictures in a row: the doubt marks cover only some of the blocks a bad symbol spoils (lossless flight recording
+ * of 21.12.: of the broken blocks of pictures with doubts 26 % were marked, 24 % more lay in a marked row). 0: off. */
+OC_TUNE int OC_ROW_SHARE = 8;
+OC_TUNE int OC_ROW_AGE = 6;            /* (2: 0,89 % broken, 2,0 % still while it moves; 6: 0,78 %, 1,9 %) */
 #define OC_EDGES      ((2u * (OFDM_MAX_W / 16) + 1u) * 16u)         /* bytes of a row's edges (edge_t) */
 #define OC_STRIDE     ((OFDM_MAX_W + 63) & ~63)    /* picstream.h's BAND_STRIDE: with a constant the goggles' A55 has no addresses to work out */
 #define OC_GAP_US     45000u        /* longer since the picture before began: it is too old */
@@ -374,6 +379,17 @@ static unsigned hide_colour(row_t *w, uint8_t *uv) {
     return hidden;
 }
 
+/* at least 1/share of the row's cells in doubt: their sign marks, or with grades a sign bit of the most doubt */
+static int row_doubted(const uint8_t *cells, size_t n, int kind, int share) {
+    size_t k = 0;
+    if (kind == OFDM_CONCEAL_GRADED) {
+        for (size_t i = 0; i < n; i++) k += (cells[i] & 0x30u) == 0x30u || (cells[i] & 0xc0u) == 0xc0u;
+    } else {
+        for (size_t i = 0; i < n; i++) k += (cells[i] >> 4) & 1u;     /* OFDM_DOUBT_SIGN */
+    }
+    return k * (size_t)share >= n;
+}
+
 /* a row's luma, unit by unit */
 static inline __attribute__((always_inline)) void keep(uint8_t *to, const uint8_t *y, int stride, size_t units) {
     for (size_t u = 0; u < units; u++, y += 16, to += 128)
@@ -395,6 +411,20 @@ void ofdm_conceal_row(ofdm_conceal_t *c, const uint8_t *cells, size_t n_cells, i
     w.edge = (edge_t *)(void *)(c->edges + ((size_t)(c->pic & 1u) * OFDM_MAX_ROWS + (size_t)row) * OC_EDGES);
     w.edge_was = (const edge_t *)(const void *)(c->edges + ((size_t)(~c->pic & 1u) * OFDM_MAX_ROWS + (size_t)row) * OC_EDGES);
     w.level = got < units ? 7 : row_level(cells, got * uc, c->kind);
+    uint8_t *const uv_was = c->was_uv + 4u * OFDM_MAX_W * (size_t)row;
+    const int whole = c->whole_rows && OC_ROW_SHARE > 0 && w.level && w.old && c->row_age[row] < OC_ROW_AGE &&
+                      (got < units || row_doubted(cells, got * uc, c->kind, OC_ROW_SHARE));
+    if (whole) {                                            /* the row as it was shown: its edges are kept as they are then */
+        for (size_t u = 0; u < units; u++)
+            for (int k = 0; k < 8; k++) memcpy(y + k * stride + 16 * u, w.was + 128 * u + 16 * k, 16);
+        for (int k = 0; k < 4; k++) memcpy(uv + k * stride, uv_was + k * OFDM_MAX_W, (size_t)m->w);
+        for (size_t i = 0; i < 2 * units; i++) aged[i] = (uint8_t)(w.age[i] < 254 ? w.age[i] + 1 : 254);
+        c->row_age[row]++;
+        __atomic_fetch_add(&c->rows, 1u, __ATOMIC_RELAXED);
+        w.level = 0;
+    } else {
+        c->row_age[row] = 0;
+    }
     if (!w.level) {                                         /* nothing to hide: only its edges are kept */
         (void)hide_luma(&w, y);
     } else {
@@ -411,19 +441,23 @@ void ofdm_conceal_row(ofdm_conceal_t *c, const uint8_t *cells, size_t n_cells, i
     if (stride == OC_STRIDE) keep(w.was, y, OC_STRIDE, units); else keep(w.was, y, stride, units);
     memcpy(low, y + 7 * stride, (size_t)m->w);
     memcpy(low + OFDM_MAX_W, uv + 3 * stride, (size_t)m->w);
+    if (!whole) for (int k = 0; k < 4; k++) memcpy(uv_was + k * OFDM_MAX_W, uv + k * stride, (size_t)m->w);
     __atomic_store_n(&c->drawn[row], c->pic, __ATOMIC_RELEASE);
 }
 
 int ofdm_conceal_init(ofdm_conceal_t *c) {
     const size_t units = (size_t)OFDM_MAX_ROWS * (OFDM_MAX_W / 16);
     memset(c, 0, sizeof *c);
-    c->mem = (uint8_t *)calloc(1, OFDM_MAX_ROWS * sizeof(uint32_t) + units * 130u + 3u * OFDM_MAX_W * OFDM_MAX_ROWS + 2u * OFDM_MAX_ROWS * OC_EDGES + 64u);
+    c->mem = (uint8_t *)calloc(1, OFDM_MAX_ROWS * sizeof(uint32_t) + units * 130u + 3u * OFDM_MAX_W * OFDM_MAX_ROWS + 2u * OFDM_MAX_ROWS * OC_EDGES
+                                  + 4u * OFDM_MAX_W * OFDM_MAX_ROWS + OFDM_MAX_ROWS + 64u);
     if (!c->mem) return -1;
     c->was = c->mem + (64u - ((uintptr_t)c->mem & 63u)) % 64u;
     c->drawn = (uint32_t *)(void *)(c->was + units * 128u);
     c->low = (uint8_t *)(c->drawn + OFDM_MAX_ROWS);
     c->age = c->low + 3u * OFDM_MAX_W * OFDM_MAX_ROWS;
     c->edges = c->age + 2u * units;
+    c->was_uv = c->edges + 2u * OFDM_MAX_ROWS * OC_EDGES;
+    c->row_age = c->was_uv + 4u * OFDM_MAX_W * OFDM_MAX_ROWS;
     c->pic = 1;
     return 0;
 }

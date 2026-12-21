@@ -6,7 +6,9 @@
  * encoder does and came a little uncertain; its edges do not fit the blocks above, left and right of it, by more than this
  * place of the picture is used to; and what replaces it fits clearly better. That is the same place of the picture before,
  * if it fits, or else a smooth area between the neighbours. Colour is only ever taken from the neighbours.
- * A block is never shown from the picture before more than twice in a row, and never once pictures were missed. */
+ * A block is never shown from the picture before more than twice in a row, and never once pictures were missed.
+ * With whole_rows ("Hide rows") a row with many cells in doubt, or cut short, is shown whole as in the picture before, at
+ * most 6 times in a row. */
 #ifndef OFDM_CONCEAL_H
 #define OFDM_CONCEAL_H
 
@@ -34,6 +36,10 @@ typedef struct {
     int       kind;
     int       spare;            /* atomic: blocks that may still be looked at: bounds the time for a picture */
     uint32_t  hidden, coloured; /* atomic: blocks replaced since the start: luma; colour */
+    uint8_t  *was_uv;           /* of each row: its 4 lines of colour as shown */
+    uint8_t  *row_age;          /* of each row: pictures in a row it was shown whole from the one before */
+    uint32_t  rows;             /* atomic: rows shown whole from the picture before since the start */
+    int       whole_rows;       /* 1: rows with many doubts whole from the picture before; set before ofdm_conceal_begin */
 } ofdm_conceal_t;
 
 int  ofdm_conceal_init(ofdm_conceal_t *c);                      /* < 0: no memory */

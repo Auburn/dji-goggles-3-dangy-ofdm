@@ -5,7 +5,7 @@
  * the stream anew, the same way as after a change of antennas: a new acquisition with a new gain, without kept shift,
  * weights or corrections. Then it waits DW_QUIET_US. A slice counts as stuck only with DW_MIN_ERR symbols measured, a mean
  * band power above DW_PWR (-3 dB), fewer than 85 % symbols the radio calls bad (with no signal at all it calls 89 % bad) and
- * more than 90 % of the measured symbols worse than -13 dB. A weak but true signal stays below -3 dB, so it never counts.
+ * more than 90 % of the measured symbols worse than -6.5 dB (stuck ones lie near -4 dB). A weak but true signal stays below -3 dB, so it never counts.
  * The radio restarts its demodulator two to six times in 2 s while stuck, and each restart leaves a slice with too few
  * measured symbols or too many bad ones. Such a slice says neither yes nor no and is left out; a healthy slice counts no.
  * It starts the stream anew when DW_SLICES of the last DW_OF slices that said something were stuck. */
@@ -18,7 +18,7 @@
 #define DW_OF       7
 #define DW_QUIET_US 2500000u    /* after a start, also the first one */
 #define DW_PWR      0.5         /* -3 dB, the log's pwr */
-#define DW_ERR      0.2239      /* -13 dB */
+#define DW_ERR      0.2239      /* -6.5 dB: err is by power (rxlog.h rl_db), so this is not BAD_SYM's -13 dB */
 #define DW_MIN_ERR  50u
 
 typedef struct {

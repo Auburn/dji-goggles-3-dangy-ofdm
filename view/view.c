@@ -953,6 +953,7 @@ static void *pic_worker_fn(void *arg) {
             if (!job.hide) hide.units = 0;                  /* turned on again: nothing remembered from before */
             job.conceal = can_conceal && __atomic_load_n(&g_conceal, __ATOMIC_RELAXED) ? &conceal : NULL;
             job.marks = conceal_marks();
+            conceal.whole_rows = __atomic_load_n(&g_conceal, __ATOMIC_RELAXED) == 2;
             hw_ctx.b = cur;
             job.hw = hw.strips && c2d_ok() && cur && cur != &hid && !early.direct && bands && fill ? &hw : NULL;
             /* the panel reads the last strip from its top, and the unit needs its time: more than a strip's is not allowed for */
@@ -2579,7 +2580,7 @@ static int run_live_dsp(int freq_mhz, int band_sel, int use_nco, int gain_db, in
 
                 const uint64_t now = now_us();
                 if (wd_on && dw_tick(&wd, now)) {
-                    fprintf(stderr, "open_ofdm: watchdog reacquire: strong band (%.1f dB) but %.0f %% of the symbols worse than -13 dB "
+                    fprintf(stderr, "open_ofdm: watchdog reacquire: strong band (%.1f dB) but %.0f %% of the symbols worse than -6.5 dB "
                             "for %.2f s, starting the stream anew\n", wd.last_pwr_db, wd.last_bad, DW_SLICES * DW_SLICE_US * 1e-6);
                     div_restart = 1;
                     break;

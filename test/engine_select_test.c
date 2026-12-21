@@ -84,8 +84,9 @@ int main(void) {
     }
     s = with("broken=Show\nhide=1\nconceal=1\n"); CHECK(!s.hide && !s.conceal);
     s = with("broken=Soften\n");          CHECK(s.hide && !s.conceal);
-    s = with("broken=Hide\n");            CHECK(!s.hide && s.conceal);
-    s = with("broken=Soften + hide\n");   CHECK(s.hide && s.conceal);
+    s = with("broken=Hide\n");            CHECK(!s.hide && s.conceal == 1);
+    s = with("broken=Soften + hide\n");   CHECK(s.hide && s.conceal == 1);
+    s = with("broken=Hide rows\n");       CHECK(!s.hide && s.conceal == 2);
     s = with("hide=1\n");                 CHECK(s.hide && !s.conceal);   /* a file of before */
     s = with("engine=E3T\n");
     CHECK(ofdm_engine_pick(-1, 0, &s) == E3T && ofdm_engine_pick(DSP, 0, &s) == DSP);
