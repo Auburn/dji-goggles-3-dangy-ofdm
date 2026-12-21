@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* Host test for the lossless recorder: what goes in comes out, in every mode, with a card that stands still, one that
- * fails, and files that were cut off. cc -O2 -D_GNU_SOURCE -Iview -o t test/cells_test.c view/ofdm_blocks.c view/ofdm_tables.c
+ * fails, and files that were cut off. cc -O2 -D_GNU_SOURCE -Iview -o t test/cells_test.c view/ofdm_blocks.c view/ofdm_tables.c view/ofdm_conceal.c
  * view/ofdm_tables.c -lm && ./t EMPTY_FOLDER */
 #include <errno.h>
 #include <unistd.h>

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* cells - the goggles' lossless recordings (.cells, view/cells_file.h) to video, on a computer.
  *
- *   cc -O3 -D_GNU_SOURCE -Iview -o cells tools/cells.c view/ofdm_blocks.c view/ofdm_tables.c -lm      (in the mod's folder)
+ *   cc -O3 -D_GNU_SOURCE -Iview -o cells tools/cells.c view/ofdm_blocks.c view/ofdm_tables.c view/ofdm_conceal.c -lm      (in the mod's folder)
  *
  *   cells info OFDM_0001.cells [OFDM_0001_2.cells ...]
  *   cells video [options] -o out.mp4 OFDM_0001.cells [OFDM_0001_2.cells ...]
@@ -10,9 +10,11 @@
  *     --native    the picture's own pixels (720p60: 960x720 with wide pixels) instead of 16:9
  *     --crf N     quality of the video, lower is better (default 16)
  *     --soften    draw doubted blocks softer, as the goggles' setting does (needs its marks in the recording)
+ *     --hide      replace broken blocks as "Broken blocks: Hide" does; --hide-rows as "Hide rows" (by the sign marks kept)
  * Every picture gets the place its time asks for, at the camera's rate; where one is missing the last one stands. */
 #include "cells_file.h"
 #include "ofdm_blocks.h"
+#include "ofdm_conceal.h"
 #include "ofdm_datalink.h"
 #include "ofdm_hud.h"
 #include <math.h>
@@ -156,7 +158,7 @@ static FILE *to_ffmpeg(const char *out, const ofdm_mode_t *m, int native, const 
     return *pid < 0 ? NULL : fdopen(p[1], "wb");
 }
 
-static int video(const char *out, int osd, int native, int soften, const char *crf) {
+static int video(const char *out, int osd, int native, int soften, int conceal, const char *crf) {
     static uint8_t cells[OFDM_MAX_STREAM + 64], Y[OFDM_MAX_W * OFDM_MAX_H], UV[OFDM_MAX_W * OFDM_MAX_H / 2], P[OFDM_MAX_W * OFDM_MAX_H / 2];
     const cells_rec_t *h;
     const ofdm_mode_t *m = NULL;
@@ -168,6 +170,9 @@ static int video(const char *out, int osd, int native, int soften, const char *c
     ofdm_hide_t hide;
     if (ofdm_hide_init(&hide) < 0) return 1;
     hide.soft = 1;
+    ofdm_conceal_t cc;
+    if (conceal && ofdm_conceal_init(&cc) < 0) return 1;
+    cc.whole_rows = conceal > 1;
     while ((h = next())) {
         const ofdm_mode_t *is = mode_of(h);
         if (!is || (m && is != m)) { fprintf(stderr, "cells: another video mode: not in this video\n"); continue; }
@@ -183,12 +188,14 @@ static int video(const char *out, int osd, int native, int soften, const char *c
         }
         want = place(&g, (double)h->t_us);
         for (; made < want && !ferror(f); made++) { fprintf(f, "FRAME\n"); fwrite(Y, 1, ny, f); fwrite(P, 1, ny / 2, f); }     /* the last one stands */
-        cells_back(h, m, cells, soften);
+        cells_back(h, m, cells, soften || conceal);
+        if (conceal) ofdm_conceal_begin(&cc, m, OFDM_CONCEAL_SIGNS, h->t_us);
         if (soften) ofdm_hide_mode(&hide, m);
         const size_t rc = ofdm_mode_row_cells(m);
         for (int r = 0; r < m->rows; r++) {
             const size_t at = (size_t)r * rc, left = at < h->n_cells ? h->n_cells - at : 0u;
             ofdm_decode_row_nv12_hide(m, cells + at, left < rc ? left : rc, r, r, Y, UV, m->w, soften ? &hide : NULL);
+            if (conceal) ofdm_conceal_row(&cc, cells + at, left < rc ? left : rc, r, Y + (size_t)(8 * r) * (size_t)m->w, UV + (size_t)(4 * r) * (size_t)m->w, m->w);
         }
         if (osd) draw_osd(Y, m, h);
         for (size_t i = 0; i < ny / 4; i++) { P[i] = UV[2 * i]; P[ny / 4 + i] = UV[2 * i + 1]; }
@@ -197,6 +204,7 @@ static int video(const char *out, int osd, int native, int soften, const char *c
         if (ferror(f)) { fprintf(stderr, "cells: cannot write the video\n"); break; }
     }
     ofdm_hide_free(&hide);
+    if (conceal) ofdm_conceal_free(&cc);
     int bad = !real;
     if (f && (ferror(f) | fclose(f))) bad = 1;
     if (pid) { int st = 1; waitpid(pid, &st, 0); if (st) bad = 1; }
@@ -206,23 +214,25 @@ static int video(const char *out, int osd, int native, int soften, const char *c
 
 int main(int argc, char **argv) {
     const char *out = NULL, *crf = "16";
-    int osd = 0, native = 0, soften = 0, i = 2;
+    int osd = 0, native = 0, soften = 0, hide = 0, i = 2;
     for (; i < argc && argv[i][0] == '-'; i++) {
         if (!strcmp(argv[i], "-o") && i + 1 < argc) out = argv[++i];
         else if (!strcmp(argv[i], "--crf") && i + 1 < argc) crf = argv[++i];
         else if (!strcmp(argv[i], "--osd")) osd = 1;
         else if (!strcmp(argv[i], "--native")) native = 1;
         else if (!strcmp(argv[i], "--soften")) soften = 1;
+        else if (!strcmp(argv[i], "--hide")) hide = 1;
+        else if (!strcmp(argv[i], "--hide-rows")) hide = 2;
         else i = argc;
     }
     const int do_info = argc > 1 && !strcmp(argv[1], "info"), do_video = argc > 1 && !strcmp(argv[1], "video") && out;
     if (i >= argc || (!do_info && !do_video)) {
-        fprintf(stderr, "cells info FILE...\ncells video [--osd] [--native] [--soften] [--crf 16] -o out.mp4 FILE...\n");
+        fprintf(stderr, "cells info FILE...\ncells video [--osd] [--native] [--soften] [--hide|--hide-rows] [--crf 16] -o out.mp4 FILE...\n");
         return 2;
     }
     signal(SIGPIPE, SIG_IGN);
     I.files = argv + i; I.n_files = argc - i;
     if (!(I.rec = malloc(REC_MAX))) return 1;
     ofdm_blocks_init();
-    return do_info ? info() : video(out, osd, native, soften, crf);
+    return do_info ? info() : video(out, osd, native, soften, hide, crf);
 }
