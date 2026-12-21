@@ -278,7 +278,7 @@ static int reset(int ms) {
     if (fd < 0) return fail("%s: %s", RESET, strerror(errno));
     int ok = write(fd, "0", 1) == 1;
     if (power_on(POWER_1) | power_on(POWER_2)) fprintf(stderr, "radio: its power was off\n");
-    usleep(20000);
+    usleep(120000);
     ok &= write(fd, "1", 1) == 1;
     close(fd);
     /* the kernel notices a little later; until then the old device is still listed */
