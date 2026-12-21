@@ -71,7 +71,7 @@ Read [AGENTS.md](AGENTS.md) first.
 
 - **[yi5 / 0x796935](https://github.com/0x796935)**: the E3T demodulator, most of the code this mod runs on.
 - **[earlynerd](https://github.com/earlynerd)**: the Sparrow2 / DSP engine and the [original mod](https://github.com/earlynerd/tinkerglass-mod-open-ofdm).
-- **Spacebug**: testing and latency measurements.
+- **[Spacebug](https://github.com/SpaceBug199)**: the 240 fps latency bench (ESP32-S3 LED panel, phone capture app, analysis and audit tools) and the measurements against HDZero goggles; the 60 Hz panel and radio start-up fixes in this release; Setup D, a faster DSP 4-antenna pipeline (on `dev`); lots of testing and help on Discord.
 - **Decoder:** [Auburn/fpvDROID](https://github.com/Auburn/fpvDROID) and [gilankpam/kepyur](https://github.com/gilankpam/kepyur) (`GPL-2.0`).
 - **Platform and hook:** [tinkerglass](https://github.com/tinkerglass-org/tinkerglass), [OpenDJI](https://github.com/LAP87/OpenDJI); Sparrow2 DSP tracking work by lukdmine (see [NOTICE](NOTICE)).
 - **OSD font:** [betaflight-configurator](https://github.com/betaflight/betaflight-configurator) (`GPL-3.0`).

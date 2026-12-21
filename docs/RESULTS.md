@@ -12,7 +12,7 @@ Both goggles were filmed in the same 240 fps clip, so each flash gives one diffe
 
 Absolute values were roughly 25.8 / 26.3 ms for OpenOFDM and 21.7 / 23.0 ms for HDZero. They come from a hand-held flashlight and include the camera's frame wait, so only the difference is meaningful. Whether lossless recording really costs about 2 ms cannot be separated with this setup.
 
-### LED flash (tests by Spacebug)
+### LED flash (Spacebug's bench)
 
 ![Latency with an LED flash, setup D](../media/results/latency-led-flash.png)
 
@@ -39,7 +39,7 @@ Lossless recording dropped **0 frames** in all test flights.
 ## Measure it yourself
 
 - Put both goggles in front of the phone and film them in the **same** 240 fps clip. Compare per flash, not separate averages.
-- An LED (or a monitor) switching from dark to full white is cleaner than a flashlight. Spacebug's bench is in [#1](https://github.com/fpvdangy/dji-goggles-3-dangy-ofdm/pull/1) and on the `dev` branch (`tools/g2g_bench`).
+- An LED (or a monitor) switching from dark to full white is cleaner than a flashlight. [Spacebug](https://github.com/SpaceBug199)'s bench (ESP32-S3 8×8 LED firmware, Pixel 240 fps capture app, analyzers and an audit) is in [#1](https://github.com/fpvdangy/dji-goggles-3-dangy-ofdm/pull/1) and on the `dev` branch (`tools/g2g_bench`).
 - Lock exposure and focus on the phone before recording.
 - Use many flashes (50+) and report the **median** difference.
 - Note the channel, resolution, engine, DVR mode and build.

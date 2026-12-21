@@ -57,6 +57,7 @@ First release. Needs DJI Goggles 3 on firmware 01.00.1600 and tinkerglass v0.4.0
 - The watchdog's error limit matches what the log counts (−6.5 dB by power).
 - Continual pilots on comb positions are no longer scaled wrongly (DSP 4 antennas).
 - Antenna weights stay right when the window is centred.
+- Panel: the 60 Hz timing is set before the output is switched, and the radio is held in reset for 120 ms on start-up (both by Spacebug).
 
 ### Known issues
 
