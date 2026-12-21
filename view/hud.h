@@ -24,6 +24,7 @@ typedef struct {
     int batt_pct;           /* 0..100 or -1 */
     int batt_charging;      /* 0 or 1 */
     int armed, rec_switch;  /* warn_in_t (hud_warn.h) */
+    int lost;               /* 1: no new picture for WARN_LOST_US (SIGNAL LOST, with the warnings) */
 } hud_in_t;
 
 #define HUD_BATTERY_MISSED 7
@@ -42,6 +43,15 @@ int  hud_publish(hud_out_t *o, const hud_card_t *c);
 
 typedef void (*hud_sample_fn)(hud_in_t *in);
 typedef void (*hud_settings_fn)(const ofdm_settings_t *set);
+
+/* A short note in the HUD for 2 s (HUD_TOAST_US), e.g. "R5 \xc2\xb7 5806 MHz" after a change of channel: in front of the
+ * warnings, in capitals. Any thread, does not block for long and draws nothing itself: the HUD's thread does, within 200 ms.
+ * A new note replaces the one shown; NULL or "" takes it away. Shown only while the HUD runs (hud_start). */
+void hud_toast(const char *text);
+/* The setting ui_mode is "Advanced" (else Simple, also when it is not there): numbers for the expert on the status page.
+ * hud_ui_read reads it now; the HUD's thread reads it again every second. */
+int  hud_ui_advanced(void);
+void hud_ui_read(const char *config);
 
 void hud_start(hud_sample_fn sample, const char *config, hud_settings_fn on_settings);
 void hud_stop(void);

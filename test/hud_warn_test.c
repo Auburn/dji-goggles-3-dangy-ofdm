@@ -101,6 +101,77 @@ int main(void) {
             same &= !memcmp(k.px + (c.main_y - k.y + y) * k.w + c.main_x - k.x, c.main_px + y * c.main_w, (size_t)c.main_w * 4);
         CHECK(same);
     }
+    /* the toast and the REC pill: in front, the strip stays as it was; the same twice is the same card, not drawn again */
+    p.side = 3; p.vpos = 2; p.size = 1;
+    g3h_update_cache(&c, &p);
+    hud_card_t k1 = warn_card_draw_all(&c, 0, "R5 \xc2\xb7 5806 MHz", NULL);
+    CHECK(k1.valid && k1.px != c.main_px && k1.h > c.main_h);
+    hud_card_t k2 = warn_card_draw_all(&c, 0, "R5 \xc2\xb7 5806 MHz", NULL);
+    CHECK(k2.px == k1.px && k2.w == k1.w && k2.x == k1.x);
+    k1 = warn_card_draw_all(&c, WARN_NO_REC | WARN_DJI_STOPPED | WARN_BATTERY, "R5 \xc2\xb7 5806 MHz", "REC DJI+LL 1H 52M LEFT");
+    CHECK(k1.valid && k1.px != c.main_px && k1.x >= 0 && k1.x + k1.w <= 1920);
+    k1 = warn_card_draw_all(&c, WARN_LOST, NULL, "REC LL 9M LEFT");
+    CHECK(k1.valid && k1.px != c.main_px);
+    CHECK(warn_card_draw_all(&c, 0, "", "").px == c.main_px);
+    p.side = 0; g3h_update_cache(&c, &p);
+    k1 = warn_card_draw_all(&c, 0, NULL, "REC DJI");
+    CHECK(k1.valid && k1.y == WARN_TOP);
+
+    /* SIGNAL LOST: at once, in place of WEAK SIGNAL, with the signal warnings; not with them off */
+    memset(&s, 0, sizeof s);
+    in = FINE; in.level = WARNINGS_SIGNAL; in.lost = 1;
+    CHECK(run(&s, &in, 1) == WARN_LOST);
+    in.evm10 = -140; CHECK(run(&s, &in, 10) == WARN_LOST);
+    in.lost = 0; CHECK(run(&s, &in, 1) == WARN_SIGNAL);
+    in.level = WARNINGS_OFF; in.lost = 1; CHECK(run(&s, &in, 1) == 0);
+
+    /* DJI REC STOPPED: DJI's ran for this recording and went idle by itself; not before it ran, not once it is not wanted */
+    memset(&s, 0, sizeof s);
+    in = FINE; in.rec_switch = 1; in.dji_wanted = 1; in.card_mb = 60000;
+    in.dji = 0; in.rec = 0; CHECK(!(run(&s, &in, 3) & WARN_DJI_STOPPED));
+    in.dji = 1; in.rec = 1; CHECK(run(&s, &in, 10) == 0);
+    in.dji = 0; in.rec = 0; CHECK(run(&s, &in, 1) == WARN_DJI_STOPPED);
+    CHECK(run(&s, &in, WARN_ROUNDS_REC) == (WARN_DJI_STOPPED | WARN_NO_REC));      /* Both: lossless goes on, still NO REC */
+    in.dji = -1; CHECK(!(run(&s, &in, 1) & WARN_DJI_STOPPED));                      /* waits for the panel: not known */
+    in.dji = 0; CHECK(run(&s, &in, 1) & WARN_DJI_STOPPED);
+    in.rec_switch = 0; CHECK(run(&s, &in, 1) == 0);
+    in.rec_switch = 1; CHECK(!(run(&s, &in, 1) & WARN_DJI_STOPPED));                 /* a new recording, it never ran */
+    in.dji_wanted = 0; in.dji = 1; run(&s, &in, 2); in.dji = 0; CHECK(!(run(&s, &in, 1) & WARN_DJI_STOPPED));     /* lossless only */
+    in.level = WARNINGS_SIGNAL; in.dji_wanted = 1; in.dji = 1; run(&s, &in, 2); in.dji = 0; CHECK(run(&s, &in, 1) == 0);
+
+    /* what is recorded and for how long the card lasts */
+    CHECK(rec_kind(REC_RUNS, 0) == REC_KIND_DJI && rec_kind(REC_RUNS, 1) == (REC_KIND_DJI | REC_KIND_LL));
+    CHECK(rec_kind(REC_CELLS, 1) == REC_KIND_LL && rec_kind(REC_OFF, 1) == 0 && rec_kind(REC_WAITS, 1) == 0 && rec_kind(REC_CELLS, 0) == 0);
+    CHECK(rec_mode_dji(0) && rec_mode_dji(1) && !rec_mode_dji(2));
+    CHECK(rec_minutes_left(62000, REC_KIND_LL) == 100 && rec_minutes_left(62000, REC_KIND_DJI) == 206);
+    CHECK(rec_minutes_left(92000, REC_KIND_DJI | REC_KIND_LL) == 100 && rec_minutes_left(-1, REC_KIND_LL) == -1 && rec_minutes_left(5000, 0) == -1);
+    char lb[48];
+    rec_label(lb, sizeof lb, REC_KIND_DJI | REC_KIND_LL, 103040); CHECK(!strcmp(lb, "REC DJI+LL 1H 52M LEFT"));
+    rec_label(lb, sizeof lb, REC_KIND_LL, 5000); CHECK(!strcmp(lb, "REC LL 8M LEFT"));
+    rec_label(lb, sizeof lb, REC_KIND_DJI, -2); CHECK(!strcmp(lb, "REC DJI"));
+    rec_label(lb, sizeof lb, 0, 5000); CHECK(!lb[0]);
+
+    /* the signal in a word, as the status page's bars */
+    CHECK(!strcmp(hud_signal_word(-40), "strong") && !strcmp(hud_signal_word(-50), "strong") && !strcmp(hud_signal_word(-60), "ok"));
+    CHECK(!strcmp(hud_signal_word(-70), "weak") && !strcmp(hud_signal_word(-84), "weak") && !strcmp(hud_signal_word(-85), "none"));
+    CHECK(!strcmp(hud_signal_word(-200), "none") && hud_signal_bars(-46) == 4 && hud_signal_bars(-90) == 0);
+
+    /* the toast: 2 s from when it was given */
+    CHECK(!hud_toast_on(0, 5000000) && hud_toast_on(1000000, 1000000) && hud_toast_on(1000000, 2999999));
+    CHECK(!hud_toast_on(1000000, 3000000) && !hud_toast_on(1000000, 999999));
+
+    /* ui_mode out of the config: Advanced only when it says so */
+    char cp[] = "/tmp/hud_conf_XXXXXX";
+    const int cfd = mkstemp(cp);
+    FILE *cf = fdopen(cfd, "w");
+    fprintf(cf, "osd=1\nui_mode_x=Advanced\nui_mode=Advanced\r\nwarnings=Signal and battery\n");
+    fclose(cf);
+    CHECK(conf_is(cp, "ui_mode", "Advanced") && !conf_is(cp, "ui_mode", "Simple") && conf_is(cp, "warnings", "Signal and battery"));
+    cf = fopen(cp, "w"); fprintf(cf, "ui_mode=Simple\n"); fclose(cf);
+    CHECK(!conf_is(cp, "ui_mode", "Advanced"));
+    remove(cp);
+    CHECK(!conf_is(cp, "ui_mode", "Advanced") && !conf_is(NULL, "ui_mode", "Advanced"));
+
     printf("hud_warn: %s\n", fails ? "FAIL" : "ok");
     return fails != 0;
 }
