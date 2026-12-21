@@ -33,7 +33,7 @@ static const int C2D_STRIPS[] = { 0, 4, 9, 15 };
 static const char *const ASPECT[] = { "16:9 Fullscreen", "Native (1:1)", "Camera shape", NULL };
 static const char *const WEIGHTS[] = { "Off", "On", "Faster", "On + corrected", "Faster + corrected", "Steadier", "Steadier + corrected",
                                         "Steadier (short)", "Steadier (short) + corrected", NULL };
-static const char *const BROKEN[] = { "Show", "Soften", "Hide", "Soften + hide", "Hide rows", NULL };
+static const char *const BROKEN[] = { "Show", "Soften", "Hide", "Soften + hide", "Hide rows", "Hide (cells)", NULL };
 
 #define CONF_MAX 8192
 static int read_text(const char *path, char *buf, size_t n) {
@@ -72,6 +72,7 @@ void ofdm_settings_read(const char *path, ofdm_settings_t *s) {
     s->lost = 1;        /* with Warnings */
     s->hide = 0;
     s->conceal = 1;     /* Glitch cleanup: Hide */
+    s->doubt_cells = 0; /* not "Hide (cells)" */
     s->c2d = 0;
     s->rec_switch = 1;
     s->recording = OFDM_REC_BOTH;
@@ -147,10 +148,13 @@ void ofdm_settings_read(const char *path, ofdm_settings_t *s) {
         const int broken = choice(v, BROKEN, 2);
         s->hide = broken == 1 || broken == 3;
         s->conceal = broken == 4 ? 2 : broken >= 2;
+        s->doubt_cells = broken == 5;
     }
     FLAG("hide", hide);
+    FLAG("doubt_cells", doubt_cells);
     if (get(&c, "conceal", v, sizeof v)) s->conceal = v[0] == '2' ? 2 : on_flag(v, s->conceal);
     if (s->engine == OFDM_ENGINE_E3T && s->conceal) { s->hide = 1; s->conceal = 0; }     /* E3T: Soften */
+    if (s->conceal != 1) s->doubt_cells = 0;
 
     s->recording = ofdm_rec_mode(c.cfg);
     s->rec_start = ofdm_rec_start(c.cfg);
@@ -163,6 +167,11 @@ int ofdm_engine_pick(int cli, int raw_bw, const ofdm_settings_t *s) {
     return cli >= 0 ? cli : raw_bw ? OFDM_ENGINE_E3T : s->engine;
 }
 
+/* (built without "corrected after combining" and the extra log: ap_ofdm.c S2_AP_DOUBT) */
+int ofdm_dsp4_doubts(const ofdm_settings_t *s) {
+    return s->doubt_cells && (s->follow || s->steady) && s->steady != 2 && !s->follow_fix && !s->rx_log;
+}
+
 int ofdm_dsp4_images(const ofdm_settings_t *s, const char **ap, const char **cp) {
     /* by steady (0, 1, 2: short), follow_fix, rx_log */
     static const char *const k_ap[12] = { "ap_ofdm4f2.bin", "ap_ofdm4fl2.bin", "ap_ofdm4h2.bin", "ap_ofdm4hl2.bin",
@@ -171,7 +180,9 @@ int ofdm_dsp4_images(const ofdm_settings_t *s, const char **ap, const char **cp)
     *ap = *cp = 0;
     if (!s->follow && !s->steady) return 0;
     const int steady = s->steady == 2 ? 2 : s->steady ? 1 : 0;
-    *ap = k_ap[4 * steady | (s->follow_fix ? 2 : 0) | (s->rx_log ? 1 : 0)];
+    /* slicer doubts exist only for the 4-symbol wait (Follow, Steadier) */
+    *ap = ofdm_dsp4_doubts(s) ? (steady ? "ap_ofdm4sd2.bin" : "ap_ofdm4fd2.bin")
+        : k_ap[4 * steady | (s->follow_fix ? 2 : 0) | (s->rx_log ? 1 : 0)];
     *cp = steady == 2 ? "cp_ofdm4s8.bin" : steady ? "cp_ofdm4s2.bin" : s->follow_fast ? "cp_ofdm4g2.bin" : "cp_ofdm4f2.bin";
     return 1;
 }

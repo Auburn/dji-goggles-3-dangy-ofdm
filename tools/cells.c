@@ -10,7 +10,10 @@
  *     --native    the picture's own pixels (720p60: 960x720 with wide pixels) instead of 16:9
  *     --crf N     quality of the video, lower is better (default 16)
  *     --soften    draw doubted blocks softer, as the goggles' setting does (needs its marks in the recording)
- *     --hide      replace broken blocks as "Broken blocks: Hide" does; --hide-rows as "Hide rows" (by the sign marks kept)
+ *     --hide      replace broken blocks as "Broken blocks: Hide" does; --hide-rows as "Hide rows" (by the sign marks kept;
+ *                 a recording of "Hide (cells)" by its grades and the slicer's doubts, as it was hidden live)
+ *     --marks M   with --hide: signs (as before), cells (as recorded), symbols (of a "Hide (cells)" recording: the grades only,
+ *                 bit 4 where a symbol was worse than -9 dB, as "Hide" with DSP 4 antennas does at about -10 dB)
  * Every picture gets the place its time asks for, at the camera's rate; where one is missing the last one stands. */
 #include "cells_file.h"
 #include "ofdm_blocks.h"
@@ -45,7 +48,7 @@ static const cells_rec_t *next(void) {
         }
         if (fread(I.rec, 1, CELLS_ALIGN, I.f) != CELLS_ALIGN) { fclose(I.f); I.f = NULL; continue; }
         const size_t cells = (size_t)h->rows * h->units * 2u * ((size_t)h->luma + h->chroma);
-        if (h->magic != CELLS_MAGIC || h->version != CELLS_VERSION || h->kind != CELLS_PICTURE || h->size % CELLS_ALIGN || !h->size ||
+        if (h->magic != CELLS_MAGIC || h->version < 1 || h->version > CELLS_VERSION || h->kind != CELLS_PICTURE || h->size % CELLS_ALIGN || !h->size ||
             h->size > REC_MAX || h->n_cells > cells || cells > OFDM_MAX_STREAM || h->osd_cols > OFDM_OSD_COLS || h->osd_rows > OFDM_OSD_ROWS ||
             (size_t)h->osd_at + 2u * h->osd_cols * h->osd_rows > h->size || (size_t)h->cells_at + (h->n_cells + 1u) / 2u > h->size || h->doubt_at > h->size) {
             I.skipped += CELLS_ALIGN;
@@ -86,6 +89,8 @@ static void cells_back(const cells_rec_t *h, const ofdm_mode_t *m, uint8_t *c, i
     const uint8_t *p = (const uint8_t *)h;
     memset(c, 0, ofdm_mode_stream(m) + 64u);
     cells_unpack(c, p + h->cells_at, h->n_cells);
+    if (doubts && h->version >= 2 && h->grade_n && (size_t)h->grade_at + 4u * h->grade_n <= h->size)
+        cells_grades_back(c, (const uint32_t *)(const void *)(p + h->grade_at), h->grade_n, h->n_cells);
     if (!doubts || !h->doubt_at) return;
     const size_t rc = ofdm_mode_row_cells(m);
     const uint8_t *d = p + h->doubt_at;
@@ -123,7 +128,15 @@ static int info(void) {
     while ((h = next())) {
         const ofdm_mode_t *is = mode_of(h);
         if (!is) { fprintf(stderr, "cells: a picture of a mode this program does not know\n"); continue; }
-        if (is != m) { m = is; printf("%s, %dx%d, %.3f pictures/s\n", m->name, m->w, m->h, 1e6 / period_of(m)); g.have = 0; g.T = period_of(m); }
+        if (is != m) {
+            m = is;
+            printf("%s, %dx%d, %.3f pictures/s\n", m->name, m->w, m->h, 1e6 / period_of(m));
+            static const char *const MARKS[] = { "not told", "signs", "graded (v4)", "symbols", "cells (slicer)" };
+            if (h->marks || h->engine || h->image[0])
+                printf("version %u, doubts: %s, engine %d, AP image %.31s\n", h->version, h->marks < 5 ? MARKS[h->marks] : "?",
+                       h->engine - 1, h->image[0] ? h->image : "-");
+            g.have = 0; g.T = period_of(m);
+        }
         const long long was = g.n;
         const int had = g.have;
         const long long at = place(&g, (double)h->t_us);
@@ -158,7 +171,19 @@ static FILE *to_ffmpeg(const char *out, const ofdm_mode_t *m, int native, const 
     return *pid < 0 ? NULL : fdopen(p[1], "wb");
 }
 
-static int video(const char *out, int osd, int native, int soften, int conceal, const char *crf) {
+enum { MARKS_AS_RECORDED = -1 };
+/* OFDM_CONCEAL_* to hide a record's picture by */
+static int marks_of(const cells_rec_t *h, int want) {
+    const int cells = h->version >= 2 && h->grade_n && h->marks == 1 + OFDM_CONCEAL_CELLS;
+    if (want == OFDM_CONCEAL_SIGNS || !cells) return OFDM_CONCEAL_SIGNS;
+    return want == OFDM_CONCEAL_SYMBOLS ? OFDM_CONCEAL_SYMBOLS : OFDM_CONCEAL_CELLS;
+}
+/* --marks symbols: the slicer's doubts off, the sign doubt of the whole symbol in their place */
+static void symbols_only(uint8_t *c, size_t n) {
+    for (size_t i = 0; i < n; i++) c[i] = (uint8_t)((c[i] & ~OFDM_DOUBT_SIGN) | ((c[i] >> OFDM_SYMBOL_SHIFT) == 7 ? OFDM_DOUBT_SIGN : 0));
+}
+
+static int video(const char *out, int osd, int native, int soften, int conceal, const char *crf, int plain) {
     static uint8_t cells[OFDM_MAX_STREAM + 64], Y[OFDM_MAX_W * OFDM_MAX_H], UV[OFDM_MAX_W * OFDM_MAX_H / 2], P[OFDM_MAX_W * OFDM_MAX_H / 2];
     const cells_rec_t *h;
     const ofdm_mode_t *m = NULL;
@@ -189,7 +214,9 @@ static int video(const char *out, int osd, int native, int soften, int conceal, 
         want = place(&g, (double)h->t_us);
         for (; made < want && !ferror(f); made++) { fprintf(f, "FRAME\n"); fwrite(Y, 1, ny, f); fwrite(P, 1, ny / 2, f); }     /* the last one stands */
         cells_back(h, m, cells, soften || conceal);
-        if (conceal) ofdm_conceal_begin(&cc, m, OFDM_CONCEAL_SIGNS, h->t_us);
+        const int marks = marks_of(h, plain);
+        if (marks == OFDM_CONCEAL_SYMBOLS) symbols_only(cells, h->n_cells);
+        if (conceal) ofdm_conceal_begin(&cc, m, marks, h->t_us);
         if (soften) ofdm_hide_mode(&hide, m);
         const size_t rc = ofdm_mode_row_cells(m);
         for (int r = 0; r < m->rows; r++) {
@@ -214,7 +241,7 @@ static int video(const char *out, int osd, int native, int soften, int conceal, 
 
 int main(int argc, char **argv) {
     const char *out = NULL, *crf = "16";
-    int osd = 0, native = 0, soften = 0, hide = 0, i = 2;
+    int osd = 0, native = 0, soften = 0, hide = 0, marks = MARKS_AS_RECORDED, i = 2;
     for (; i < argc && argv[i][0] == '-'; i++) {
         if (!strcmp(argv[i], "-o") && i + 1 < argc) out = argv[++i];
         else if (!strcmp(argv[i], "--crf") && i + 1 < argc) crf = argv[++i];
@@ -223,16 +250,22 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--soften")) soften = 1;
         else if (!strcmp(argv[i], "--hide")) hide = 1;
         else if (!strcmp(argv[i], "--hide-rows")) hide = 2;
+        else if (!strcmp(argv[i], "--marks") && i + 1 < argc) {
+            const char *v = argv[++i];
+            marks = !strcmp(v, "signs") ? OFDM_CONCEAL_SIGNS : !strcmp(v, "symbols") ? OFDM_CONCEAL_SYMBOLS
+                  : !strcmp(v, "cells") ? MARKS_AS_RECORDED : -2;
+            if (marks == -2) i = argc;
+        }
         else i = argc;
     }
     const int do_info = argc > 1 && !strcmp(argv[1], "info"), do_video = argc > 1 && !strcmp(argv[1], "video") && out;
     if (i >= argc || (!do_info && !do_video)) {
-        fprintf(stderr, "cells info FILE...\ncells video [--osd] [--native] [--soften] [--hide|--hide-rows] [--crf 16] -o out.mp4 FILE...\n");
+        fprintf(stderr, "cells info FILE...\ncells video [--osd] [--native] [--soften] [--hide|--hide-rows] [--marks signs|symbols|cells] [--crf 16] -o out.mp4 FILE...\n");
         return 2;
     }
     signal(SIGPIPE, SIG_IGN);
     I.files = argv + i; I.n_files = argc - i;
     if (!(I.rec = malloc(REC_MAX))) return 1;
     ofdm_blocks_init();
-    return do_info ? info() : video(out, osd, native, soften, hide, crf);
+    return do_info ? info() : video(out, osd, native, soften, hide, crf, marks);
 }

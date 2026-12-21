@@ -227,6 +227,20 @@ _Static_assert(DEM_BATCH_CMDS_4ANT >= 13u + 2u + 4u * 9u + 1u + 1u + 4u + 4u * 3
 #define DEM_GPST_SYM_STRIDE  0x00000140u
 #endif
 #define DEM_NIB_SYM_STRIDE   0x000001c0u
+#ifdef S2_AP_DOUBT
+/* The slicer's doubts (dsp_rpc4d.bin, OP_OFDM_ROT_SLICE_DOUBT): 112 B a symbol, after the chunk's 32 packets. Its scratch
+ * lies in FFT2ANT_SCR, which only holds anything while an FFT runs (FIX_RAMP of the refine images is gone by then, but
+ * those are not built with it). */
+#ifdef S2_AP_REFINE
+#error "S2_AP_DOUBT is built without S2_AP_REFINE"
+#endif
+#define DEM_BANK_DBT(b)      (DEM_BANK_BASE(b) + 0x7800u) /* 448 B: 4 x 64 B (words 0..15), then 4 x 48 B (16..27) */
+#define DEM_DMEM_DBTSCR      (DEM_DMEM_FFT2ANT_SCR + 0x2000u - 0x880u) /* index 0; bins at +0x880..+0x177f, read to +0x197f */
+_Static_assert(DEM_DMEM_DBTSCR + 0x1980u <= DEM_DMEM_FFT2ANT_SCR + 0x4000u, "doubt scratch");
+_Static_assert(DEM_BANK_DBT(0u) + 4u * S2_OFDM_DOUBT_BYTES <= DEM_BANK_BASE(1u), "doubts in the bank");
+#define DEM_DBT_D(thr)       ((uint32_t)(thr) / 10u) /* D = thr / 10: the doubt band, as sim/ DL=0.1 */
+#define DEM_TX_SLOT          0x00005000u /* 20 KiB: 32 x 480 B + 32 x 112 B = 18,944 B */
+#endif
 
 /* Cacheable MPU R11 SHARERAM (0x73310000..0x7331EFFF = 60 KiB <= 64 KiB, WB-WA):
  *   GPRE[0..1] @ 0x73310000/0x73312800 (10K ea), GPST[0..1] @ 0x73315000/0x73315800 (2K ea),
@@ -696,6 +710,40 @@ static inline void dem_batch_push(struct s2_dsp_batch_cmd *cmds, uint32_t *nc,
     cmds[i].a3 = a3;
 }
 
+#ifdef S2_AP_DOUBT
+static uint32_t g_dem_doubt;    /* 1: 4 antennas, every ROT_SLICE also gives the symbol's doubts */
+/* 4 antennas: 8 + 2 + 4 x 9 + 1 + 14 = 61 commands a bank, + 1 for the doubts; cmds may run on into mrc_p (unused then) */
+_Static_assert(0x580u / (uint32_t)sizeof(struct s2_dsp_batch_cmd) >= 61u + 1u, "a bank's commands do not fit");
+
+/* Where symbol pkt_axi's doubts go: after its chunk's 32 packets, 112 B a symbol (a bank's 4 as DEM_BANK_DBT) */
+static inline uint32_t dem_dbt_axi(uint32_t pkt_axi)
+{
+    const uint32_t off = pkt_axi - 0x73300000u;
+    return 0x73300000u + (off / DEM_TX_SLOT) * DEM_TX_SLOT + 32u * (uint32_t)sizeof(struct s2_ofdm_sym_pkt) +
+           ((off % DEM_TX_SLOT) / (uint32_t)sizeof(struct s2_ofdm_sym_pkt)) * S2_OFDM_DOUBT_BYTES;
+}
+
+/* ROT_SLICE of symbol f of bank b (its params at rp, in the batch) + its nibbles into the packet, + the doubts */
+static void dem_batch_push_slice(struct s2_dsp_batch_cmd *cmds, uint32_t *nc, struct s2_ofdm_rot_slice_params *rp,
+                                 uint32_t b, uint32_t f, uint32_t pkt_axi)
+{
+    if (g_dem_doubt) {
+        struct s2_ofdm_sym_pkt *pkt = (struct s2_ofdm_sym_pkt *)(uintptr_t)pkt_axi;
+        rp->thr_i32 = (rp->thr_i32 & 0xffffu) | (DEM_DBT_D(rp->thr_i32 & 0xffffu) << 16);
+        pkt->ph     = (uint8_t)((pkt->ph & 3u) | ((rp->base_f & 15u) << 4));
+        pkt->flags |= S2_OFDM_SYM_FLAG_DOUBT;
+        dem_batch_push(cmds, nc, S2_DSP_OP_OFDM_ROT_SLICE_DOUBT,
+                       DEM_DMEM_BATCH_ROT + f * (uint32_t)sizeof(struct s2_ofdm_rot_slice_params),
+                       DEM_BANK_DBT(b) + 64u * f, DEM_DMEM_DBTSCR, DEM_BANK_DBT(b) + 256u + 48u * f);
+        dem_batch_push(cmds, nc, S2_DSP_OP_DDMA_OUT, DEM_BANK_NIB(b) + f * DEM_NIB_SYM_STRIDE, pkt_axi + 32u, 448u, 0u);
+        return;
+    }
+    dem_batch_push(cmds, nc, S2_DSP_OP_OFDM_ROT_SLICE,
+                   DEM_DMEM_BATCH_ROT + f * (uint32_t)sizeof(struct s2_ofdm_rot_slice_params), 0u, 0u, 0u);
+    dem_batch_push(cmds, nc, S2_DSP_OP_DDMA_OUT, DEM_BANK_NIB(b) + f * DEM_NIB_SYM_STRIDE, pkt_axi + 32u, 448u, 0u);
+}
+#endif
+
 #ifdef S2_AP_REFINE
 /* The bank's factors, 16 bins each, spread over all bins by GATHER, then onto every symbol */
 static void dem_batch_push_fix(struct s2_dsp_batch_cmd *cmds, uint32_t *nc, struct s2_dem_bank_meta *bm, uint32_t b)
@@ -935,6 +983,15 @@ static void s2_demod_kick_bank_async(volatile struct s2_dsp_rpc_mbox *mb, uint32
 #ifdef S2_AP_REFINE
         dem_batch_push_fix(cmds, &nc, bm, b);
 #endif
+#ifdef S2_AP_DOUBT
+        for (uint32_t f = 0u; f < bm->n_syms; f++) {
+            rp[f] = bm->rot_p[f];
+            dem_batch_push_slice(cmds, &nc, &rp[f], b, f, bm->pkt_axi[f]);
+        }
+        if (g_dem_doubt) {    /* the bank's symbols start at a multiple of 4 in the chunk */
+            dem_batch_push(cmds, &nc, S2_DSP_OP_DDMA_OUT, DEM_BANK_DBT(b), dem_dbt_axi(bm->pkt_axi[0]), 4u * S2_OFDM_DOUBT_BYTES, 0u);
+        }
+#else
         for (uint32_t f = 0u; f < bm->n_syms; f++) {
             rp[f] = bm->rot_p[f];
             dem_batch_push(cmds, &nc, S2_DSP_OP_OFDM_ROT_SLICE,
@@ -943,6 +1000,7 @@ static void s2_demod_kick_bank_async(volatile struct s2_dsp_rpc_mbox *mb, uint32
                            DEM_BANK_NIB(b) + f * DEM_NIB_SYM_STRIDE,
                            bm->pkt_axi[f] + 32u, 448u, 0u);
         }
+#endif
         bm->need_rot_slice = 0u;
     }
 
@@ -1167,6 +1225,15 @@ static int s2_demod_flush_rot_slice(volatile struct s2_dsp_rpc_mbox *mb, uint32_
 #ifdef S2_AP_REFINE
     dem_batch_push_fix(cmds, &nc, bm, b);
 #endif
+#ifdef S2_AP_DOUBT
+    for (uint32_t f = 0u; f < bm->n_syms; f++) {
+        rp[f] = bm->rot_p[f];
+        dem_batch_push_slice(cmds, &nc, &rp[f], b, f, bm->pkt_axi[f]);
+    }
+    if (g_dem_doubt) {
+        dem_batch_push(cmds, &nc, S2_DSP_OP_DDMA_OUT, DEM_BANK_DBT(b), dem_dbt_axi(bm->pkt_axi[0]), 4u * S2_OFDM_DOUBT_BYTES, 0u);
+    }
+#else
     for (uint32_t f = 0u; f < bm->n_syms; f++) {
         rp[f] = bm->rot_p[f];
         dem_batch_push(cmds, &nc, S2_DSP_OP_OFDM_ROT_SLICE,
@@ -1175,6 +1242,7 @@ static int s2_demod_flush_rot_slice(volatile struct s2_dsp_rpc_mbox *mb, uint32_
                        DEM_BANK_NIB(b) + f * DEM_NIB_SYM_STRIDE,
                        bm->pkt_axi[f] + 32u, 448u, 0u);
     }
+#endif
     bm->need_rot_slice = 0u;
     cm7_dsb();
     return dsp_rpc_usb4(mb, S2_DSP_OP_EXEC_BATCH, DEM_DMEM_BATCH, nc, DEM_SRAM_BATCH, DEM_DMEM_BATCH_SZ);
@@ -2741,6 +2809,9 @@ static void handle_usb_cmd(const struct s2_usb_cmd *c)
         uint32_t ant_word_off = (c->a0 & 0x10u) ? 1u : 0u;
         uint32_t do_shl3      = (c->a0 & S2_FFT_FLAG_SHL3) ? 1u : 0u;
         uint32_t do_init      = (c->a0 & (1u << 12)) ? 1u : 0u;
+#ifdef S2_AP_DOUBT
+        g_dem_doubt = 0u;     /* the doubts have a place only in DEMOD_STREAM's chunks */
+#endif
         uint32_t do_relock    = (c->a0 & (1u << 13)) ? 1u : 0u;
         uint32_t do_wrap_test = (c->a0 & (1u << 14)) ? 1u : 0u;
         uint32_t do_live_fe   = (c->a0 & (1u << 15)) ? 1u : 0u;
@@ -3052,8 +3123,15 @@ static void handle_usb_cmd(const struct s2_usb_cmd *c)
         const uint32_t rx_ring_len  = 0x00080000u;           /* 512 KiB = 65,536 samples */
         const uint32_t ring_samps   = 65536u;
         const uint32_t ring_mask    = ring_samps - 1u;
+#ifdef S2_AP_DOUBT
+        g_dem_doubt = (ants == 4u) ? 1u : 0u;
+        const uint32_t tx_buf[3]    = { 0x73300000u, 0x73300000u + DEM_TX_SLOT, 0x73300000u + 2u * DEM_TX_SLOT };
+        const uint32_t tx_chunk_sz  = 32u * ((uint32_t)sizeof(struct s2_ofdm_sym_pkt) + (g_dem_doubt ? S2_OFDM_DOUBT_BYTES : 0u));
+        _Static_assert(0x73300000u + 3u * DEM_TX_SLOT <= 0x73310000u, "TX slots end below GPRE");
+#else
         const uint32_t tx_buf[3]    = { 0x73300000u, 0x73304000u, 0x73308000u };
         const uint32_t tx_chunk_sz  = 32u * (uint32_t)sizeof(struct s2_ofdm_sym_pkt);
+#endif
         const uint32_t batch_samps  = 4u * stride;
 
         s2_ofdm_demod_init(&g_ofdm_dem, (int)ants);

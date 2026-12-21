@@ -13,6 +13,9 @@
 void cells_rec_poll(const char *wish, int on);
 /* the decoder's thread: a picture is complete. Never waits */
 void cells_rec_picture(const uint8_t *cells, size_t n, const ofdm_mode_t *mode, const ofdm_osd_t *osd);
+/* What the next pictures' records tell (cells_file.h cells_meta_t): OFDM_CONCEAL_* of the cells' doubts, OFDM_ENGINE_*, the
+ * AP image; -2 / NULL: as it was */
+void cells_rec_meta(int marks, int engine, const char *image);
 void cells_rec_stop(void);              /* the end of the viewer; at most 3 s, whatever the card does */
 /* where to, and the start without a wish: for tests and measurements */
 int  cells_rec_begin(const char *dir, int any_disk);
