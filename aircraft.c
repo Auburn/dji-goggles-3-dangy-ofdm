@@ -77,9 +77,7 @@ typedef struct {
 static const tg_host *H;
 static ew_syms_t g_ew;
 static int g_row = -1;              /* the index of the OPENOFDM row last handed to the menu */
-static char g_launch[192], g_analog_lock[192], g_analog_leave[192];
-static int g_waiting;               /* a press while analog ran waits for the radio (wait_for_radio) */
-#define ANALOG_WAIT_MS 8000
+static char g_launch[192], g_analog_lock[192];
 
 #define NOTE(lvl, ...) do { if (H) TG_LOG(H, lvl, __VA_ARGS__); } while (0)
 
@@ -200,42 +198,10 @@ static void *hook_at(void *ds, int index)
     return tile;                    /* the radio group skips NULL */
 }
 
-/* The Analog mod gives the radio back to digital when this marker appears, as for any other aircraft chosen (its
- * aircraft_switch.c request_digital, entry.c leave_step); its service then lets go of its lock */
-static int leave_analog(void)
-{
-    char tmp[200];
-    snprintf(tmp, sizeof tmp, "%s.tmp", g_analog_leave);
-    const int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-    if (fd < 0) return 0;
-    const int ok = write(fd, "1\n", 2) == 2;
-    close(fd);
-    return ok && rename(tmp, g_analog_leave) == 0;
-}
-
-static void *wait_for_radio(void *arg)
-{
-    (void)arg;
-    int ms = 0;
-    while (analog_runs() && ms < ANALOG_WAIT_MS) { usleep(50000); ms += 50; }
-    if (analog_runs()) NOTE(TG_WARN, "OPENOFDM: analog kept the radio for %d s, nothing opened", ANALOG_WAIT_MS / 1000);
-    else if (launch_list() == 0) NOTE(TG_INFO, "OPENOFDM -> the channel list, %d ms after analog let go", ms);
-    else NOTE(TG_WARN, "OPENOFDM: the launch request cannot be written");
-    __atomic_store_n(&g_waiting, 0, __ATOMIC_RELEASE);
-    return NULL;
-}
-
 static void hook_set(void *self, int index)
 {
     if (g_row < 0 || index != g_row) { g_ew.set(self, index); return; }
-    if (analog_runs()) {
-        /* Analog first gives the radio back; the list opens when it has (until v0.2.2 the press was refused) */
-        pthread_t t;
-        if (__atomic_exchange_n(&g_waiting, 1, __ATOMIC_ACQ_REL)) NOTE(TG_INFO, "OPENOFDM: already waiting for analog");
-        else if (!leave_analog()) { NOTE(TG_WARN, "OPENOFDM: analog has the radio and cannot be asked to leave"); g_waiting = 0; }
-        else if (pthread_create(&t, NULL, wait_for_radio, NULL) != 0) { NOTE(TG_WARN, "OPENOFDM: no thread to wait for analog"); g_waiting = 0; }
-        else { pthread_detach(t); NOTE(TG_INFO, "OPENOFDM: analog asked to give the radio back"); }
-    }
+    if (analog_runs()) NOTE(TG_INFO, "OPENOFDM refused: analog has the radio");
     else if (launch_list() == 0) NOTE(TG_INFO, "OPENOFDM -> the channel list");
     else { NOTE(TG_WARN, "OPENOFDM pressed, but the launch request cannot be written"); return; }
     /* Posted, not called: the pressed row is still on the stack */
@@ -286,8 +252,6 @@ void ofdm_aircraft_paths(const char *launch, const char *lock)
 {
     snprintf(g_launch, sizeof g_launch, "%s", launch);
     snprintf(g_analog_lock, sizeof g_analog_lock, "%s", lock);
-    const char *slash = strrchr(lock, '/');
-    snprintf(g_analog_leave, sizeof g_analog_leave, "%.*s/analog-leave", slash ? (int)(slash - lock) : 1, slash ? lock : ".");
 }
 void *ofdm_hook_size(void) { return (void *)hook_size; }
 void *ofdm_hook_at(void) { return (void *)hook_at; }
@@ -353,7 +317,6 @@ void ofdm_aircraft_start(const tg_host *host)
     H = host;
     snprintf(g_launch, sizeof g_launch, "%s/%s", TG_PATH_RUN, TG_FILE_LAUNCH);
     snprintf(g_analog_lock, sizeof g_analog_lock, "%s/service.lock", TG_PATH_ANALOG_DIR);   /* the Analog mod's */
-    snprintf(g_analog_leave, sizeof g_analog_leave, "%s/analog-leave", TG_PATH_ANALOG_DIR);
     char buf[16384];
     const int fd = open("/system/build.prop", O_RDONLY | O_CLOEXEC);
     const ssize_t n = fd >= 0 ? read(fd, buf, sizeof buf - 1) : -1;

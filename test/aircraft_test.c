@@ -107,35 +107,22 @@ static void leaves_the_menu_alone_without_a_tile_to_copy(void) {
     set_fn()(NULL, STOCK);                                             /* no row was handed out: stock */
     CHECK(g_set_called == 1 && requests(text, sizeof text) == 0);
 }
-static void opens_the_list_once_analog_lets_go(void) {
+static void opens_nothing_while_analog_has_the_radio(void) {
     char text[64];
     fresh();
     ew_syms_t s = syms();
     CHECK(ofdm_aircraft_install(&s) == 1);
     at_fn()(NULL, STOCK);
-    char adir[100], lock[140];
-    snprintf(adir, sizeof adir, "/tmp/tg-ofdm-analog-XXXXXX");      /* the Analog mod's dir */
-    CHECK(mkdtemp(adir) != NULL);
-    snprintf(lock, sizeof lock, "%s/service.lock", adir);
+    char lock[100];
+    snprintf(lock, sizeof lock, "%s/.analog.lock", g_dir);      /* a dot name: not a request */
     const int fd = open(lock, O_RDWR | O_CREAT, 0644);
     CHECK(fd >= 0 && flock(fd, LOCK_EX) == 0);
     char prefix[100];
     snprintf(prefix, sizeof prefix, "%s/launch-", g_dir);
     ofdm_aircraft_paths(prefix, lock);
     set_fn()(NULL, STOCK);
-    CHECK(g_posted == 1 && g_set_called == 0);                                   /* the menus close */
-    usleep(300000);
-    CHECK(requests(text, sizeof text) == 0);                                      /* nothing opens while analog holds */
-    char leave[120];
-    snprintf(leave, sizeof leave, "%s/analog-leave", adir);
-    CHECK(access(leave, F_OK) == 0);                                              /* analog is asked to leave */
-    set_fn()(NULL, STOCK);                                                        /* a second press: still one waiter */
-    close(fd);                                                                    /* analog lets go */
-    usleep(400000);
-    CHECK(requests(text, sizeof text) == 1 && !strcmp(text, "open_ofdm\n"));     /* then the list opens, once */
-    unlink(leave);
-    unlink(lock);
-    rmdir(adir);
+    CHECK(g_posted == 1 && requests(text, sizeof text) == 0 && g_set_called == 0);   /* the menus close, nothing opens */
+    close(fd);
 }
 
 static void loads_the_tile_picture(void) {
@@ -162,7 +149,7 @@ int main(void) {
     ofdm_aircraft_paths(prefix, c);
     sits_above_another_mods_row();
     leaves_the_menu_alone_without_a_tile_to_copy();
-    opens_the_list_once_analog_lets_go();
+    opens_nothing_while_analog_has_the_radio();
     loads_the_tile_picture();
     snprintf(c, sizeof c, "rm -rf %s", g_dir);
     if (system(c) != 0) fails++;
