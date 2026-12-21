@@ -309,11 +309,7 @@ static S2_DEMOD_NOINLINE void s2_cp_follow_bank(struct s2_cp_follow *t, const ui
                 e[a] = fo_turn(y[a * (S2_DEM_GPRE_ANT_OFF / 4u)], p);
                 d = fo_smlald(e[a], fo_half(pc[a], fo_half(pc[a], s1[a])), d);
             }
-            if (n == 0u || n == 101u || n == 106u || n == 111u) {      /* continual pilots: 3/4 as strong */
-                for (uint32_t a = 0u; a < 4u; a++) {
-                    e[a] = fo_add(e[a], fo_top((int32_t)(int16_t)e[a] * 21845, ((int32_t)e[a] >> 16) * 21845));
-                }
-            }
+            /* the continual pilots at 0, 101, 106 and 111 are as strong as the comb pilots (measured in real.bin) */
             for (uint32_t a = 0u; a < 4u; a++) {
                 const uint32_t x = (d < 0) ? fo_sub(0u, e[a]) : e[a];
                 const uint32_t u = fo_half(s1[a], fo_half(s1[a], x));

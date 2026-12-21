@@ -577,15 +577,12 @@ static S2_DEMOD_NOINLINE void s2_ofdm_channel_gain_roots_range(const float *h2r,
     }
 }
 
-/* S2_DEMOD_SLIP: comb places at K = -444, 364, 404, 444 carry continual pilots of amp 1 (not 4/3);
- * scaling their roots by 4/3 removes the +33% gain error on neighboring carriers. */
+/* S2_DEMOD_SLIP: comb places at K = -444, 364, 404, 444 carry continual pilots. They were taken to be of amp 1 and
+ * scaled by 4/3; in real.bin they are as strong as the comb pilots (0.97 to 1.02 of them), so nothing is scaled. */
 static inline void s2_ofdm_comb_cp_amp(const struct s2_ofdm_demod *d, float *amp, int n0, int n1)
 {
-    static const uint8_t k_n[4] = { 0u, 101u, 106u, 111u };
+    (void)n0;
     if (!d->slip) return;
-    for (int i = 0; i < 4; i++) {
-        if ((int)k_n[i] >= n0 && (int)k_n[i] < n1) amp[k_n[i]] *= 1.33333333f;
-    }
     if (n1 == 112) amp[112] = amp[111];
 }
 

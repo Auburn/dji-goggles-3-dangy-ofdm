@@ -599,15 +599,12 @@ static S2_DEMOD_NOINLINE void s2_cp_mrc_engine_build_weights(struct s2_cp_mrc_en
         }
         if (poll_cb) poll_cb(poll_ctx);
 
-        /* 2. Per-antenna half-angle roots + CP-comb 4/3 amp fix + time-aligned Viterbi + division-free H_conj interp */
-        static const uint8_t k_cp_n[4] = { 0u, 101u, 106u, 111u };
+        /* 2. Per-antenna half-angle roots + time-aligned Viterbi + division-free H_conj interp (the continual pilots
+         * on comb places are as strong as the comb pilots, so nothing is scaled there) */
         for (uint32_t a = 0u; a < ants; a++) {
             if (poll_cb) poll_cb(poll_ctx);
             s2_ofdm_channel_gain_roots_range(e->h2_re[a], e->h2_im[a], e->h2_cnt,
                                              e->amp[a], e->ur[a], e->ui[a], 0, 112, 0);
-            if (e->slip_mode) {
-                for (int ci = 0; ci < 4; ci++) e->amp[a][k_cp_n[ci]] *= 1.33333333f;
-            }
             e->amp[a][112] = e->amp[a][111];
             if (poll_cb) poll_cb(poll_ctx);
             s2_cp_mrc_unwrap_viterbi_ant(e->amp[a], e->ur[a], e->ui[a], pil_r[a], pil_i[a]);
