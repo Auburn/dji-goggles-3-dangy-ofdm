@@ -28,12 +28,12 @@ Read tinkerglass' [safety notes](https://github.com/tinkerglass-org/tinkerglass/
 
 1. Open <https://dev.tinkerglass.org/app/> and connect the goggles by USB. Install tinkerglass (or update to the version it offers).
 2. **More → Developer mode** on, then tick **Show and install untrusted mods** (only for this page visit).
-3. **Mods**: find **OpenOFDM** (from fpvdangy), select it and install. **Try** keeps it until the next restart.
+3. **Mods**: find **OpenOFDM** (from fpvdangy), pick the newest version (**v0.2.2**) and install. **Try** keeps it until the next restart.
 4. On the goggles: **Apps → OpenOFDM**, pick your channel or press **Scan Now**. **BACK** leaves the mod and brings the DJI radio back.
 
 dev.tinkerglass.org is tinkerglass' development build; *untrusted* means not reviewed by tinkerglass yet.
 
-**Or on tinkerglass 0.4.0 (tinkerglass.org):** download the `tinkerglass-0.4.0-…` zip from [v0.2.0-experimental](https://github.com/fpvdangy/dji-goggles-3-dangy-ofdm/releases/tag/v0.2.0-experimental) (tinkerglass 0.4.0 with the mod built in), run `node serve.mjs`, open <http://localhost:5199/app/>, turn on Developer mode and tick OpenOFDM.
+**Or on tinkerglass 0.4.0 (tinkerglass.org):** download `tinkerglass-0.4.0-open-ofdm-0.2.2.zip` from the [latest release](https://github.com/fpvdangy/dji-goggles-3-dangy-ofdm/releases/latest) (tinkerglass 0.4.0 with the mod built in), run `node serve.mjs`, open <http://localhost:5199/app/>, turn on Developer mode and tick OpenOFDM.
 
 Step by step: [docs/INSTALL.md](docs/INSTALL.md)
 
