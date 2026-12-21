@@ -36,6 +36,12 @@ https://github.com/LAP87/OpenDJI
 
 Licensed under the MIT License.
 -------------------------------------------------------------------------------
+tinkerglass-mod-analog-n3-bz — Goggles N3 DSP reset through L1C (hook/n3_dsp_boot.h)
+Copyright (C) 2026 TamairNV
+https://github.com/zoladkow/tinkerglass-mod-analog-n3-bz
+
+Licensed under the GNU General Public License v3.0 or later (GPL-3.0-or-later).
+-------------------------------------------------------------------------------
 
 This is a modified version of tinkerglass-mod-open-ofdm by earlynerd
 (https://github.com/earlynerd/tinkerglass-mod-open-ofdm), changed in December 2026: see "Changes in this

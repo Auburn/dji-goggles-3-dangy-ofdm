@@ -6,10 +6,12 @@
 #include "ram_free.h"
 #include "tg_contract.h"
 #include "../hook/dsp_offload.h"
+#include "../hook/fe27_live.h"
 #include "../gen/tg_open_ofdm_contract.h"
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <math.h>
 #include <linux/usbdevice_fs.h>
 #include <poll.h>
 #include <pthread.h>
@@ -1025,6 +1027,117 @@ void radio_gain_again(int db) {
     __atomic_store_n(&g_again, 1, __ATOMIC_RELEASE);
 }
 
+#if TG_TUNE_LAYOUT == 2
+/* ---- dsp_live (test.txt): our DSP image left running after the dsp-test, looked at between two stream requests ----
+ * One question in a gap, once a second, after the stream's first 5 s: a NOOP, a copy of 16 KiB and one of 24 KiB from the
+ * sample ring into the DSP's memory, then 64 bytes of what arrived. The copy's rate comes from the difference of the
+ * two copies (the round trip cancels), against the 246 MB/s that four antennas at 30.72 MS/s need. */
+#define DSP_LIVE_RING 0x732f8000u       /* hook.c PK_RING_BASE */
+#define DSP_LIVE_DMEM 0x20000u          /* free in our image (the dsp-test's buffers) */
+static int g_dsp_live;                  /* atomic */
+static struct { unsigned step, looks; uint32_t noop, d16, d24, sum, fe_w0, fe_frames, fe_wait, fe_at;
+                  fe27_stats_t fs; uint64_t next_us; int dead; } g_dl;
+void radio_dsp_live(int on) { __atomic_store_n(&g_dsp_live, on, __ATOMIC_RELEASE); }
+
+static int dsp_live_step(void) {
+    static struct { req_t q; uint32_t ex[3]; } m;
+    static const char *const what[3] = { "NOOP", "copy of 16 KiB", "copy of 24 KiB" };
+    rsp_t r;
+    uint8_t body[64];
+    memset(&r, 0, sizeof r);
+    const unsigned s = g_dl.step % 4u;
+    for (struct usbdevfs_urb *u = NULL; R.out_busy && ioctl(R.fd, USBDEVFS_REAPURBNDELAY, &u) == 0; ) {
+        if (u == &g_out) R.out_busy = 0;
+        else g_early.u[g_early.wr++ % URBS] = u;
+    }
+    if (R.out_busy) return -1;
+    unsigned len;
+    /* 2: the DSP is the stream's front end (hook/fe27_run.h): its counters instead of a NOOP */
+    const int fe = __atomic_load_n(&g_dsp_live, __ATOMIC_ACQUIRE) == 2;
+    /* with the front end, the hook's fe27_stats_t (its address from the last status) in place of the DMEM look */
+    const int fs = fe && s == 3u && g_dl.fe_at != 0u;
+    if (s == 3u) {
+        m.q = (req_t){ MAGIC, CMD_READ, { fs ? g_dl.fe_at : DSP_DMEM_GLOBAL + DSP_LIVE_DMEM, 64u, 0u, 0u } };
+        len = (unsigned)sizeof m.q;
+    } else if (s == 0u && fe) {
+        m.q = (req_t){ MAGIC, CMD_DSP_CTL, { DSP_CTL_FE27, 2u, 0u, 0u } };
+        len = (unsigned)sizeof m.q;
+    } else {
+        m.q = (req_t){ MAGIC, CMD_DSP_CTL, { DSP_CTL_RPC, s ? DSP_OP_DDMA_IN : DSP_OP_NOOP, s ? DSP_LIVE_RING : 0u,
+                                             s ? DSP_LIVE_DMEM : 0u } };
+        m.ex[0] = s == 1u ? 16384u : s == 2u ? 24576u : 0u; m.ex[1] = m.ex[2] = 0u;
+        len = (unsigned)sizeof m;
+    }
+    if (submit(&g_out, R.ep_out, &m, (int)len) < 0) return -1;
+    R.out_busy = 1;
+    const uint32_t want_cmd = s == 3u ? CMD_READ : CMD_DSP_CTL, want_len = s == 3u ? 64u : (uint32_t)sizeof(dsp_ctl_rsp_t);
+    if (read_exact(&r, sizeof r) < 0 || r.magic != MAGIC || r.cmd != want_cmd || r.len != want_len ||
+        read_exact(body, r.len) < 0) {
+        fprintf(stderr, "dsp-live: no answer to the %s (cmd %u len %u): the stream ends here\n", s == 3u ? "read" : what[s],
+                (unsigned)r.cmd, (unsigned)r.len);
+        return -1;
+    }
+    g_dl.step++;
+    if (s < 3u) {
+        dsp_ctl_rsp_t c;
+        memcpy(&c, body, sizeof c);
+        if (r.status != 0u) {
+            fprintf(stderr, "dsp-live: the %s failed (status 0x%08x, rc %d, DSP status 0x%08x): our DSP no longer answers, "
+                    "no more looks\n", what[s], (unsigned)r.status, (int)c.w0, (unsigned)c.w1);
+            g_dl.dead = 1;
+            return 0;
+        }
+        if (s == 0u && fe) { g_dl.fe_w0 = c.w0; g_dl.fe_frames = c.w1; g_dl.fe_wait = c.cycles; g_dl.fe_at = c.a4; }
+        else if (s == 0u) g_dl.noop = c.cycles; else if (s == 1u) g_dl.d16 = c.cycles; else g_dl.d24 = c.cycles;
+        return 0;
+    }
+    if (fs) {
+        fe27_stats_t t;
+        _Static_assert(sizeof t == 64u, "fe27_stats_t: 64 bytes");
+        memcpy(&t, body, sizeof t);
+        if (t.magic != FE27_STATS_MAGIC) {
+            fprintf(stderr, "dsp-live: the hook's front-end numbers at 0x%08x not there (0x%08x)\n", (unsigned)g_dl.fe_at,
+                    (unsigned)t.magic);
+            return 0;
+        }
+        const uint32_t ds = t.samples - g_dl.fs.samples, df = t.frames - g_dl.fs.frames;
+        double cy[5], tot = 0.0;
+        for (unsigned k = 0; k < 5u; k++) {
+            cy[k] = ds ? 16.0 * (double)(uint32_t)(t.c[k] - g_dl.fs.c[k]) / (double)ds : 0.0;
+            tot += cy[k];
+        }
+        fprintf(stderr, "dsp-live: front end, cycles per output sample (budget 23.1): frame start %.1f, USB %.1f, "
+                "waits for the DSP %.1f, cache of the copies %.1f, read, pack and DC %.1f, total %.1f\n", cy[0], cy[1],
+                cy[2], cy[3], cy[4], tot);
+        /* (the frame start's parts, t.s[], are no longer timed by the hook: measured once, 2026-12-21) */
+        fprintf(stderr, "dsp-live: %.0f output samples a frame, weights unchanged in %u of %u frames\n",
+                df ? (double)ds / df : 0.0, (unsigned)(t.wskip - g_dl.fs.wskip), (unsigned)df);
+        g_dl.fs = t;
+        return 0;
+    }
+    unsigned nz = 0;
+    uint32_t sum = 0x811c9dc5u;
+    for (unsigned i = 0; i < 64u; i++) { nz += body[i] != 0; sum = (sum ^ body[i]) * 16777619u; }
+    const double d_us = ((double)g_dl.d24 - (double)g_dl.d16) / 624.0;
+    char rate[48];
+    if (d_us > 0.0) snprintf(rate, sizeof rate, "%.0f MB/s", 8192.0 / d_us);
+    else snprintf(rate, sizeof rate, "unknown (24 KiB not slower)");
+    fprintf(stderr, "dsp-live: look %u: NOOP %.2f us, copy 16 KiB %.1f us, 24 KiB %.1f us, so %s from the ring (four antennas "
+            "need 246 MB/s); %u of 64 bytes copied not 0, %s\n", ++g_dl.looks, g_dl.noop / 624.0, g_dl.d16 / 624.0,
+            g_dl.d24 / 624.0, rate, nz, g_dl.looks > 1u && sum == g_dl.sum ? "the same as the last look (stale)" : "new data");
+    g_dl.sum = sum;
+    if (fe)
+        fprintf(stderr, "dsp-live: front end %s, %u frames through the DSP, longest wait for a block %.1f us, fails %u%s\n",
+                (g_dl.fe_w0 & 1u) ? "on" : "OFF", g_dl.fe_frames, g_dl.fe_wait / 624.0, g_dl.fe_w0 >> 16,
+                (g_dl.fe_w0 >> 8) & 0xffu ? ((g_dl.fe_w0 >> 8 & 0xffu) == 3u ? " (last: a block late)" :
+                                             (g_dl.fe_w0 >> 8 & 0xffu) == 4u ? " (last: the op did not end)" :
+                                             (g_dl.fe_w0 >> 8 & 0xffu) == 2u ? " (last: the DSP busy)" :
+                                             (g_dl.fe_w0 >> 8 & 0xffu) == 6u ? " (last: its copy out to SHARERAM wrong)" :
+                                             " (last: other)") : "");
+    return 0;
+}
+#endif
+
 static int stream(void) {
     R.piece = 0; R.beat = 0;
     R.head = R.off = R.len = 0; R.pos = 0; R.run++; R.have = R.queued = R.out_busy = 0;
@@ -1036,7 +1149,25 @@ static int stream(void) {
     more.a[3] |= IQP_F_CONTINUE;
     last.a[0] = R.small ? IQP_SMALL_URB / IQP_SMALL_BYTES : 1; last.a[3] = (last.a[3] | IQP_F_CONTINUE) & ~IQP_F_KEEP;
     if (ask(&q) < 0) return -1;
+#if TG_TUNE_LAYOUT == 2
+    g_dl.next_us = 0;
+#endif
     while (!__atomic_load_n(&R.stop, __ATOMIC_ACQUIRE)) {
+#if TG_TUNE_LAYOUT == 2
+        /* No look while the DSP is the stream's front end (2): each look ends the pipelined requests for a while. (It
+         * did not cause the picture bursts of 2026-12-21: no samples were lost, and they stayed without it) */
+        if (__atomic_load_n(&g_dsp_live, __ATOMIC_ACQUIRE) == 1 && !g_dl.dead) {
+            const uint64_t t = now_us();
+            if (!g_dl.next_us) g_dl.next_us = t + 5000000u;
+            else if (t >= g_dl.next_us) {
+                g_dl.next_us = t + 1000000u;
+                const req_t next = with_fields(more);
+                if (chunk(&q, NULL) < 0 || dsp_live_step() < 0 || ask(&next) < 0) return -1;
+                q = next;
+                continue;
+            }
+        }
+#endif
         const int want = __atomic_load_n(&R.gain_want, __ATOMIC_RELAXED);
         const int again = __atomic_load_n(&g_again, __ATOMIC_ACQUIRE);
         if (want == R.gain_now && !again) {
@@ -1278,7 +1409,12 @@ static int dsp_stage_buf(uint32_t dst_addr, const uint8_t *src, uint32_t len) {
         rsp_t r;
         if (bulk_in(rx, sizeof rx, 3000) != (int)sizeof r) return -1;
         memcpy(&r, rx, sizeof r);
-        if (r.magic != MAGIC || r.cmd != CMD_DSP_STAGE || r.status != 0u) return -1;
+        if (r.magic != MAGIC || r.cmd != CMD_DSP_STAGE || r.status != 0u) {
+            /* 0xdead0001: a hook without the DSP commands; 0xe0000010: an address outside the staging areas */
+            fprintf(stderr, "radio: DSP staging refused at 0x%08x (cmd=%u st=0x%08x)\n",
+                    (unsigned)(dst_addr + off), (unsigned)r.cmd, (unsigned)r.status);
+            return -1;
+        }
         if (r.len > 0u && r.len <= sizeof rx) {
             if (bulk_in(rx, sizeof rx, 3000) != (int)r.len) return -1;
         }
@@ -1319,48 +1455,10 @@ static uint8_t *dsp_read_file(const char *path, uint32_t max_len, uint32_t *out_
     return buf;
 }
 
-int radio_dsp_load(const char *boot_path, const char *rpc_path, uint32_t *boot_cyc) {
-    if (R.fd < 0 || R.running) return -1;
-    uint32_t boot_len = 0u, rpc_len = 0u;
-    uint8_t *boot = dsp_read_file(boot_path, DSP_BOOT_MAX, &boot_len);
-    uint8_t *rpc  = dsp_read_file(rpc_path, DSP_STAGE_MAX, &rpc_len);
-    if (!boot || !rpc) {
-        fprintf(stderr, "radio: cannot read DSP images (%s, %s)\n", boot_path, rpc_path);
-        free(boot); free(rpc);
-        return -1;
-    }
-    int rc = -1;
-    for (int t = 1; t <= 3 && rc != 0; t++) {
-        if (dsp_stage_buf(DSP_BOOT_ADDR, boot, boot_len) != 0 ||
-            dsp_stage_buf(DSP_STAGE_ADDR, rpc, rpc_len) != 0) break;
-        dsp_ctl_rsp_t rsp;
-        memset(&rsp, 0, sizeof rsp);
-        uint32_t st = 1u;
-        if (dsp_ctl_xfer(DSP_CTL_BOOT, 0u, 0u, 0u, NULL, &rsp, &st) == 0 &&
-            st == 0u && rsp.w0 == DSP_RPC_MAGIC) {
-            if (boot_cyc) *boot_cyc = rsp.cycles;
-            if (t > 1) fprintf(stderr, "radio: clean-room DSP booted on try %d\n", t);
-            rc = 0;
-        } else {
-            fprintf(stderr, "radio: clean-room DSP boot failed (st=0x%08x magic=0x%08x), try %d of 3\n", st, rsp.w0, t);
-        }
-    }
-    free(boot);
-    free(rpc);
-    return rc;
-}
-
-int radio_dsp_write(uint32_t dmem_off, const void *buf, uint32_t len) {
-    if (R.fd < 0 || R.running || dmem_off > DSP_DMEM_SIZE || len > DSP_DMEM_SIZE - dmem_off) return -1;
-    return dsp_stage_buf(DSP_DMEM_GLOBAL + dmem_off, (const uint8_t *)buf, len);
-}
-
-int radio_dsp_read(uint32_t dmem_off, void *buf, uint32_t len) {
-    if (R.fd < 0 || R.running || dmem_off > DSP_DMEM_SIZE || len > DSP_DMEM_SIZE - dmem_off) return -1;
-    uint8_t *dst = (uint8_t *)buf;
+static int dsp_mem_read(uint32_t addr, uint8_t *dst, uint32_t len) {
     for (uint32_t off = 0u; off < len;) {
         const uint32_t chunk = (len - off > 4096u) ? 4096u : (len - off);
-        const req_t q = { MAGIC, CMD_READ, { DSP_DMEM_GLOBAL + dmem_off + off, chunk, 0u, 0u } };
+        const req_t q = { MAGIC, CMD_READ, { addr + off, chunk, 0u, 0u } };
         uint8_t hdr_b[64];
         rsp_t r;
         if (bulk(R.ep_out, (void *)&q, sizeof q, 2000) != (int)sizeof q) return -1;
@@ -1377,6 +1475,91 @@ int radio_dsp_read(uint32_t dmem_off, void *buf, uint32_t len) {
     return 0;
 }
 
+/* The first 64 bytes of a staged image read back: something else in the radio writing there shows up here */
+static int dsp_stage_check(const char *what, uint32_t addr, const uint8_t *img, uint32_t len) {
+    uint8_t got[64];
+    const uint32_t n = len < sizeof got ? len : (uint32_t)sizeof got;
+    if (dsp_mem_read(addr, got, n) != 0) {
+        fprintf(stderr, "radio: DSP %s at 0x%08x could not be read back\n", what, (unsigned)addr);
+        return -1;
+    }
+    for (uint32_t i = 0u; i < n; i++) {
+        if (got[i] != img[i]) {
+            fprintf(stderr, "radio: DSP %s at 0x%08x changed after staging (byte %u: 0x%02x, sent 0x%02x)\n",
+                    what, (unsigned)addr, (unsigned)i, got[i], img[i]);
+            return -1;
+        }
+    }
+    return 0;
+}
+
+int radio_dsp_load(const char *boot_path, const char *rpc_path, uint32_t *boot_cyc) {
+    if (R.fd < 0 || R.running) return -1;
+    uint32_t boot_len = 0u, rpc_len = 0u;
+    uint8_t *boot = dsp_read_file(boot_path, DSP_BOOT_MAX, &boot_len);
+    uint8_t *rpc  = dsp_read_file(rpc_path, DSP_STAGE_MAX, &rpc_len);
+    if (!boot || !rpc) {
+        fprintf(stderr, "radio: cannot read DSP images (%s, %s)\n", boot_path, rpc_path);
+        free(boot); free(rpc);
+        return -1;
+    }
+    int rc = -1;
+#if TG_TUNE_LAYOUT == 2
+    /* The N3: through the L1C trampoline (hook/n3_dsp_boot.h) only. (The Goggles 3's sequence from the radio's main core,
+     * never needed and a risk to the radio, is no longer in the hook) */
+    const int tries = 1;
+#else
+    const int tries = 3;
+#endif
+    for (int t = 1; t <= tries && rc != 0; t++) {
+        if (dsp_stage_buf(DSP_BOOT_ADDR, boot, boot_len) != 0 ||
+            dsp_stage_buf(DSP_STAGE_ADDR, rpc, rpc_len) != 0) break;
+        if (dsp_stage_check("loader", DSP_BOOT_ADDR, boot, boot_len) != 0 ||
+            dsp_stage_check("image", DSP_STAGE_ADDR, rpc, rpc_len) != 0) break;
+        dsp_ctl_rsp_t rsp;
+        memset(&rsp, 0, sizeof rsp);
+        uint32_t st = 1u;
+#if TG_TUNE_LAYOUT == 2
+        const uint32_t method = (t == 1) ? 0u : 2u;
+#else
+        const uint32_t method = 0u;
+#endif
+        const int xr = dsp_ctl_xfer(DSP_CTL_BOOT, method, 0u, 0u, NULL, &rsp, &st);
+#if TG_TUNE_LAYOUT == 2
+        if (xr == 0) {
+            const uint32_t d = rsp.a4, step = (d >> 16) & 0xffu;
+            fprintf(stderr, "radio: N3 DSP boot %s: %s, L1C calls %u, resets %u, magic 0x%08x, status 0x%08x, %u cycles\n",
+                    method == 0u ? "through L1C" : "from the main core",
+                    step == 1u ? "not firmware 01.00.0900 (hook word differs)" : step == 3u ? "running" : "no answer",
+                    (unsigned)(d & 0xffu), (unsigned)((d >> 8) & 0xffu), (unsigned)rsp.w0, (unsigned)rsp.w1,
+                    (unsigned)rsp.cycles);
+            if (step == 1u) t = tries;                    /* another firmware: do not touch it from the main core either */
+        }
+#endif
+        if (xr == 0 && st == 0u && rsp.w0 == DSP_RPC_MAGIC) {
+            if (boot_cyc) *boot_cyc = rsp.cycles;
+            if (t > 1) fprintf(stderr, "radio: clean-room DSP booted on try %d\n", t);
+            rc = 0;
+        } else {
+            fprintf(stderr, "radio: clean-room DSP boot failed (st=0x%08x magic=0x%08x), try %d of %d\n",
+                    st, rsp.w0, t, tries);
+        }
+    }
+    free(boot);
+    free(rpc);
+    return rc;
+}
+
+int radio_dsp_write(uint32_t dmem_off, const void *buf, uint32_t len) {
+    if (R.fd < 0 || R.running || dmem_off > DSP_DMEM_SIZE || len > DSP_DMEM_SIZE - dmem_off) return -1;
+    return dsp_stage_buf(DSP_DMEM_GLOBAL + dmem_off, (const uint8_t *)buf, len);
+}
+
+int radio_dsp_read(uint32_t dmem_off, void *buf, uint32_t len) {
+    if (R.fd < 0 || R.running || dmem_off > DSP_DMEM_SIZE || len > DSP_DMEM_SIZE - dmem_off) return -1;
+    return dsp_mem_read(DSP_DMEM_GLOBAL + dmem_off, (uint8_t *)buf, len);
+}
+
 int radio_dsp_rpc(uint32_t op, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4,
                   uint32_t *exec_cyc, uint32_t *out_a4) {
     if (R.fd < 0 || R.running) return -1;
@@ -1388,6 +1571,19 @@ int radio_dsp_rpc(uint32_t op, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a
     if (out_a4) *out_a4 = rsp.a4;
     return 0;
 }
+
+#if TG_TUNE_LAYOUT == 2
+int radio_dsp_fe27(uint32_t on, uint32_t *w0, uint32_t *frames, uint32_t *wait_max) {
+    if (R.fd < 0 || R.running) return -1;
+    dsp_ctl_rsp_t rsp;
+    uint32_t st = 1u;
+    if (dsp_ctl_xfer(DSP_CTL_FE27, on, 0u, 0u, NULL, &rsp, &st) < 0) return -1;
+    if (w0) *w0 = rsp.w0;
+    if (frames) *frames = rsp.w1;
+    if (wait_max) *wait_max = rsp.cycles;
+    return st == 0u ? 0 : -1;
+}
+#endif
 
 int radio_dsp_halt(void) {
     if (R.fd < 0 || R.running) return -1;

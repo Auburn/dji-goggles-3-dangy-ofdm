@@ -48,6 +48,37 @@ Step by step: [docs/INSTALL.md](docs/INSTALL.md)
 
 Advanced settings: [docs/SETTINGS.md](docs/SETTINGS.md)
 
+## Goggles N3 (branch `feat/goggles-n3`, bench tests only)
+
+> [!WARNING]
+> **Early work on one pair of goggles. Bench and side-by-side tests only: do not fly with it.**
+
+- **Goggles:** DJI Goggles N3, firmware **01.00.0900** (platform `zv300`). The Goggles 3 build is unchanged.
+- **Build:** a tinkerglass checkout with N3 support (tested at commit `79b643f`, after v0.4.0):
+  `./tg dev pack --dir=<this repository> --platform=zv300` gives `out/tinkerglass-mod-zv300.zip`.
+- **What works:** 720p60 wideband with the E3T engine. All four antennas (R0, R1, A2, A3) are combined, with weights that follow the signal; no antenna is preferred by name.
+- **How it differs from the Goggles 3:**
+
+| | Goggles 3 | Goggles N3 |
+|---|---|---|
+| Engine | DSP or E3T | E3T only (the on-chip engine's addresses are known for the Goggles 3 only) |
+| Antennas | 1, or 2 to 4 with the DSP engine | always all four |
+| Resampling to 27 MS/s | the radio chip's own resampler | the radio sends 30.72 MS/s, resampled in software or on the DSP |
+| Stock receiver taking the radio back | not an issue | stopped by a small stub in radio RAM (from OpenN3Display) |
+| Screen | retuned to 60 Hz | fixed 60 Hz panel, nothing to retune |
+| Recording button | Record | OK |
+| Headband antennas | yes | none |
+
+- **DSP front end (test, off by default):** the radio's DSP combines the antennas, removes DC, resamples to 27 MS/s, and clamps and packs 6+6-bit samples. The radio's ARM core then only copies words.
+  - Turn it on with `dsp_live=1` in `OPENOFDM/test.txt` on the SD card.
+  - A self-test runs first. If it fails, the mod falls back to the path without the DSP.
+  - First run: 0 % samples lost, EVM −19 to −22 dB (4+4 bits: about −17 dB).
+- **Open:**
+  - The goggles' CPU is above 90 %, so recording has no room yet.
+  - A few decoder queue drops at the start of each channel.
+
+Notes: [docs/N3-TODO.md](docs/N3-TODO.md) · [docs/N3-DSP-MIGRATION.md](docs/N3-DSP-MIGRATION.md) · [docs/N3-IMPROVEMENT-ITEMS.md](docs/N3-IMPROVEMENT-ITEMS.md)
+
 ## Results
 
 - **Latency:** about 3 ms behind the HDZero Goggle 2 on the same flashes (own bench +2.6 ms with lossy DVR, Spacebug's LED bench +2.6 ms).
@@ -74,6 +105,7 @@ Read [AGENTS.md](AGENTS.md) first.
 - **Spacebug**: testing and latency measurements.
 - **Decoder:** [Auburn/fpvDROID](https://github.com/Auburn/fpvDROID) and [gilankpam/kepyur](https://github.com/gilankpam/kepyur) (`GPL-2.0`).
 - **Platform and hook:** [tinkerglass](https://github.com/tinkerglass-org/tinkerglass), [OpenDJI](https://github.com/LAP87/OpenDJI); Sparrow2 DSP tracking work by lukdmine (see [NOTICE](NOTICE)).
+- **Goggles N3:** tinkerglass-mod-analog PR #33 (addresses), [OpenN3Display](https://github.com/nitinbngowda/OpenN3Display) by nitinbngowda (seize gate, scan slot), [TamairNV/analog-n3](https://github.com/TamairNV/analog-n3) (DSP boot through L1C, `GPL-3.0-or-later`).
 - **OSD font:** [betaflight-configurator](https://github.com/betaflight/betaflight-configurator) (`GPL-3.0`).
 
 ## License

@@ -981,6 +981,7 @@ struct ofdm_frontend {
     ofdm_datalink_t dl;
 
     uint64_t   frames, dropped, held;
+    struct { uint32_t bad, strct, overlap, told, lock, ok; } dg;   /* why frames were given up, for the log (counts only) */
     uint64_t   track_us, rot_us, eq_us, wait_us;
     double     evm_acc;
     link_evm_t evm_seen;
@@ -1050,7 +1051,7 @@ static void fe_fresh_symbols(ofdm_frontend_t *fe) {
 }
 
 static void fe_eq_reset(ofdm_frontend_t *fe, int is_lock, int is_moved, uint32_t move_n) {
-    if (!is_lock && fe->in_frame) fe->dropped++;
+    if (!is_lock && fe->in_frame) { fe->dropped++; fe->dg.lock++; }
     fe->in_frame = 0;
     fe->rows_emitted = 0;
     fe->special_run = 0;
@@ -2197,7 +2198,7 @@ static void fe_start_frame(ofdm_frontend_t *fe, uint64_t s, int picture) {
     fe->frame_syms = fe->frame_bad = fe->frame_noise = 0;
     fe->picture.run = 0;
     fe->picture.header = seen;
-    if (fe->in_frame) fe->dropped++;
+    if (fe->in_frame) { fe->dropped++; fe->dg.overlap++; }
     fe->in_frame = 1;
     fe->have_start = 1;
     fe->frame_start = start;
@@ -2373,7 +2374,7 @@ static void fe_equalize_in(ofdm_frontend_t *fe, uint64_t slot) {
 
     fe_start_frame(fe, s, picture);
     if (fe->in_frame && !fe->frame_sched && !vm_symbol(&fe->vtx_mode, (int)(s - fe->frame_start), picture)) {
-        fe->in_frame = 0; fe->dropped++;
+        fe->in_frame = 0; fe->dropped++; fe->dg.strct++;
     }
 
     const ofdm_mode_t *m = vm_mode(&fe->vtx_mode);
@@ -2404,10 +2405,11 @@ static void fe_equalize_in(ofdm_frontend_t *fe, uint64_t slot) {
         if (fe->n_cells >= ofdm_mode_stream(m) || s == fe->frame_start + (uint64_t)m->frame + OFDM_TAIL_END + 1u) {
             fe->in_frame = 0;
             if ((fe->frame_sched && 2 * fe->frame_bad > fe->frame_syms) || 2 * fe->frame_noise > fe->frame_syms) {
-                fe->dropped++;
+                fe->dropped++; fe->dg.bad++;
             } else {
                 __atomic_store_n(&fe->frames, fe->frames + 1u, __ATOMIC_RELAXED);
                 deliver = 1;
+                fe->dg.ok++;
             }
         }
     }
@@ -2416,7 +2418,7 @@ static void fe_equalize_in(ofdm_frontend_t *fe, uint64_t slot) {
         fe->told_packets = fe->dl.osd.packets;
         const ofdm_mode_t *tm = told_mode_from_osd(&fe->dl.osd, fe->band);
         if (tm && vm_told(&fe->vtx_mode, tm)) {
-            if (fe->in_frame) { fe->in_frame = 0; fe->dropped++; }
+            if (fe->in_frame) { fe->in_frame = 0; fe->dropped++; fe->dg.told++; }
             fe_mode_changed(fe);
             return;
         }
@@ -2962,6 +2964,14 @@ const ofdm_osd_t *ofdm_frontend_osd(const ofdm_frontend_t *fe) {
     return &fe->dl.osd;
 }
 
+/* Why frames were given up since the last call, then reset (this receiver's own counts; view.c's "pictures" line) */
+int ofdm_frontend_diag(ofdm_frontend_t *fe, char *out, size_t cap) {
+    const int n = snprintf(out, cap, "gave up: bad=%u struct=%u overlap=%u told=%u lock=%u; delivered=%u",
+                           fe->dg.bad, fe->dg.strct, fe->dg.overlap, fe->dg.told, fe->dg.lock, fe->dg.ok);
+    memset(&fe->dg, 0, sizeof fe->dg);
+    return n;
+}
+
 void ofdm_frontend_antenna_changed(ofdm_frontend_t *fe) {
     if (!fe || !fe->locked) return;
     fe_fresh_symbols(fe);
@@ -3040,7 +3050,7 @@ void ofdm_frontend_push_s2_pkt(ofdm_frontend_t *fe, uint32_t sym_idx, uint8_t ph
     fe_start_frame(fe, s, picture);
     if (fe->in_frame && !fe->frame_sched && !vm_symbol(&fe->vtx_mode, (int)(s - fe->frame_start), picture)) {
         fe->in_frame = 0;
-        fe->dropped++;
+        fe->dropped++; fe->dg.strct++;
     }
 
     const ofdm_mode_t *m = vm_mode(&fe->vtx_mode);
@@ -3069,10 +3079,11 @@ void ofdm_frontend_push_s2_pkt(ofdm_frontend_t *fe, uint32_t sym_idx, uint8_t ph
         if (fe->n_cells >= ofdm_mode_stream(m) || s == fe->frame_start + (uint64_t)m->frame + OFDM_TAIL_END + 1u) {
             fe->in_frame = 0;
             if ((fe->frame_sched && 2 * fe->frame_bad > fe->frame_syms) || 2 * fe->frame_noise > fe->frame_syms) {
-                fe->dropped++;
+                fe->dropped++; fe->dg.bad++;
             } else {
                 __atomic_store_n(&fe->frames, fe->frames + 1u, __ATOMIC_RELAXED);
                 deliver = 1;
+                fe->dg.ok++;
             }
         }
     }
@@ -3081,7 +3092,7 @@ void ofdm_frontend_push_s2_pkt(ofdm_frontend_t *fe, uint32_t sym_idx, uint8_t ph
         fe->told_packets = fe->dl.osd.packets;
         const ofdm_mode_t *tm = told_mode_from_osd(&fe->dl.osd, fe->band);
         if (tm && vm_told(&fe->vtx_mode, tm)) {
-            if (fe->in_frame) { fe->in_frame = 0; fe->dropped++; }
+            if (fe->in_frame) { fe->in_frame = 0; fe->dropped++; fe->dg.told++; }
             fe_mode_changed(fe);
             return;
         }

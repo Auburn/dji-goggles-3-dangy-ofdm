@@ -783,6 +783,9 @@ static void pk_antenna_scale(uint32_t peak)
  * copies into the table again; a radio start brings the calibration back. Forced mode 2 on antenna 1 gave clean pairs
  * at once (2026-12-09). */
 #define L1C_CAL_RESULT(a) (TG_CAL_RESULT_G2 + (a) * 0x24u)  /* group 2, + 0x90 receive mode, + 0x94.. taps, + 0xb0 valid */
+#if PK_N3
+static uint32_t g_cal_st[ANTENNAS][2], g_cal_have;   /* each antenna's I/Q correction as first seen (+0xa4, +0xa8) */
+#endif
 COLD static void pk_cal_align(void)
 {
     for (uint32_t i = 0; i < ANTENNAS; i++) {
@@ -799,11 +802,32 @@ COLD static void pk_cal_align(void)
             REG32(L1C_CAL_MODE(i) + 0x10u) = 2048u << 16;
             g_win_old = WIN_PREPARED;
         }
-        /* test (view.c, OPENOFDM/test.txt cal=0): no I/Q correction on any antenna, all four alike */
-        if (REG32(0x611fff04u) == 0x7e57ca10u && REG32(L1C_CAL_RESULT(i) + 0xb0u)) {
-            REG32(L1C_CAL_RESULT(i) + 0xa4u) = 0u;
-            REG32(L1C_CAL_RESULT(i) + 0xa8u) = 2048u;
-            g_win_old = WIN_PREPARED;
+        /* test (view.c, OPENOFDM/test.txt cal): 0x7e57ca10 no I/Q correction, 0x7e57ca11 the start-up one turned round
+         * (2 x none - it), anything else the start-up one as first seen; all four alike */
+        {
+            const uint32_t r = L1C_CAL_RESULT(i), t = REG32(0x611fff04u);
+            if (REG32(r + 0xb0u)) {
+                if (!((g_cal_have >> i) & 1u)) {
+                    g_cal_st[i][0] = REG32(r + 0xa4u);
+                    g_cal_st[i][1] = REG32(r + 0xa8u);
+                    g_cal_have |= 1u << i;
+                }
+                uint32_t im = g_cal_st[i][0], re = g_cal_st[i][1];
+                if (t == 0x7e57ca10u)      { im = 0u; re = 2048u; }
+                else if (t == 0x7e57ca11u) { im = 0u - im; re = 4096u - re; }
+                else if (t == 0x7e57ca12u) {
+                    /* the view's trim (cal=3): im, re for each antenna at 0x611fff08, a sum at +0x28; else the start-up one */
+                    uint32_t sum = t;
+                    for (uint32_t k = 0u; k < 2u * ANTENNAS; k++) sum += REG32(0x611fff08u + 4u * k);
+                    const uint32_t ti = REG32(0x611fff08u + 8u * i), tr = REG32(0x611fff0cu + 8u * i);
+                    if (sum == REG32(0x611fff28u) && tr - 1600u <= 1000u && ti + 400u <= 800u) { im = ti; re = tr; }
+                }
+                if (REG32(r + 0xa4u) != im || REG32(r + 0xa8u) != re) {
+                    REG32(r + 0xa4u) = im;
+                    REG32(r + 0xa8u) = re;
+                    g_win_old = WIN_PREPARED;
+                }
+            }
         }
 #endif
         if ((e & 0xffffu) || ((e >> 16) & 0xffu) != 3u) continue;    /* not calibrated, or mode 2 already */
@@ -1783,6 +1807,10 @@ COLD static void n3_gain_look(uint32_t resumed)
 }
 #endif
 
+#if PK_N3
+#include "fe27_run.h"
+#endif
+
 COLD static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_mask, uint32_t n,
                                       uint32_t flags)
 {
@@ -1802,13 +1830,28 @@ COLD static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_m
     if (frames == 0u) frames = 256u;
     uint32_t cached;
     uint8_t *const buf0 = pk_buffers(flags, &cached);
-    const uint32_t frame_bytes = iqp_frame_bytes(fmt, n);
+    uint32_t frame_bytes = iqp_frame_bytes(fmt, n);
     const uint32_t mrc4 = (cp_on && (flags & IQP_F_FOUR) && ant_mask == 0x0fu) ? 1u : 0u;
     if (cp_on && frame_bytes > CP_OUT_SLOT_MAX) cp_on = 0u;
 #if PK_N3
     const uint32_t n3m = mrc4;          /* combined at 30.72 MS/s: a record in, a byte out, no resampling here */
+    /* or on the DSP (fe27_run.h), to 27 MS/s: whole blocks of 1536 records in, 1350 samples out; n is the frame's out */
+    const uint32_t fe = n3m && g_fe.on && ((dsp_rpc_mbox_t *)(uintptr_t)DSP_MBOX_GLOBAL)->magic == DSP_RPC_MAGIC;
+    uint32_t fe_in = 0u;
+    if (fe) {
+        g_fe.six = 1u;                      /* N3 DSP path: 6+6 bits always (4+4 held the link at about -17 dB) */
+        const uint32_t nb_max = FE27_MAX_BLK66;
+        uint32_t nb = n / FE27_BLK_IN;
+        if (nb < 1u) nb = 1u;
+        if (nb > nb_max) nb = nb_max;
+        fe_in = nb * FE27_BLK_IN;
+        n = nb * FE27_BLK_OUT;
+        fmt = IQP_FMT_IQ66_27M;
+        frame_bytes = iqp_frame_bytes(fmt, n);
+    }
 #else
     const uint32_t n3m = 0u;
+    const uint32_t fe = 0u, fe_in = 0u;
 #endif
     const uint32_t r27 = cp_on && !n3m; /* the CP resamples to 27 MS/s */
     const uint32_t m27 = mrc4 && !n3m;
@@ -1945,7 +1988,7 @@ COLD static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_m
         /* A receiver pause lies ahead: the frame that reaches it ends there, and the next
          * one says how many samples the pause swallowed. While the pause is still being
          * measured, nothing past it is read. */
-        uint32_t take = n, hold = 0u;
+        uint32_t take = fe ? fe_in : n, hold = 0u;
         if (g_pk_gw.open || g_pk_gw.pend_ms != 0u) {
             const uint32_t at = g_pk_gw.open ? g_pk_gw.pos : g_pk_gw.pend_pos;
             uint32_t d = (at >= rd) ? at - rd : at + PK_RING_LEN - rd;
@@ -1964,7 +2007,7 @@ COLD static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_m
                 }
             } else {
                 const uint32_t mrc_adv_p = m27 ? (take + QUAD_STEP(g_mrc_ph, take)) : 0u;
-                const uint32_t need_d = m27 ? ((mrc_adv_p + 4u) * 8u) : r27 ? ofdm27_in_bytes(take) : n * 4u * stride;
+                const uint32_t need_d = m27 ? ((mrc_adv_p + 4u) * 8u) : r27 ? ofdm27_in_bytes(take) : (fe ? fe_in : n) * 4u * stride;
                 if (d < need_d) {
                     if (m27) {
                         const uint32_t rec = d / 8u;
@@ -2068,6 +2111,75 @@ COLD static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_m
         const uint32_t shift_max = (fmt == IQP_FMT_IQ66_27M) ? IQP_SHIFT_MAX_IQ66
                                  : (fmt == IQP_FMT_IQ88_27M) ? IQP_SHIFT_MAX_IQ88 : IQP_SHIFT_MAX_IQ44;
 #if PK_N3
+        if (fe) {
+            /* The DSP front end: started for the frame's whole blocks, then (while it works) the level and the next weights
+             * here and the last frame to USB, then each block's slot packed as it comes. A block not whole before a pause
+             * is skipped (the records said lost); a failure ends the stream and the next one is the path below */
+            const uint32_t c0 = REG32(DWT_CYCCNT);
+            const uint32_t *const ring = (const uint32_t *)(uintptr_t)PK_RING_BASE;
+            const uint32_t nb = take / FE27_BLK_IN;
+            if (nb == 0u || (rd & 15u)) {
+                const uint32_t skip = (rd & 15u) ? 1u : take;
+                rd = (rd + skip * 8u) % PK_RING_LEN;
+                lost += skip;
+                other = 1u;
+                continue;
+            }
+            const uint32_t tin = nb * FE27_BLK_IN, tout = nb * FE27_BLK_OUT;
+            if (shift > shift_max) shift = 8u;              /* (6+6 bits: from there to its own, as 4+4) */
+            /* (its parts, measured 2026-12-21: DSP writes 0.15, cache 0.18, level 1.66, weights 2.12 cycles a sample;
+             * their timers gave their room to the 6+6-bit pack: s[] stays 0) */
+            if (!fe27_start(PK_RING_BASE, PK_RING_LEN, rd, nb, &g_mrc4, shift)) { fe27_fail(); ok = 0; break; }
+            if (cached) pk_dcache_all(SCB_DCISW);
+            uint32_t peak = fe27_level(&g_mrc4.wr01, ring, PK_RING_LEN, rd, tin);
+            ap_mrc4_frame(&g_mrc4, ring, PK_RING_LEN, rd, tin - 3u, !other, g_mrc_wap);
+            other = 0u;
+            int sent = 0;
+            const uint32_t u0 = REG32(DWT_CYCCNT);
+            g_fe_stats.c[0] += (uint32_t)(u0 - c0) >> 4;
+            g_fe_stats.frames++;
+            if (cp_prev) {
+                sent = usb_send_all(dev, cp_prev, frame_bytes);
+                usb_cycles += (uint32_t)(REG32(DWT_CYCCNT) - u0);
+                cp_prev = (uint8_t *)0;
+            }
+            g_fe_stats.c[1] += (uint32_t)(REG32(DWT_CYCCNT) - u0) >> 4;
+            const uint32_t limit = 2u * g_pk_gw.cpt;      /* 2 ms for a block of 50 us */
+            uint32_t good = 1u;     /* (after a USB error too: the DSP ends its op, in step with this core) */
+            fe27_words_begin(buf + sizeof(*fh));
+            for (uint32_t b = 0u; good && b < nb; b++)       /* a block: 2025 bytes of 6+6 bits, one after the other */
+                good = fe27_block(limit);
+            fe27_words_end();
+            if (good) good = fe27_end(limit);
+            if (!good) fe27_fail();
+            if (!good || sent < 0) { ok = 0; break; }
+            cycles += (uint32_t)(REG32(DWT_CYCCNT) - c0);
+            rd = (rd + tin * 8u) % PK_RING_LEN;
+            if (tin < 1024u) peak = g_pk_peak;
+            else             g_pk_peak = peak;
+            fh->magic = IQP_MAGIC;
+            fh->seq   = g_pk_seq++;
+            fh->fmt   = (uint8_t)(fmt | (gap ? IQP_FMT_PAUSE : 0u) | (g_mrc4.ref << 4));
+            fh->shift = (uint8_t)shift;
+            fh->n     = (uint16_t)tout;
+            const uint32_t hdr_peak = g_mrc4.have ? g_mrc4.rf_peak : peak >> 3;
+            fh->peak  = (uint16_t)(hdr_peak > 0xffffu ? 0xffffu : hdr_peak);
+            fh->lost  = ((lost + gap) * 225u) / 256u;   /* at 27 MS/s */
+            st.lost   += lost;
+            st.paused += gap;
+            lost = 0u;
+            gap  = 0u;
+            /* 6+6 bits: the peak (of one record in 32, about 3.3 sigma) taken half again: iqp_pick_shift's IQ66 window, set
+             * for the Goggles 3's peak of every 16th sample, then keeps sigma at 3.6..11 steps of 32 with its hysteresis (SQNR
+             * 22 dB and up; at the top the clip at 2.8 sigma, 0.5 % of the samples), not up to 16 (clipped at 2 sigma). */
+            shift = iqp_pick_shift(fmt, g_fe.six ? peak + (peak >> 1) : peak, shift);
+            cp_prev = buf;
+            cp_slot ^= 1u;
+            st.frames++;
+            st.samples += tout;
+            g_fe_stats.samples += tout;
+            continue;
+        }
         if (n3m) {
             /* Four combined to 4 bits at 30.72 MS/s: the CP the frame's tail, this core its head (MRC_AP_SHARE, which moves so
              * that both end together) and the level; then the last frame to USB while the CP still works */
@@ -2530,10 +2642,12 @@ static void raw_test(void *dev, uint32_t windows, uint32_t ant_mask, uint32_t fl
 }
 #endif
 
-#if TG_CAPS_S2
-/* ---- Clean-room CEVA-XC Radio DSP helpers (receive DSP only; Goggles 3 addresses, contract.json caps.s2) ---- */
+#if TG_CAPS_S2 || PK_N3
+/* ---- Clean-room CEVA-XC Radio DSP helpers (receive DSP only; Goggles 3 addresses, contract.json caps.s2).
+ * The N3 has the boot and RPC commands too (not the on-chip engines): its DSP is reset through L1C (n3_dsp_boot.h). ---- */
 static uint32_t g_dsp_boot_cyc;
 
+#if !PK_N3
 COLD static void dsp_spin(uint32_t n)
 {
     for (volatile uint32_t i = 0u; i < n; i++) __asm__ volatile("nop");
@@ -2560,6 +2674,7 @@ COLD static void dsp_clk_init(void)
     REG32(DSP_PMU_CLK_SEL)    = 0x00c00080u;
     REG32(DSP_PMU_UNLOCK_REG) = 0u;
 }
+#endif
 
 COLD static int dsp_stage_range_ok(uint32_t addr, uint32_t len)
 {
@@ -2571,6 +2686,60 @@ COLD static int dsp_stage_range_ok(uint32_t addr, uint32_t len)
     if (addr >= DSP_DMEM_GLOBAL && end <= DSP_DMEM_GLOBAL + DSP_DMEM_SIZE) return 1;
     return 0;
 }
+
+#if PK_N3
+#include "n3_dsp_boot.h"
+
+/* The N3's boot (DSP_CTL_BOOT): no halt and no clock setup from this core, the DSP runs at stock's clock.
+ * method 0: through the L1C trampoline (n3_dsp_boot.h); method 2: the Goggles 3's register sequence from this core,
+ * once, as a fallback the view asks for separately (it may hang the radio; a restart undoes it).
+ * *diag: bits 0-7 trampoline calls seen (max 255), 8-15 boots it did, 16-23 the step it ended at (1 = not fw 0900,
+ * 2 = no magic, 3 = magic), 24-31 the method + 1. */
+COLD static int dsp_boot_n3(uint32_t base, uint32_t method, uint32_t *boot_cyc_out, uint32_t *diag)
+{
+    dsp_rpc_mbox_t *const mb = (dsp_rpc_mbox_t *)(uintptr_t)DSP_MBOX_GLOBAL;
+    const uint32_t m = (method == 2u) ? 2u : 0u;
+    uint32_t calls = 0u, boots = 0u, step = 2u;
+    pk_ring_stop(base);
+    pk_cycle_counter_start();
+    const uint32_t hw = REG32(N3_DSP_HOOK_ADDR);
+    if (hw != N3_DSP_HOOK_ORIG && hw != N3_DSP_HOOK_PATCH) {
+        *diag = ((m + 1u) << 24) | (1u << 16);
+        return -1;
+    }
+    mb->magic  = 0u;
+    mb->cmd_op = 0u;
+    mb->status = 0u;
+    __asm__ volatile("dsb sy" ::: "memory");
+    const uint32_t t0 = REG32(DWT_CYCCNT);
+    /* method 2 (the Goggles 3's resets from this core) is gone: never needed, it might hang the radio, and its room went
+     * to the 6+6-bit pack (2026-12-21). It answers "no answer" */
+    if (m == 0u) {
+        for (uint32_t i = 0u; i < N3_DSP_TRAMP_WORDS; i++) REG32(N3_DSP_TRAMP_ADDR + 4u * i) = n3_dsp_tramp[i];
+        REG32(N3_DSP_TRIG_ADDR) = 0u;
+        __asm__ volatile("dsb sy\n\tisb sy" ::: "memory");
+        const uint32_t c0 = REG32(N3_DSP_TICK_ADDR), b0 = REG32(N3_DSP_BOOTS_ADDR);
+        REG32(N3_DSP_HOOK_ADDR) = N3_DSP_HOOK_PATCH;
+        __asm__ volatile("dsb sy" ::: "memory");
+        REG32(N3_DSP_TRIG_ADDR) = DSP_BOOT_ADDR;
+        __asm__ volatile("dsb sy" ::: "memory");
+        for (uint32_t t = 0u; t < 300u && mb->magic != DSP_RPC_MAGIC; t++) VTASK_DELAY(1);
+        REG32(N3_DSP_TRIG_ADDR) = 0u;                 /* not pulsed yet: it must not fire later */
+        REG32(N3_DSP_HOOK_ADDR) = N3_DSP_HOOK_ORIG;   /* the stock call again; the trampoline stays unused in RAM */
+        __asm__ volatile("dsb sy" ::: "memory");
+        calls = REG32(N3_DSP_TICK_ADDR) - c0;
+        boots = REG32(N3_DSP_BOOTS_ADDR) - b0;
+    }
+    const uint32_t dt = REG32(DWT_CYCCNT) - t0;
+    __asm__ volatile("dsb sy" ::: "memory");
+    const int ok = (mb->magic == DSP_RPC_MAGIC);
+    if (ok) step = 3u;
+    g_dsp_boot_cyc = dt;
+    if (boot_cyc_out) *boot_cyc_out = dt;
+    *diag = ((m + 1u) << 24) | (step << 16) | ((boots > 255u ? 255u : boots) << 8) | (calls > 255u ? 255u : calls);
+    return ok ? 0 : -1;
+}
+#else
 
 COLD static int dsp_boot_clean(uint32_t base, uint32_t *boot_cyc_out)
 {
@@ -2604,6 +2773,7 @@ COLD static int dsp_boot_clean(uint32_t base, uint32_t *boot_cyc_out)
     if (boot_cyc_out) *boot_cyc_out = dt;
     return (mb->magic == DSP_RPC_MAGIC) ? 0 : -1;
 }
+#endif
 
 COLD static int dsp_rpc_call(uint32_t op, uint32_t a0, uint32_t a1, uint32_t a2,
                              uint32_t a3, uint32_t a4, uint32_t *exec_cyc_out)
@@ -2765,7 +2935,7 @@ COLD static void odji_sdr_task(void *arg)
             send_rsp(opened, CMD_RESTORE_DIGITAL, 0u, &ok, 4u);
             break;
         }
-#if TG_CAPS_S2
+#if TG_CAPS_S2 || PK_N3
         case CMD_DSP_STAGE: {
             const uint32_t addr = req->a0;
             const uint32_t len  = req->a1;
@@ -2787,8 +2957,14 @@ COLD static void odji_sdr_task(void *arg)
             if (req->a0 == DSP_CTL_STATUS) {
                 r.w0 = mb->magic; r.w1 = mb->status; r.cycles = g_dsp_boot_cyc; r.a4 = mb->a4;
             } else if (req->a0 == DSP_CTL_BOOT) {
+#if PK_N3
+                uint32_t diag = 0u;
+                const int rc = dsp_boot_n3(get_live_dump_base(), req->a1, &r.cycles, &diag);
+                r.w0 = mb->magic; r.w1 = mb->status; r.a4 = diag;   /* the N3: how the boot went (dsp_boot_n3) */
+#else
                 const int rc = dsp_boot_clean(get_live_dump_base(), &r.cycles);
                 r.w0 = mb->magic; r.w1 = mb->status; r.a4 = mb->a4;
+#endif
                 if (rc != 0) st = 0xe0000011u;
             } else if (req->a0 == DSP_CTL_RPC) {
                 uint32_t a2 = 0u, a3 = 0u, a4 = 0u;
@@ -2799,8 +2975,25 @@ COLD static void odji_sdr_task(void *arg)
                 const int rc = dsp_rpc_call(req->a1, req->a2, req->a3, a2, a3, a4, &r.cycles);
                 r.w0 = (uint32_t)rc; r.w1 = mb->status; r.a4 = mb->a4;
                 if (rc != 0) st = 0xe0000020u | (uint32_t)(-rc);
+#if PK_N3
+            } else if (req->a0 == DSP_CTL_FE27) {
+                if (req->a1 < 2u) {
+                    fe27_reset();
+                    g_fe.on = (req->a1 == 1u && mb->magic == DSP_RPC_MAGIC && mb->cmd_op == 0u) ? 1u : 0u;
+                    g_fe.frames = g_fe.why = g_fe.wait_max = 0u;
+                    for (uint32_t k = 0u; k < sizeof g_fe_stats / 4u; k++)       /* no memset in this image */
+                        ((volatile uint32_t *)&g_fe_stats)[k] = 0u;
+                    g_fe_stats.magic = FE27_STATS_MAGIC;
+                    if (req->a1 == 1u && !g_fe.on) st = 0xe0000013u;
+                }
+                /* a4: where the view reads fe27_stats_t */
+                r.w0 = g_fe.on | g_fe.why << 8 | g_fe.fails << 16; r.w1 = g_fe.frames; r.cycles = g_fe.wait_max;
+                r.a4 = (uint32_t)(uintptr_t)&g_fe_stats;
+#endif
             } else if (req->a0 == DSP_CTL_HALT) {
-                dsp_halt();
+#if !PK_N3
+                dsp_halt();                             /* the N3: no reset from this core; a radio reset stops it */
+#endif
                 mb->magic = 0u;
                 __asm__ volatile("dsb sy" ::: "memory");
             } else {

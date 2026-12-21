@@ -34,6 +34,7 @@ typedef struct {
     void (*antenna_changed)(ofdm_frontend_t *fe);
     void (*status)(const ofdm_frontend_t *fe, ofdm_status_t *out);
     const ofdm_osd_t *(*osd)(const ofdm_frontend_t *fe);
+    int (*diag)(ofdm_frontend_t *fe, char *out, size_t cap);   /* why frames were given up (each receiver its own) */
 } ofdm_rx_t;
 
 extern const ofdm_rx_t OFDM_RX[OFDM_RX_N];

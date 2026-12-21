@@ -97,5 +97,9 @@ int  radio_dsp_read(uint32_t dmem_off, void *buf, uint32_t len);
 int  radio_dsp_rpc(uint32_t op, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4,
                    uint32_t *exec_cyc, uint32_t *out_a4);
 int  radio_dsp_halt(void);
+#if TG_TUNE_LAYOUT == 2
+int  radio_dsp_fe27(uint32_t on, uint32_t *w0, uint32_t *frames, uint32_t *wait_max);  /* DSP_CTL_FE27: 0 off, 1 on, 2 ask */
+void radio_dsp_live(int on);            /* N3, test.txt dsp_live: look at our running DSP between stream requests */
+#endif
 uint64_t now_us(void);
 #endif

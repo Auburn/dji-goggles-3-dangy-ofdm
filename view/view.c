@@ -657,7 +657,71 @@ static void first_in_line(int prio);
 /* Tests chosen on the card, no new build: OPENOFDM/test.txt, lines "key=value" (2026-12-20). cp=0: no second core
  * (one antenna at 30.72 MS/s); ant=0..3 (R0 R1 A3 A2): that antenna alone; ant_test=1: each antenna alone in turn
  * after 20 s, 12 s each, then the choice again; filter_ab=1: stock filter first, wide after 20 s */
-static struct { int cp_off, ant, ant_test, filter_ab, cpmode, cal; } g_test = { 0, -1, 0, 0, 0, 1 };   /* without test.txt: all four combined (N3: on its second core) */
+/* cal=3 (test.txt): each antenna's I/Q correction trimmed from its own measured balance, all four alike (2026-12-21).
+ * The cal=2 run fits gain dB = g0 - 20 log10(re/2048) within 0.05 dB and a phase of about -1/2048 rad a step of im */
+static struct {
+    int have, done, steps;              /* the values below hold; this stream decided; trims this session */
+    int32_t re[4], im[4];               /* what the stream uses (the hook's 0x611fff08..) */
+    double acc[21];                     /* the iq sums since 3 s into the stream (ap_mrc4.h g_ap_iqs) */
+    double phmin[4], phmax[4];
+    double ph[4][16];                   /* each 2 s reading's phase (degrees), for the median */
+    unsigned lines, nph;
+    int32_t st_re[4], st_im[4];         /* the radio's own (start-up) correction: iq_trim.txt is this goggles' only if they match */
+} g_trim;
+static double trim_median(const double *v, unsigned n) {
+    double s[16];
+    for (unsigned i = 0; i < n; i++) {
+        unsigned j = i;
+        for (; j > 0 && s[j - 1] > v[i]; j--) s[j] = s[j - 1];
+        s[j] = v[i];
+    }
+    return (n & 1u) ? s[n / 2] : 0.5 * (s[n / 2 - 1] + s[n / 2]);
+}
+/* From the stream's sums: each antenna's gain and phase, and its next correction (0.7 of the way, steps of at most 150
+ * and 120). The phase from the median of the 2 s readings when there are 3 or more (one noisy reading moves it little),
+ * half the step when they spread over 6 degrees; all four alike. 1 when one is worth a restart: an image over -35 dB and a
+ * step of 6 or more. The new ones are saved for the next session, with the radio's own values as this goggles' mark */
+static int iq_trim_step(void) {
+    int restart = 0;
+    char t[400];
+    size_t at = (size_t)snprintf(t, sizeof t, "open_ofdm: iq trim (%u lines):", g_trim.lines);
+    for (int a = 0; a < 4; a++) {
+        const double n = g_trim.acc[20], mi = g_trim.acc[a] / n, mq = g_trim.acc[4 + a] / n;
+        const double pii = (g_trim.acc[16 + a] + g_trim.acc[8 + a]) / (2.0 * n) - mi * mi;
+        const double pqq = (g_trim.acc[16 + a] - g_trim.acc[8 + a]) / (2.0 * n) - mq * mq;
+        const double piq = g_trim.acc[12 + a] / n - mi * mq;
+        if (n <= 0.0 || pii <= 0.0 || pqq <= 0.0) continue;
+        const double r = piq / sqrt(pii * pqq), g = 10.0 * log10(pii / pqq);
+        const double ph_all = asin(r < -1.0 ? -1.0 : r > 1.0 ? 1.0 : r);
+        const double ph = g_trim.nph >= 3u ? trim_median(g_trim.ph[a], g_trim.nph) / 57.29578 : ph_all;
+        const double e2 = sqrt((pii - pqq) * (pii - pqq) + 4.0 * piq * piq) / (2.0 * (pii + pqq));
+        const double img = e2 > 1e-6 ? 20.0 * log10(e2) : -120.0;
+        const int held = g_trim.phmax[a] - g_trim.phmin[a] > 6.0;      /* noisy: half the step */
+        double dre = 0.7 * ((double)g_trim.re[a] * pow(10.0, g / 20.0) - (double)g_trim.re[a]);
+        double dim = (held ? 0.35 : 0.7) * (-2048.0 * sin(ph));
+        dre = dre > 150.0 ? 150.0 : dre < -150.0 ? -150.0 : dre;
+        dim = dim > 120.0 ? 120.0 : dim < -120.0 ? -120.0 : dim;
+        int re = g_trim.re[a] + (int)lrint(dre), im = g_trim.im[a] + (int)lrint(dim);
+        re = re < 1600 ? 1600 : re > 2600 ? 2600 : re;
+        im = im < -400 ? -400 : im > 400 ? 400 : im;
+        const int worth = img > -35.0 && (abs(re - g_trim.re[a]) >= 6 || abs(im - g_trim.im[a]) >= 6);
+        if (at < sizeof t)
+            at += (size_t)snprintf(t + at, sizeof t - at, " %s gain=%+.2fdB ph=%+.1f%s img=%.1fdB re %d>%d im %d>%d%s",
+                                   (const char *[]){ "R0", "R1", "A3", "A2" }[a], g, ph * 57.29578, held ? "(spread, half)" : "",
+                                   img, g_trim.re[a], worth ? re : g_trim.re[a], g_trim.im[a], worth ? im : g_trim.im[a], worth ? " *" : "");
+        if (worth) { g_trim.re[a] = re; g_trim.im[a] = im; restart = 1; }
+    }
+    fprintf(stderr, "%s%s\n", t, restart ? (g_trim.steps < 3 ? "; again with these" : "; kept (3 steps)") : "; kept");
+    FILE *f = fopen(SD_LOG_DIR "/iq_trim.txt", "w");
+    if (f) {
+        fprintf(f, "SIG %d %d %d %d %d %d %d %d\n", g_trim.st_re[0], g_trim.st_im[0], g_trim.st_re[1], g_trim.st_im[1],
+                g_trim.st_re[2], g_trim.st_im[2], g_trim.st_re[3], g_trim.st_im[3]);
+        for (int a = 0; a < 4; a++) fprintf(f, "%s %d %d\n", (const char *[]){ "R0", "R1", "A3", "A2" }[a], g_trim.re[a], g_trim.im[a]);
+        fclose(f);
+    }
+    return restart;
+}
+static struct { int cp_off, ant, ant_test, filter_ab, cpmode, cal, dsp_test, dsp_live, dsp_fe; } g_test = { 0, -1, 0, 0, 0, 1, 0, 0, 1 };   /* without test.txt: all four combined (N3: on its second core) */
 static void test_read(void) {
     FILE *f = fopen(SD_LOG_DIR "/test.txt", "r");
     if (!f) { fprintf(stderr, "open_ofdm: tests: none (" SD_LOG_DIR "/test.txt absent)\n"); return; }
@@ -669,12 +733,20 @@ static void test_read(void) {
         else if (sscanf(ln, " ant = %d", &v) == 1) g_test.ant = v >= 0 && v < 4 ? v : -1;
         else if (sscanf(ln, " filter_ab = %d", &v) == 1) g_test.filter_ab = !!v;
         else if (sscanf(ln, " cpmode = %d", &v) == 1) g_test.cpmode = v & 63;
-        else if (sscanf(ln, " cal = %d", &v) == 1) g_test.cal = !!v;
+        else if (sscanf(ln, " cal = %d", &v) == 1) g_test.cal = v < 0 ? 0 : v > 3 ? 3 : v;   /* 2: a cycle, 3: the trim (g_trim) */
+        else if (sscanf(ln, " dsp_test = %d", &v) == 1) g_test.dsp_test = !!v;   /* once, at the start: the DSP test (dsp-test) into the log */
+        else if (sscanf(ln, " dsp_live = %d", &v) == 1) g_test.dsp_live = !!v;
+        else if (sscanf(ln, " dsp_fe = %d", &v) == 1) g_test.dsp_fe = !!v;     /* N3, with dsp_live: 0 keeps the DSP out of the stream */
     }
     fclose(f);
     if (g_test.ant >= 0 || g_test.ant_test) g_test.cp_off = 1;     /* one antenna: not through the combining */
-    fprintf(stderr, "open_ofdm: tests: cp=%d ant=%d ant_test=%d filter_ab=%d cpmode=%d cal=%d\n", !g_test.cp_off,
-            g_test.ant, g_test.ant_test, g_test.filter_ab, g_test.cpmode, g_test.cal);
+#if TG_TUNE_LAYOUT != 2
+    g_test.dsp_live = 0;                                           /* the Goggles 3 resets its radio after the test */
+#endif
+    if (g_test.dsp_live) g_test.dsp_test = 1;
+    fprintf(stderr, "open_ofdm: tests: cp=%d ant=%d ant_test=%d filter_ab=%d cpmode=%d cal=%d dsp_test=%d dsp_live=%d dsp_fe=%d\n", !g_test.cp_off,
+            g_test.ant, g_test.ant_test, g_test.filter_ab, g_test.cpmode, g_test.cal, g_test.dsp_test, g_test.dsp_live,
+            g_test.dsp_fe);
 }
 static const char *g_filter_tag = "stock";    /* the receive filter now, for the spectrum line */
 #define SD_LOG_MAX (8u << 20)
@@ -1879,6 +1951,7 @@ static int live_revive(live_ctx_t *ctx, revive_t *rv, const char *hook_path, con
     return r;
 }
 
+static int run_dsp_test(const char *hook_path, const char *boot_path, const char *rpc_path, const char *fe_path, int keep);
 static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain_db, int show_osd, const char *hook_path) {
     const int auto_band = (band_sel < 0);
     ofdm_band_t band = auto_band ? OFDM_BAND_WIDE : (ofdm_band_t)band_sel;
@@ -1890,6 +1963,27 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
     }
     sd_log_tee();
     test_read();
+    {
+        static int dsp_done;
+        if (g_test.dsp_test && !dsp_done) {
+            dsp_done = 1;
+            /* the mod's assets sit next to its hook image (/data or /vendor, wherever it is installed) */
+            char dir[256], boot[280], rpc[280];
+            snprintf(dir, sizeof dir, "%s", hook_path);
+            char *slash = strrchr(dir, '/');
+            if (slash) *slash = 0;
+            snprintf(boot, sizeof boot, "%s/dsp_boot.bin", dir);
+            snprintf(rpc, sizeof rpc, "%s/dsp_rpc_fe.bin", dir);
+            /* dsp_rpc_fe.bin = dsp_rpc.bin + OP_FE27; with its test file, the test also checks the front end */
+            char fe[280];
+            snprintf(fe, sizeof fe, "%s/fe27_test.bin", dir);
+            const int have_fe = access(rpc, R_OK) == 0 && access(fe, R_OK) == 0;
+            if (!have_fe) snprintf(rpc, sizeof rpc, "%s/dsp_rpc.bin", dir);
+            fprintf(stderr, "dsp-test: start (%s)%s%s\n", dir, have_fe ? ", front-end check" : "",
+                    g_test.dsp_live ? ", our DSP stays on for the stream" : "");
+            run_dsp_test(hook_path, boot, rpc, have_fe ? fe : NULL, g_test.dsp_live);
+        }
+    }
 
     char lockp[256], cells_wish[256];
     snprintf(cells_wish, sizeof cells_wish, "%s/%s", (run_dir && run_dir[0]) ? run_dir : "/tmp", CELLS_WISH);
@@ -2006,6 +2100,8 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
      * 4-bit I/Q at 30.72 MS/s, the frame split between the two cores. n3_cp_off: back to the hook's choice of one
      * antenna at 30.72 MS/s (test.txt cp=0, the stream did not start, or the USB did not keep up) */
     int n3_cp_off = TG_CAPS_CP && g_test.cp_off;
+    /* Goggles N3, the radio's DSP as the front end: 6+6-bit samples (IQP_F_FE66; 4+4 bits held the link at about
+     * -17 dB even at 2 m). The hook takes 6+6 bits there always (hook.c); the flag only says so */
     /* Goggles N3, one antenna (no combining): an antenna that decodes 3 dB worse than another, measured, counts 12 dB less
      * in the hook's choice (IQP_F_DOUBT), whichever it is: its meter may read it strong while it hears mostly noise */
     int n3_doubt = -1;
@@ -2106,6 +2202,9 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
                            (eff_bw == 30) ? RADIO_FLAGS_OFDM30 :
                            (eff_bw == 270) ? RADIO_FLAGS_OFDM27_CP : RADIO_FLAGS_OFDM27_HW;
         if (!use_nco) r_flags &= ~IQP_F_NCO_500K;
+#if TG_TUNE_LAYOUT == 2 && !TG_CAPS_WIDE
+        if (eff_bw == 270) r_flags |= IQP_F_FE66;   /* the hook takes it on its DSP path only */
+#endif
         /* Wideband quad diversity uses MRC4 (IQP_F_FOUR) when CP is active, with IQP_F_ANT_SLOW as
          * graceful fallback if CP is absent and HW 27M runs on a single-antenna ring. */
         const uint32_t div_flag = (eff_bw == 20 || eff_bw == 30 || (!TG_CAPS_WIDE && !TG_CAPS_CP)) ? IQP_F_ANT_SLOW : (IQP_F_FOUR | IQP_F_ANT_SLOW);
@@ -2115,7 +2214,71 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
          * low, Q11, 2048 = none). The hook's pk_cal_align resets one out of range; a radio start brings them back */
         /* cal=0 (test.txt): the hook's tune leaves out every antenna's I/Q correction, all four alike (hook.c
          * pk_cal_align), as the ones with one (A3, A2) decoded 3..7 dB worse (18:17, 18:19 runs) */
-        if (radio_poke(0x611fff04u, g_test.cal ? 0u : 0x7e57ca10u)) fprintf(stderr, "open_ofdm: cal test not written\n");
+        /* cal=2: each stream the next of the start-up correction, none, and the start-up one turned round (all four
+         * alike), 20 s each: which way the I/Q balance of each antenna goes, in one run (2026-12-21) */
+        uint32_t cal_w = g_test.cal ? 0u : 0x7e57ca10u;
+        if (g_test.cal == 2) {
+            static unsigned cal_n;
+            const unsigned ph = cal_n++ % 3u;
+            cal_w = ph == 0u ? 0u : ph == 1u ? 0x7e57ca10u : 0x7e57ca11u;
+            fprintf(stderr, "open_ofdm: cal cycle: %s\n", (const char *[]){ "start-up", "none", "turned round" }[ph]);
+        }
+        if (g_test.cal == 3) {
+            if (!g_trim.have) {     /* the saved trim, else what the radio uses now (the start-up correction) */
+                /* what the radio uses now: its start-up correction, or our trim if an earlier open this boot set it */
+                int32_t now_re[4], now_im[4];
+                for (unsigned a = 0; a < 4u; a++) {
+                    uint32_t im = 0, re = 2048;
+                    (void)radio_peek((uint32_t)TG_CAL_RESULT_G2 + a * 0x24u + 0xa4u, &im);
+                    (void)radio_peek((uint32_t)TG_CAL_RESULT_G2 + a * 0x24u + 0xa8u, &re);
+                    now_im[a] = (int16_t)im; now_re[a] = (int32_t)re;
+                }
+                FILE *tf = fopen(SD_LOG_DIR "/iq_trim.txt", "r");
+                int got = 0, sig = 0;
+                int32_t s[8] = { 0 };
+                if (tf) {
+                    char ln[128];
+                    while (got < 4 && fgets(ln, sizeof ln, tf)) {
+                        if (sscanf(ln, " SIG %d %d %d %d %d %d %d %d", &s[0], &s[1], &s[2], &s[3], &s[4], &s[5], &s[6], &s[7]) == 8) sig = 1;
+                        else if (sscanf(ln, "%*s %d %d", &g_trim.re[got], &g_trim.im[got]) == 2) got++;
+                    }
+                    fclose(tf);
+                }
+                /* the file is this goggles' if its mark is the radio's own correction, or the radio already uses its trim
+                 * (opened before in this boot). A file without a mark (before 2026-12-21) is taken once and marked now */
+                const char *why = "from the radio";
+                if (got == 4) {
+                    int mine = 1, in_use = 1;
+                    for (int a = 0; a < 4; a++) {
+                        if (s[2 * a] != now_re[a] || s[2 * a + 1] != now_im[a]) mine = 0;
+                        if (g_trim.re[a] != now_re[a] || g_trim.im[a] != now_im[a]) in_use = 0;
+                    }
+                    if (!sig) { mine = 1; why = "saved (no mark yet: marked with this radio's)"; }
+                    else if (mine || in_use) why = "saved";
+                    if (sig && !mine && !in_use) { got = 0; why = "from the radio (iq_trim.txt is another goggles', not used)"; }
+                }
+                for (int a = 0; a < 4; a++) {
+                    g_trim.st_re[a] = sig && got == 4 ? s[2 * a] : now_re[a];
+                    g_trim.st_im[a] = sig && got == 4 ? s[2 * a + 1] : now_im[a];
+                    if (got < 4) { g_trim.re[a] = now_re[a]; g_trim.im[a] = now_im[a]; }
+                }
+                g_trim.have = 1;
+                fprintf(stderr, "open_ofdm: iq trim: %s R0 %d,%d R1 %d,%d A3 %d,%d A2 %d,%d (re,im)\n", why,
+                        g_trim.re[0], g_trim.im[0], g_trim.re[1], g_trim.im[1], g_trim.re[2], g_trim.im[2], g_trim.re[3], g_trim.im[3]);
+            }
+            uint32_t sum = 0x7e57ca12u;
+            for (unsigned a = 0; a < 4u; a++) {
+                (void)radio_poke(0x611fff08u + 8u * a, (uint32_t)g_trim.im[a]);
+                (void)radio_poke(0x611fff0cu + 8u * a, (uint32_t)g_trim.re[a]);
+                sum += (uint32_t)g_trim.im[a] + (uint32_t)g_trim.re[a];
+            }
+            (void)radio_poke(0x611fff28u, sum);
+            cal_w = 0x7e57ca12u;
+            memset(g_trim.acc, 0, sizeof g_trim.acc);
+            for (int a = 0; a < 4; a++) { g_trim.phmin[a] = 1e9; g_trim.phmax[a] = -1e9; }
+            g_trim.lines = 0; g_trim.nph = 0; g_trim.done = 0;
+        }
+        if (radio_poke(0x611fff04u, cal_w)) fprintf(stderr, "open_ofdm: cal test not written\n");
         /* cpmode (test.txt) to the second core, read by it between jobs: 1 its interrupts held off in each job, 2 the ring
          * read without its cache window */
         if (TG_CAPS_CP && radio_poke(0x611fff00u, 0x7e570000u | (uint32_t)g_test.cpmode))
@@ -2126,8 +2289,11 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
             int ok = 1;
             for (unsigned k = 0; k < 5 && ok; k++) ok = radio_peek(at + 4u * k, &w[k]) == 0;
             if (!ok) { fprintf(stderr, "open_ofdm: cal %u: unread\n", a); continue; }
-            fprintf(stderr, "open_ofdm: cal %u: mode=%08x taps=%08x %08x %08x iq re=%d im=%d\n", a, w[0], w[1], w[2], w[3],
-                    (int16_t)(w[4] >> 16), (int16_t)(w[4] & 0xffffu));
+            uint32_t rq[3] = { 0 };     /* the correction in use (L1C_CAL_RESULT + 0xa4 im, + 0xa8 re, + 0xb0 valid) */
+            for (unsigned k = 0; k < 3; k++) (void)radio_peek((uint32_t)TG_CAL_RESULT_G2 + a * 0x24u + (k < 2 ? 0xa4u + 4u * k : 0xb0u), &rq[k]);
+            fprintf(stderr, "open_ofdm: cal %u: mode=%08x taps=%08x %08x %08x iq re=%d im=%d, in use re=%d im=%d valid=%u\n", a,
+                    w[0], w[1], w[2], w[3], (int16_t)(w[4] >> 16), (int16_t)(w[4] & 0xffffu), (int)rq[1], (int)rq[0],
+                    (unsigned)rq[2]);
         }
 #endif
         const uint32_t doubt_flag = (!TG_CAPS_WIDE && n3_doubt >= 0) ? IQP_F_DOUBT(n3_doubt) : 0u;
@@ -2173,6 +2339,9 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
             continue;
         }
         const uint8_t first_fmt = first_f->u.h.fmt & IQP_FMT_MASK;
+        fprintf(stderr, "open_ofdm: asked flags 0x%08x (6-bit %s), the radio sent fmt %u (%s)\n", (unsigned)r_flags,
+                (r_flags & IQP_F_FE66) ? "asked" : "not asked", (unsigned)first_fmt,
+                first_fmt == IQP_FMT_IQ66_27M ? "6+6 bits" : first_fmt == IQP_FMT_IQ44_27M ? "4+4 bits" : "other");
         /* One sum or two is the hook's choice (what it sends tells which one runs, also one left by a viewer that was
          * killed): the other one takes the radio to be loaded anew. Once a setting, so that a file that is missing does
          * not go round and round. */
@@ -2204,7 +2373,7 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
                                 (first_fmt == IQP_FMT_IQ44_30M) ? RADIO_RATE_OFDM30 : RADIO_RATE_OFDM20;
         const int is_hw27 = (first_st.hw27 != 0u);
         /* Goggles N3: the four combined by the radio's two cores, 4 bits at 30.72 MS/s as one antenna's stream */
-        const int is_mrc = !TG_CAPS_WIDE && first_st.mrc != 0u && first_fmt == IQP_FMT_IQ44_30M;
+        const int is_mrc = !TG_CAPS_WIDE && first_st.mrc != 0u && (first_fmt == IQP_FMT_IQ44_30M || first_fmt == IQP_FMT_IQ44_27M || first_fmt == IQP_FMT_IQ66_27M);   /* 27: on the DSP */
         if ((n3_mode & 1) && !(first_fmt == IQP_FMT_IQ66_27M && is_hw27)) {
             fprintf(stderr, "open_ofdm: the hook did not take 27 MS/s (fmt %u, hw27 %d): without it\n", first_fmt, is_hw27);
             radio_done();
@@ -2217,9 +2386,10 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
 #endif
         const char *bw_tag = (first_fmt == IQP_FMT_PAIR55) ? "bw5-30M-pair" : (first_fmt == IQP_FMT_IQ88_27M) ? "bw5-27M-cp88" :
                              (first_fmt == IQP_FMT_IQ66_27M && is_hw27) ? "bw5-27M-hw66" :
+                             (first_fmt == IQP_FMT_IQ66_27M && is_mrc) ? "bw5-27M-dsp6" :
                              (first_fmt == IQP_FMT_IQ66_27M && cur_div) ? "bw5-27M-mrc4" :
                              (first_fmt == IQP_FMT_IQ66_27M) ? "bw5-27M-cp66" :
-                             (first_fmt == IQP_FMT_IQ44_27M) ? (is_hw27 ? "bw5-27M-hw" : "bw5-27M-cp") :
+                             (first_fmt == IQP_FMT_IQ44_27M) ? (is_mrc ? "bw5-27M-dsp4" : is_hw27 ? "bw5-27M-hw" : "bw5-27M-cp") :
                              (first_fmt == IQP_FMT_IQ44_30M) ? (is_mrc ? "bw5-30M-mrc4" : "bw5-30M") : "bw5-20M";
         const char *fmt_tag = (first_fmt == IQP_FMT_PAIR55) ? "PAIR55" : (first_fmt == IQP_FMT_IQ88_27M) ? "IQ88" :
                               (first_fmt == IQP_FMT_IQ66_27M) ? "IQ66" : "IQ44";
@@ -2227,7 +2397,9 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
         /* The radio tunes on a grid of X.5 MHz (nf 2284 = 5470.5 MHz), half a MHz over an OpenOFDM channel: the signal
          * comes at -500 kHz. The Goggles 3's radio moves it back with its NCO (IQP_F_NCO_500K); the N3's has none yet,
          * so the resampler does it (2026-12-20: without, the N3's picture had blocks in fixed places) */
-        const double sw_off = (!TG_CAPS_WIDE && !(n3_mode & 2) && !(r_flags & IQP_F_NCO_500K)) ? -500000.0 : 0.0;
+        /* (N3: not when the radio's DSP sent 27 MS/s, it mixed already: hook/fe27_run.h) */
+        const double sw_off = (!TG_CAPS_WIDE && !(n3_mode & 2) && !(r_flags & IQP_F_NCO_500K) &&
+                               !(first_st.mrc && (first_fmt == IQP_FMT_IQ44_27M || first_fmt == IQP_FMT_IQ66_27M))) ? -500000.0 : 0.0;
         ofdm_frontend_t *fe = g_rx->create(r_rate, sw_off, 8, band);
         ofdm_resampler_t rs;
         if (!fe || ofdm_resampler_init(&rs, r_rate, sw_off, band) < 0) {
@@ -2338,6 +2510,7 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
         int pending_ant_sw = 0, div_restart = 0, radio_dead = 0;
         unsigned strange = 0;       /* frames in a row in a format that this tune is not for */
         const uint64_t stream_t0 = now_us();
+        uint32_t drops_3s = 0; int drops_seen = 0;     /* the decode queue's drops at 3 s, for the 6 s check */
         /* the 4-bit samples as they come (IQP_FMT_IQ44_*), every 31st: rms in steps (from the cell centres), how many at
          * -8 or +7 (clipped), and the radio's shift. For the 2 s line */
         double q44_ss = 0.0; uint64_t q44_n = 0, q44_clip = 0; unsigned q44_sh = 0, q44_pk = 0;
@@ -2353,7 +2526,13 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
                 (r_flags & IQP_F_NCO_500K) ? 1 : 0, -sw_off / 1000.0, cur_gain,
                 cur_div ? (is_hw27 || eff_bw == 20 || eff_bw == 30 ? "div" : "quad") : "single", ant);
 
+        uint64_t loop_t = now_us(), loop_gap = 0, osdlog_us = 0;    /* for the log: the longest pass, the OSD line's time */
         while (!g_stop) {
+            {
+                const uint64_t t = now_us();
+                if (t - loop_t > loop_gap) loop_gap = t - loop_t;
+                loop_t = t;
+            }
             int delta = __atomic_exchange_n(&g_ch_delta, 0, __ATOMIC_RELAXED);
             if (delta != 0) {
                 ch_idx = ofdm_ch_step(ch_idx, delta);
@@ -2363,6 +2542,12 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
             }
             if (__atomic_exchange_n(&g_div_changed, 0, __ATOMIC_RELAXED)) { div_restart = 1; break; }
             if (__atomic_load_n(&g_rx_want, __ATOMIC_RELAXED) != rx) { div_restart = 1; break; }
+            if (g_test.cal == 2 && now_us() - stream_t0 >= 20000000u) { div_restart = 1; break; }   /* the cal cycle's next */
+            if (g_test.cal == 3 && !g_trim.done && g_trim.lines >= 4u && now_us() - stream_t0 >= 12000000u) {
+                g_trim.done = 1;
+                if (iq_trim_step() && g_trim.steps < 3) { g_trim.steps++; div_restart = 1; break; }
+            }
+            if (!drops_seen && now_us() - stream_t0 >= 3000000u) { drops_3s = wk.drops; drops_seen = 1; }
             if (((n3_mode & 1) || is_mrc || (!TG_CAPS_WIDE && first_fmt == IQP_FMT_IQ66_27M)) && !n3_kept && now_us() - stream_t0 >= 6000000u) {
                 /* 6 s in: did the USB keep up with 40.5 MB/s? More than 1 % of the samples lost to the ring: back to 30.72 */
                 radio_stats_t ust;
@@ -2370,7 +2555,13 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
                 const double lost = (double)(ust.ring_lost - first_st.ring_lost), want = (is_mrc ? 30.72e6 : 27e6) * (double)(now_us() - stream_t0) * 1e-6;
                 fprintf(stderr, "open_ofdm: %s after 6 s: %.2f %% of the samples lost to the ring, %u overruns\n",
                         is_mrc ? "four combined" : "27 MS/s", 100.0 * lost / want, ust.overruns - first_st.overruns);
-                if (lost > 0.01 * want) {
+                const uint32_t qd = drops_seen ? wk.drops - drops_3s : 0u;
+                if (is_mrc && first_fmt == IQP_FMT_IQ66_27M) {
+                    /* 6+6 bits: the ring (radio, USB) and the decode queue (this CPU) both had to keep up, 3..6 s */
+                    /* (6+6 bits always, no way back to 4+4: only told) */
+                    fprintf(stderr, "open_ofdm: 6-bit samples %s (%.2f %% lost, %u queue drops in 3 s)\n",
+                            (lost > 0.01 * want || qd > 6u) ? "did NOT keep up" : "kept up", 100.0 * lost / want, qd);
+                } else if (lost > 0.01 * want) {
                     if (n3_mode & 1) n3_next = n3_mode & 2;
                     else { n3_cp_off = 1; fprintf(stderr, "open_ofdm: the radio did not keep up: one antenna at 30.72 MS/s\n"); }
                     div_restart = 1; break;
@@ -2422,6 +2613,16 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
                     const int iv = (int8_t)(f->body[k] & 0xf0u) >> 4, qv = (int8_t)((f->body[k] & 0x0fu) << 4) >> 4;
                     q44_ss += (iv + 0.5) * (iv + 0.5) + (qv + 0.5) * (qv + 0.5);
                     q44_clip += (iv == -8 || iv == 7) + (qv == -8 || qv == 7);
+                    q44_n += 2u;
+                }
+                q44_sh = f->u.h.shift; q44_pk = (unsigned)(f->u.h.peak >> f->u.h.shift);
+            } else if (f && (f->u.h.fmt & IQP_FMT_MASK) == IQP_FMT_IQ66_27M && f->body) {
+                /* the same for 6+6 bits (2 samples in 3 bytes): rms and clipped in 6-bit steps ("q66") */
+                for (uint32_t k = 0; k + 1u < f->u.h.n; k += 62u) {
+                    const uint8_t *p = f->body + (k >> 1) * 3u;
+                    const int iv = (int8_t)(p[0] << 2) >> 2, qv = (int8_t)(((p[0] >> 6) | (p[1] << 2)) << 2) >> 2;
+                    q44_ss += (iv + 0.5) * (iv + 0.5) + (qv + 0.5) * (qv + 0.5);
+                    q44_clip += (iv == -32 || iv == 31) + (qv == -32 || qv == 31);
                     q44_n += 2u;
                 }
                 q44_sh = f->u.h.shift; q44_pk = (unsigned)(f->u.h.peak >> f->u.h.shift);
@@ -2595,7 +2796,9 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
                 if (__atomic_exchange_n(&g_rec_dirty, 0, __ATOMIC_RELAXED)) last_log = 0;
                 if (ast.locked && ast.frames >= BAND_FRAMES) band_memo_seen(&memo, freq_mhz, band);
                 if (ast.locked && ast.frames) {
+                    const uint64_t ol0 = now_us();
                     osd_to_log(g_rx->osd(fe), now);
+                    if (now_us() - ol0 > osdlog_us) osdlog_us = now_us() - ol0;
                     const int down = osd_disarmed(g_rx->osd(fe));
                     if (down || __atomic_load_n(&g_ground, __ATOMIC_RELAXED) >= 0) __atomic_store_n(&g_ground, down, __ATOMIC_RELAXED);
                     __atomic_store_n(&g_armed, armed_step(&armed, g_rx->osd(fe), freq_mhz, now), __ATOMIC_RELAXED);
@@ -2656,7 +2859,7 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
                 uint32_t df = usb_frames - prev_usb; prev_usb = usb_frames;
                 const uint64_t log_shown = __atomic_load_n(&lctx.shown_frames, __ATOMIC_RELAXED);
                 /* cyc: the hook's packer, core cycles a sample; its budget at 620 MHz and 20.48 MS/s is about 30 */
-                char logline[1600], pt[520], lk[128], cost[112];
+                char logline[2600], pt[520], lk[128], cost[112];
                 /* blk: how late the radio's blocks come (block_late.h), mean and longest; cost: the unpacking of a block and the
                  * tracking, turning and equalizing of a symbol, us, with what interrupted them. A symbol lasts 39 us */
                 double late_mean, late_most;
@@ -2715,7 +2918,7 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
                                                    rst.cycles_per_tick / 1000u, rst.cycles_per_tick / (is_mrc ? 30720.0 : 27000.0), rs.mean_i, rs.mean_q);
 #endif
                         if (q44_n && at < sizeof logline)
-                            at += (size_t)snprintf(logline + at, sizeof logline - at, "  q44 rms=%.2f clip=%.2f%% sh=%u peak=%u",
+                            at += (size_t)snprintf(logline + at, sizeof logline - at, "  %s rms=%.2f clip=%.2f%% sh=%u peak=%u", first_fmt == IQP_FMT_IQ66_27M ? "q66" : "q44",
                                                    sqrt(q44_ss / (double)q44_n), 100.0 * (double)q44_clip / (double)q44_n, q44_sh, q44_pk);
                         q44_ss = 0.0; q44_n = q44_clip = 0;
                         if (at + 1 < sizeof logline) { logline[at] = '\n'; logline[at + 1] = 0; }
@@ -2754,6 +2957,13 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
                     static double iq_prev[21];
                     double dq[21];
                     for (int i = 0; i < 21; i++) { dq[i] = rst.iqs[i] - iq_prev[i]; iq_prev[i] = rst.iqs[i]; }
+                    const int trim_take = g_test.cal == 3 && dq[20] > 0.0 && now - stream_t0 >= 3000000u;
+                    if (trim_take) {
+                        for (int i = 0; i < 21; i++) g_trim.acc[i] += dq[i];
+                        g_trim.lines++;
+                        /* this reading's phase for each antenna (below); 0 for one without a reading */
+                        if (g_trim.nph < 16u) for (int a = 0; a < 4; a++) g_trim.ph[a][g_trim.nph] = 0.0;
+                    }
                     if (dq[20] > 0.0) {
                         const size_t used = strlen(logline);
                         size_t at = used;
@@ -2766,11 +2976,18 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
                             if (pii <= 0.0 || pqq <= 0.0) { at += (size_t)snprintf(logline + at, sizeof logline - at, " -"); continue; }
                             const double r = piq / sqrt(pii * pqq);
                             const double e2 = sqrt((pii - pqq) * (pii - pqq) + 4.0 * piq * piq) / (2.0 * (pii + pqq));
+                            if (trim_take) {
+                                const double ph = asin(r < -1.0 ? -1.0 : r > 1.0 ? 1.0 : r) * 57.29578;
+                                if (ph < g_trim.phmin[a]) g_trim.phmin[a] = ph;
+                                if (ph > g_trim.phmax[a]) g_trim.phmax[a] = ph;
+                                if (g_trim.nph < 16u) g_trim.ph[a][g_trim.nph] = ph;
+                            }
                             at += (size_t)snprintf(logline + at, sizeof logline - at, " %s dc=%.2f,%.2f gain=%+.2fdB ph=%+.1f img=%.1fdB",
                                                    (const char *[]){ "R0", "R1", "A3", "A2" }[a], mi, mq, 10.0 * log10(pii / pqq),
                                                    asin(r < -1.0 ? -1.0 : r > 1.0 ? 1.0 : r) * 57.29578,
                                                    e2 > 1e-6 ? 20.0 * log10(e2) : -120.0);
                         }
+                        if (trim_take && g_trim.nph < 16u) g_trim.nph++;
                         if (at + 1 < sizeof logline) { logline[at] = '\n'; logline[at + 1] = 0; }
                         else logline[used] = 0;
                     }
@@ -2780,10 +2997,16 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
                     static unsigned diag_n;
                     if (++diag_n % 5u == 0u) {
                         char dg[400];
-                        ofdm_frontend_diag(fe, dg, sizeof dg);
+                        g_rx->diag(fe, dg, sizeof dg);     /* the receiver in use: its state is its own (v4's on flown wrote over it) */
                         const size_t at = strlen(logline);      /* (the log queue holds one line: it goes with the stat line) */
                         snprintf(logline + at, sizeof logline - at, "open_ofdm: pictures: %s\n", dg);
                     }
+                }
+                {   /* did this thread stall (a freeze of the picture with it)? The longest pass of the loop in 2 s */
+                    const size_t at = strlen(logline);
+                    snprintf(logline + at, sizeof logline - at, "open_ofdm: main loop: longest pass %.1f ms, osd line %.1f ms\n",
+                             (double)loop_gap * 1e-3, (double)osdlog_us * 1e-3);
+                    loop_gap = osdlog_us = 0;
                 }
                 if (g_later.running) later_to(LATER_LOG, "", logline, 0);
                 else fputs(logline, stderr);
@@ -3292,12 +3515,113 @@ out_screen:
     return 0;
 }
 
-static int run_dsp_test(const char *hook_path, const char *boot_path, const char *rpc_path) {
-    int loaded_here = 0, rc = 1;
-    if (!radio_hooked()) {
-        if (radio_load(hook_path, &g_stop) < 0) { fprintf(stderr, "dsp-test: radio_load failed (hook %s)\n", hook_path); radio_stock(1); return 1; }
-        loaded_here = 1;
+/* keep (N3, dsp_live): after a PASS our DSP stays on instead of the stock one, the hook stays in, and the stream looks at
+ * it between its requests (radio.c dsp_live_step); the radio's next reset brings the stock DSP back */
+/* OP_FE27 on one fixed block (dsp/fe27_kernels.py make_device_test): write the inputs and tables, run the op,
+ * compare what each kernel left in DMEM with the model. The first stage that differs is the kernel to look at. */
+#define DSP_OP_FE27 26u
+static int run_fe27_test(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) { fprintf(stderr, "dsp-fe27: cannot open %s\n", path); return 1; }
+    static uint8_t blob[64 * 1024], got[8 * 1024];
+    const size_t len = fread(blob, 1, sizeof blob, f);
+    fclose(f);
+    uint32_t h[8];
+    if (len < sizeof h) { fprintf(stderr, "dsp-fe27: short file\n"); return 1; }
+    memcpy(h, blob, sizeof h);
+    if (h[0] != 0x37324546u || h[1] != 1u) { fprintf(stderr, "dsp-fe27: bad file 0x%08x v%u\n", h[0], h[1]); return 1; }
+    size_t o = sizeof h;
+    for (uint32_t i = 0; i < h[2]; i++) {
+        uint32_t a, n;
+        if (o + 8 > len) goto bad;
+        memcpy(&a, blob + o, 4); memcpy(&n, blob + o + 4, 4);
+        if (o + 8 + n > len) goto bad;
+        if (radio_dsp_write(a, blob + o + 8, n) < 0) { fprintf(stderr, "dsp-fe27: write 0x%05x (%u B) failed\n", a, n); return 1; }
+        o += 8 + n;
     }
+    uint32_t cyc = 0u;
+    if (radio_dsp_rpc(h[4], h[5], h[6], h[7], 0u, 0u, &cyc, NULL) < 0) { fprintf(stderr, "dsp-fe27: OP_FE27 failed (no answer)\n"); return 1; }
+    char line[320];
+    int pos = snprintf(line, sizeof line, "dsp-fe27: op=%.1fus (block 50.0us)", (double)cyc / 624.0);
+    int fail = 0;
+    for (uint32_t i = 0; i < h[3]; i++) {
+        uint32_t a, n;
+        char name[5] = { 0 };
+        if (o + 12 > len) goto bad;
+        memcpy(&a, blob + o, 4); memcpy(&n, blob + o + 4, 4); memcpy(name, blob + o + 8, 4);
+        if (o + 12 + n > len || n > sizeof got) goto bad;
+        const uint8_t *exp = blob + o + 12;
+        if (radio_dsp_read(a, got, n) < 0) { fprintf(stderr, "dsp-fe27: read %s failed\n", name); return 1; }
+        uint32_t bad_w = 0u, first = 0u, gw = 0u, ew = 0u;
+        for (uint32_t w = 0; w < n / 4; w++) {
+            if (memcmp(got + 4 * w, exp + 4 * w, 4) == 0) continue;
+            if (!bad_w) { first = w; memcpy(&gw, got + 4 * w, 4); memcpy(&ew, exp + 4 * w, 4); }
+            bad_w++;
+        }
+        if (pos < (int)sizeof line) pos += snprintf(line + pos, sizeof line - (size_t)pos, " %s=%u/%u", name, bad_w, n / 4);
+        if (bad_w) {
+            fprintf(stderr, "dsp-fe27: %s first wrong word %u: got 0x%08x want 0x%08x\n", name, first, gw, ew);
+            fail = 1;
+        }
+        o += 12 + n;
+    }
+    fprintf(stderr, "%s %s\n", line, fail ? "FAIL" : "PASS");
+    return fail;
+bad:
+    fprintf(stderr, "dsp-fe27: file cut short at %zu of %zu B\n", o, len);
+    return 1;
+}
+
+#if TG_TUNE_LAYOUT == 2
+/* N3, dsp_live after the front end's PASS: the tables of OP 27 (fe27_live.bin, next to fe27_test.bin) into the DSP, then
+ * the hook's stream through it (hook/fe27_run.h) */
+static int start_fe27_live(const char *test_path) {
+    char path[300];
+    snprintf(path, sizeof path, "%s", test_path);
+    char *p = strstr(path, "fe27_test.bin");
+    if (!p) return 1;
+    memcpy(p, "fe27_live.bin", 13);
+    FILE *f = fopen(path, "rb");
+    if (!f) { fprintf(stderr, "dsp-fe27: cannot open %s: not in the stream\n", path); return 1; }
+    static uint8_t blob[32 * 1024];
+    const size_t len = fread(blob, 1, sizeof blob, f);
+    fclose(f);
+    uint32_t h[3];
+    if (len < sizeof h) goto bad;
+    memcpy(h, blob, sizeof h);
+    if (h[0] != 0x4C374546u || h[1] != 4u) goto bad;      /* v4: the DSP packs the 6+6 bits (v3: 12-bit words, v2: the slots in SHARERAM) */
+    size_t o = sizeof h;
+    for (uint32_t i = 0; i < h[2]; i++) {
+        uint32_t a, n;
+        if (o + 8 > len) goto bad;
+        memcpy(&a, blob + o, 4); memcpy(&n, blob + o + 4, 4);
+        if (o + 8 + n > len) goto bad;
+        if (radio_dsp_write(a, blob + o + 8, n) < 0) { fprintf(stderr, "dsp-fe27: live write 0x%05x failed\n", a); return 1; }
+        o += 8 + n;
+    }
+    uint32_t w0 = 0u;
+    if (radio_dsp_fe27(1u, &w0, NULL, NULL) < 0 || !(w0 & 1u)) {
+        fprintf(stderr, "dsp-fe27: the hook did not take the front end (0x%08x)\n", w0);
+        return 1;
+    }
+    fprintf(stderr, "dsp-fe27: live tables in (%u parts), the stream goes through the DSP\n", h[2]);
+    return 0;
+bad:
+    fprintf(stderr, "dsp-fe27: %s is not a front-end table file\n", path);
+    return 1;
+}
+#endif
+
+static int run_dsp_test(const char *hook_path, const char *boot_path, const char *rpc_path, const char *fe_path, int keep) {
+    int loaded_here = 0, rc = 1;
+    /* Always a fresh hook: one left in the radio by an earlier run may be an older build */
+    if (radio_hooked()) {
+        fprintf(stderr, "dsp-test: the radio has a hook of an earlier run: back to stock, then a fresh hook\n");
+        if (radio_stock(1) < 0) { fprintf(stderr, "dsp-test: back to stock failed\n"); return 1; }
+    }
+    if (radio_load(hook_path, &g_stop) < 0) { fprintf(stderr, "dsp-test: radio_load failed (hook %s)\n", hook_path); radio_stock(1); return 1; }
+    fprintf(stderr, "dsp-test: fresh hook loaded (%s)\n", hook_path);
+    loaded_here = 1;
     if (radio_open() < 0) { fprintf(stderr, "dsp-test: radio_open failed (USB attach)\n"); if (loaded_here) radio_stock(1); return 1; }
 
     uint32_t boot_cyc = 0u, noop_cyc = 0u, fft_cyc = 0u;
@@ -3339,6 +3663,20 @@ static int run_dsp_test(const char *hook_path, const char *boot_path, const char
             (double)boot_cyc / 624.0, (double)noop_cyc / 624.0, (double)fft_cyc / 624.0,
             best_k, k0, sfdr_db, pass ? "PASS" : "FAIL");
     rc = pass ? 0 : 1;
+    const int fe_ok = pass && fe_path && run_fe27_test(fe_path) == 0;
+#if TG_TUNE_LAYOUT == 2
+    if (keep && pass) {
+        const int fe_on = fe_ok && g_test.dsp_fe && start_fe27_live(fe_path) == 0;
+        radio_close();
+        radio_dsp_live(fe_on ? 2 : 1);
+        fprintf(stderr, "dsp-live: our DSP stays on%s; the stream starts with it, first look after 5 s\n",
+                fe_on ? " as the stream's front end (four combined, 27 MS/s)" : "");
+        return 0;
+    }
+#else
+    (void)keep;
+    (void)fe_ok;
+#endif
 out:
     (void)radio_dsp_halt();
     radio_close();
@@ -3424,7 +3762,7 @@ int main(int argc, char **argv) {
             else if (strcmp(argv[i], "--boot") == 0 && i + 1 < argc) boot_path = argv[++i];
             else if (strcmp(argv[i], "--rpc") == 0 && i + 1 < argc) rpc_path = argv[++i];
         }
-        return run_dsp_test(hook_path, boot_path, rpc_path);
+        return run_dsp_test(hook_path, boot_path, rpc_path, NULL, 0);
     }
 
     if (argc >= 2 && strcmp(argv[1], "scan") == 0) {
