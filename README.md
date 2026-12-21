@@ -31,7 +31,7 @@ Step by step: [docs/INSTALL.md](docs/INSTALL.md)
 
 ## Settings
 
-<img src="media/readme/settings-simple.png" alt="The Simple settings page on the goggles" width="300">
+<img src="media/readme/settings-simple.png" alt="The Simple settings page on the goggles" width="420">
 
 | Setting | Options | Start with |
 |---|---|---|

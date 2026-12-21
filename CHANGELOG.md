@@ -21,7 +21,7 @@ First release. Needs DJI Goggles 3 on firmware 01.00.1600 and tinkerglass v0.4.0
 - DSP 4 antennas: the gain control returns to the last clean gain after a restart and steps out of an overload
   without a restart.
 - DSP 4 antennas: a watchdog restarts the stream when a strong signal carries no picture for 1.25 s.
-- New engine choice "DSP 4 antennas (upstream)": earlynerd's newer version, unchanged. Not flown by us yet.
+- earlynerd's newer DSP version ("upstream") is in the build for testing, chosen in the development file only. Not flown by us yet.
 - E3T: receiver v4 handles doubtful symbols better while the equalizer catches up; threads wake sooner.
 
 ### Picture
