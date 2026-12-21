@@ -45,6 +45,7 @@
 #include "agc.h"
 #include "agc_flown.h"
 #include "band_memo.h"
+#include "ch_memo.h"
 #include "block_late.h"
 #include "doubt_guard.h"
 #include "cells_rec.h"
@@ -223,6 +224,74 @@ static int      g_show_osd = 1;
 static int      g_osd_font = 0;    /* OSD_FONT_*: Betaflight's characters in the OSD (osd_font.h) */
 static int      g_armed = -1;      /* for the warnings (hud_warn.h): armed_step(), and the record switch */
 static int      g_hud_rec_sw = -1;
+
+/* ---- The channel to come back to (ch_memo.h): read at the start, written by the HUD thread, never on the receive path ---- */
+static char         g_ch_conf[256];         /* TG_DATA_DIR/open_ofdm.conf; empty: nothing is written */
+static int          g_saved_ch = -1, g_saved_band;    /* what the file has: OFDM_CH index, 1 narrow / 2 wide / 0 */
+static live_ctx_t  *g_live;                 /* the running tune's band and pictures; NULL: none */
+static int          g_notice_ch = -1;       /* the last UP/DOWN retune, shown until g_notice_until */
+static uint64_t     g_notice_until;
+
+static void ch_conf_load(void) {
+    const char *d = getenv("TG_DATA_DIR");
+    if (!d || !*d) return;
+    snprintf(g_ch_conf, sizeof g_ch_conf, "%s/%s", d, TG_OPEN_OFDM_CONF_FILE);
+    char t[1024] = "";
+    const int fd = open(g_ch_conf, O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) {
+        const ssize_t n = read(fd, t, sizeof t - 1);
+        t[n > 0 ? n : 0] = 0;
+        close(fd);
+    }
+    int freq, band;
+    ch_conf_get(t, &freq, &band);
+    g_saved_ch = ofdm_ch_index(freq);
+    g_saved_band = band;
+}
+
+/* HUD thread, every 200 ms: after CH_SAVE_US of lock with pictures on a channel other than the stored one */
+static void ch_remember(int ch, int locked) {
+    live_ctx_t *l = __atomic_load_n(&g_live, __ATOMIC_ACQUIRE);
+    static ch_save_t s = CH_SAVE_INIT;
+    if (!g_ch_conf[0] || !l) return;
+    const int band = __atomic_load_n(&l->band, __ATOMIC_RELAXED) == OFDM_BAND_NARROW ? 1 : 2;
+    const uint64_t pics = __atomic_load_n(&l->shown_frames, __ATOMIC_RELAXED);
+    if (!ch_save_step(&s, now_us(), ch, band, locked, pics, g_saved_ch, g_saved_band)) return;
+    char old[1024] = "", text[1200], tmp[300];
+    int fd = open(g_ch_conf, O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) {
+        const ssize_t n = read(fd, old, sizeof old - 1);
+        old[n > 0 ? n : 0] = 0;
+        close(fd);
+    }
+    const int len = ch_conf_merge(text, sizeof text, old, OFDM_CH[ch].label, OFDM_CH[ch].freq_mhz, band);
+    snprintf(tmp, sizeof tmp, "%s.tmp", g_ch_conf);
+    fd = len < 0 ? -1 : open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    const int ok = fd >= 0 && write(fd, text, (size_t)len) == len && fsync(fd) == 0;
+    if (fd >= 0) close(fd);
+    if (ok && rename(tmp, g_ch_conf) == 0) {
+        g_saved_ch = ch;
+        g_saved_band = band;
+        fprintf(stderr, "open_ofdm: %s %d MHz (%s) is the channel to come back to\n", OFDM_CH[ch].label, OFDM_CH[ch].freq_mhz, ch_band_word(band));
+    } else {
+        if (fd >= 0) unlink(tmp);
+        fprintf(stderr, "open_ofdm: the channel to come back to was not stored (%s)\n", strerror(errno));
+    }
+}
+
+/* receive loop, at an UP/DOWN retune */
+static void ch_notice_set(int ch) {
+    __atomic_store_n(&g_notice_ch, ch, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_notice_until, now_us() + CH_NOTICE_US, __ATOMIC_RELEASE);
+}
+
+int ofdm_ch_notice(char *out, size_t n, const char *sep) {
+    const uint64_t until = __atomic_load_n(&g_notice_until, __ATOMIC_ACQUIRE);
+    const int ch = __atomic_load_n(&g_notice_ch, __ATOMIC_RELAXED);
+    if (ch < 0 || ch >= OFDM_NUM_CH || now_us() >= until) return 0;
+    ch_notice_text(out, n, OFDM_CH[ch].label, OFDM_CH[ch].freq_mhz, sep);
+    return 1;
+}
 static int      g_diversity = 1;
 static int      g_aspect = 0;      /* 0 = 16:9 fullscreen (1920x1080), 1 = native 1:1, 2 = as high, in the camera's shape */
 static int      g_match = 0;       /* the panel at the camera's rate (genlock.h) */
@@ -332,6 +401,7 @@ static void hud_sample(hud_in_t *in) {
     const int locked = (int)((w >> 26) & 1u);
     const int mode_id = (int)((w >> 28) & 3u);
     const int ch = __atomic_load_n(&g_hud_ch_idx, __ATOMIC_RELAXED);
+    ch_remember(ch, locked);
     memset(in, 0, sizeof *in);
     const unsigned ants = __atomic_load_n(&g_hud_ants, __ATOMIC_RELAXED);
     in->ants = ants ? ants : 1u << ant;
@@ -1738,6 +1808,8 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
         fprintf(stderr, "open_ofdm: failed to open display\n");
         goto out_screen;
     }
+    ch_conf_load();
+    __atomic_store_n(&g_live, &lctx, __ATOMIC_RELEASE);
     hud_start(hud_sample, cfg_path, on_hud_settings);
     pin_core(3);
 
@@ -1795,6 +1867,10 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
     int again = 0, retried_ring = 0;
     revive_t rv = { 0, 0, 0 };
     band_memo_t memo = { 0 };
+    if (auto_band && g_saved_band && g_saved_ch >= 0 && g_saved_ch == ofdm_ch_index(freq_mhz)) {
+        band_memo_seen(&memo, freq_mhz, g_saved_band == 1 ? OFDM_BAND_NARROW : OFDM_BAND_WIDE);    /* this channel's band last time */
+        fprintf(stderr, "open_ofdm: RF band auto, %s as last time on %s\n", ch_band_word(g_saved_band), OFDM_CH[g_saved_ch].label);
+    }
     armed_t armed = { 0 };
     int cur_gain = gain_db; /* kept over a new antenna: the AGC took seconds to come back up */
 
@@ -1995,8 +2071,9 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
         while (!g_stop) {
             int delta = __atomic_exchange_n(&g_ch_delta, 0, __ATOMIC_RELAXED);
             if (delta != 0) {
-                ch_idx = ((ch_idx + delta) % OFDM_NUM_CH + OFDM_NUM_CH) % OFDM_NUM_CH;
+                ch_idx = ofdm_ch_step(ch_idx, delta);
                 freq_mhz = OFDM_CH[ch_idx].freq_mhz;
+                ch_notice_set(ch_idx);
                 break; /* retune */
             }
             if (__atomic_exchange_n(&g_div_changed, 0, __ATOMIC_RELAXED)) { div_restart = 1; break; }
@@ -2317,6 +2394,7 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
 out_screen:
     cells_rec_stop();
     hud_stop();
+    __atomic_store_n(&g_live, NULL, __ATOMIC_RELEASE);
     if (lctx.screen_ok) screen_close();
     pthread_mutex_destroy(&lctx.screen_mu);
     keys_stop();
@@ -2436,6 +2514,8 @@ static int run_live_dsp(int freq_mhz, int band_sel, int use_nco, int gain_db, in
         fprintf(stderr, "open_ofdm: failed to open display\n");
         goto out_screen;
     }
+    ch_conf_load();
+    __atomic_store_n(&g_live, &lctx, __ATOMIC_RELEASE);
     hud_start(hud_sample, cfg_path, on_hud_settings);
 
     const char *eng = files->ants == 4 ? "DSP 4 ant." : "DSP";
@@ -2529,8 +2609,9 @@ static int run_live_dsp(int freq_mhz, int band_sel, int use_nco, int gain_db, in
             while (!g_stop) {
                 int delta = __atomic_exchange_n(&g_ch_delta, 0, __ATOMIC_RELAXED);
                 if (delta != 0) {
-                    ch_idx = ((ch_idx + delta) % OFDM_NUM_CH + OFDM_NUM_CH) % OFDM_NUM_CH;
+                    ch_idx = ofdm_ch_step(ch_idx, delta);
                     freq_mhz = OFDM_CH[ch_idx].freq_mhz;
+                    ch_notice_set(ch_idx);
                     break;
                 }
                 if (__atomic_exchange_n(&g_div_changed, 0, __ATOMIC_RELAXED) && ant_mode != 4) { div_restart = 1; break; }
@@ -2745,6 +2826,7 @@ out_radio:
 out_screen:
     cells_rec_stop();
     hud_stop();
+    __atomic_store_n(&g_live, NULL, __ATOMIC_RELEASE);
     if (lctx.screen_ok) screen_close();
     pthread_mutex_destroy(&lctx.screen_mu);
     keys_stop();

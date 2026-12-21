@@ -24,6 +24,7 @@
 #include "tg_status.h"
 #include "tg_ui.h"
 #include "tgc.h"
+#include "view/ch_memo.h"
 #include "view/ofdm_channels.h"
 #include "view/scan_pick.h"
 #include "testplan.h"
@@ -64,16 +65,18 @@ static int ch_of_label(const char *l) {
 }
 
 static int read_saved_freq(const char *conf_path) {
-    char buf[512];
-    if (tgc_read(conf_path, buf, sizeof buf) < 0) return TG_OPEN_OFDM_DEFAULT_FREQ;
-    const char *p = strstr(buf, "freq_mhz=");
-    return p ? atoi(p + 9) : TG_OPEN_OFDM_DEFAULT_FREQ;
+    char buf[1024];
+    int freq = 0, band;
+    if (tgc_read(conf_path, buf, sizeof buf) >= 0) ch_conf_get(buf, &freq, &band);
+    return freq ? freq : TG_OPEN_OFDM_DEFAULT_FREQ;
 }
 
+/* the file's other keys stay, and its band while the channel does (ch_memo.h) */
 static void save_freq(const char *conf_path, const char *label, int freq_mhz) {
-    char out[128];
-    snprintf(out, sizeof out, "channel=%s\nfreq_mhz=%d\n", label, freq_mhz);
-    tgc_write_atomic(conf_path, out, strlen(out), 0644);
+    char old[1024] = "", out[1200];
+    if (tgc_read(conf_path, old, sizeof old) < 0) old[0] = 0;
+    const int n = ch_conf_merge(out, sizeof out, old, label, freq_mhz, 0);
+    if (n > 0) tgc_write_atomic(conf_path, out, (size_t)n, 0644);
 }
 
 static void read_mod_cfg(const char *cfg_path, char *band, size_t blen, int *gain, int *osd, int *open_found) {
@@ -164,18 +167,28 @@ static void draw_cell(tg_ui *ui, const view_t *v, const ch_row_t rows[NUM_CH], i
         tg_ui_outline(ui, x, y, CELL_W, CELL_H, 0, 3, C_WHITE);
     }
     const ch_row_t *row = i >= 0 ? &rows[i] : NULL;
+    /* only shown: 5.8 GHz SRD band (ofdm_channels.h), a channel outside it greyed */
+    const int srd = row ? ofdm_ch_srd(OFDM_CH[i].freq_mhz) : 0;
+    const char *note = srd == 2 ? "outside 5.8 GHz SRD" : srd == 1 ? "edge of band" : NULL;
     /* status mark: green OpenOFDM narrow, amber OpenOFDM wide, grey nothing (yet) */
     uint32_t mark = !row ? C_DIM : row->hit == 1 ? C_GREEN : row->hit == 2 ? C_AMBER : row->scanned ? C_GREY : C_DIM;
     tg_ui_rect(ui, x + 22, y + 30, 30, 30, 0, mark);
-    const int lw = tg_ui_text(ui, TG_FONT_TITLE, x + 72, y + 18, lbl, row ? C_WHITE : C_DIM);
+    const int lw = tg_ui_text(ui, TG_FONT_TITLE, x + 72, y + 18, lbl, !row ? C_DIM : srd == 2 ? C_GREY : C_WHITE);
     char s[48];
     if (!row) snprintf(s, sizeof s, "below range");
     else if (row->scanned) snprintf(s, sizeof s, "%d MHz  %d dBm", OFDM_CH[i].freq_mhz, row->dbm);
     else snprintf(s, sizeof s, "%d MHz", OFDM_CH[i].freq_mhz);
-    tg_ui_text(ui, TG_FONT_SMALL, x + 72, y + 84, s, row ? C_GREY : C_DIM);
+    const int lh = tg_ui_line_height(ui, TG_FONT_SMALL);
+    int fy = note ? y + CELL_H - 8 - 2 * lh : y + 84;
+    if (fy < y + 72) fy = y + 72;                            /* under the bars */
+    if (note && srd == 2 && tg_ui_text_width(ui, TG_FONT_SMALL, note) > CELL_W - 84) note = "outside SRD";
+    tg_ui_text(ui, TG_FONT_SMALL, x + 72, fy, s, row ? C_GREY : C_DIM);
+    if (note) tg_ui_text(ui, TG_FONT_SMALL, x + 72, fy + lh, note, srd == 2 ? C_GREY : C_AMBER);
     if (row) draw_bars(ui, x + CELL_W - 92, y + 24, level_of(row));
-    if (row && OFDM_CH[i].freq_mhz == v->saved_freq)
-        tg_ui_text(ui, TG_FONT_SMALL, x + 72 + lw + 14, y + 36, "last", C_GREY);
+    if (row && OFDM_CH[i].freq_mhz == v->saved_freq) {      /* left of the bars; "last" where "last used" is too long */
+        const char *lu = x + 72 + lw + 14 + tg_ui_text_width(ui, TG_FONT_SMALL, "last used") <= x + CELL_W - 104 ? "last used" : "last";
+        tg_ui_text(ui, TG_FONT_SMALL, x + 72 + lw + 14, y + 36, lu, C_RULE);
+    }
 }
 
 static void draw(tg_ui *ui, const view_t *v, const ch_row_t rows[NUM_CH]) {
