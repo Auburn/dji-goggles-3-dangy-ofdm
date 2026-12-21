@@ -37,12 +37,12 @@
 typedef struct { const char *name, *tag, *text; } topic_t;
 
 static const topic_t TOPICS[] = {
-    { "DSP", "recommended", "Decodes on the radio chip with all 4 antennas. Lowest latency (about 17 ms) and the cleanest "
+    { "DSP", "recommended", "Decodes on the radio chip with all 4 antennas. Lowest latency (about 3 ms behind HDZero goggles) and the cleanest "
       "picture in our flights." },
     { "E3T", NULL, "Decodes on the goggles' processor. About 10 ms more latency and more glitches. Needed for 540p60 "
       "(narrow band)." },
     { "Recording", NULL, "DJI: small files, 30 fps. Lossless: every picture, 60 fps, about 620 MB a minute, plays on a "
-      "computer (tools/cells). Both: the two side by side." },
+      "computer (tools/cells). Both: the two at once." },
     { "Resume last channel", NULL, "Opens the channel you flew last when the goggles start." },
     { "Settings", NULL, "Simple shows these; Advanced shows all." },
 };
@@ -84,8 +84,8 @@ static int build(tg_ui *ui, line_t *lines) {
     int n = 0;
     for (int i = 0; i < NTOPICS && n < MAX_LINES; i++) {
         char head[96];
-        snprintf(head, sizeof head, "%s%s%s", TOPICS[i].name, TOPICS[i].tag ? "  \xe2\x97\x8f " : "",
-                 TOPICS[i].tag ? TOPICS[i].tag : "");
+        snprintf(head, sizeof head, "%s%s%s%s", TOPICS[i].name, TOPICS[i].tag ? " (" : "",
+                 TOPICS[i].tag ? TOPICS[i].tag : "", TOPICS[i].tag ? ")" : "");
         const int first = n;
         wrap(ui, head, TG_FONT_STRONG, TOPICS[i].tag ? C_GREEN : C_RULE, lines, &n);
         if (i && first < n) lines[first].gap = 1;
