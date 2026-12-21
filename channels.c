@@ -28,6 +28,7 @@
 #include "view/ofdm_channels.h"
 #include "view/scan_pick.h"
 #include "testplan.h"
+#include "view/dev_conf.h"
 
 #define NUM_CH OFDM_NUM_CH
 
@@ -335,8 +336,15 @@ static const char *tp_mod(void) {
     return m && *m ? m : "open_ofdm";
 }
 
+/* A setting of dev.conf (view/dev_conf.h), not of the menu: the development switches, and the engine, whose other
+ * values only dev.conf has (so a test's engine goes there always: dev.conf's would win over the menu's) */
+static int tp_dev(const char *key) {
+    return ofdm_dev_key(key) || !strcmp(key, "engine");
+}
+
 static int tp_check(const char *key, const char *val, void *ctx) {
     (void)ctx;
+    if (tp_dev(key)) return TP_OK;
     tgc_cfg_field f;
     char out[TGC_CFG_VALUE];
     if (!tgc_cfg_field_get(tp_mod(), key, &f)) return TP_UNKNOWN;
@@ -442,9 +450,32 @@ static int tp_step(const char *data_dir, const char *run_dir, int restart) {
     const char *keys[TP_MAX_KV], *vals[TP_MAX_KV];
     char skipped[512];
     const int nk = tp_split(b, tp_check, NULL, keys, vals, skipped, sizeof skipped);
+    /* dev.conf's first: the menu's engine too, if it has the value */
+    const char *ck[TP_MAX_KV], *cv[TP_MAX_KV];
+    int nc = 0, ndev = 0;
+    static char dev_t[8192], dev_o[8192];
+    char dev_p[300];
+    snprintf(dev_p, sizeof dev_p, "%s/%s", data_dir, OFDM_DEV_FILE);
+    if (tgc_read(dev_p, dev_t, sizeof dev_t) < 0) dev_t[0] = 0;
+    for (int i = 0; i < nk; i++) {
+        if (!tp_dev(keys[i])) { ck[nc] = keys[i]; cv[nc++] = vals[i]; continue; }
+        if (ofdm_conf_set(dev_t, keys[i], vals[i], dev_o, sizeof dev_o) == 0) { memcpy(dev_t, dev_o, sizeof dev_t); ndev++; }
+        tgc_cfg_field f;
+        char out[TGC_CFG_VALUE];
+        if (!ofdm_dev_key(keys[i]) && tgc_cfg_field_get(tp_mod(), keys[i], &f) && !tgc_cfg_normalize(&f, vals[i], out, sizeof out)) {
+            ck[nc] = keys[i]; cv[nc++] = vals[i];
+        }
+    }
+    if (ndev && tgc_write_atomic(dev_p, dev_t, strlen(dev_t), 0644) < 0) {
+        snprintf(msg, sizeof msg, "open_ofdm: TEST %d/%d not applied: %s not written (%s)", idx + 1, plan.n, OFDM_DEV_FILE, strerror(errno));
+        tp_log(run_dir, msg);
+        const char *l[] = { "The settings could not be stored.", msg + 11 };
+        tp_show("TEST NOT APPLIED", C_AMBER, l, NULL, 2, 6000);
+        return 0;
+    }
     char bad[TGC_CFG_KEY] = "";
     int reload = 0;
-    if (nk && tgc_cfg_set(tp_mod(), nk, keys, vals, &reload, bad, sizeof bad) < 0) {
+    if (nc && tgc_cfg_set(tp_mod(), nc, ck, cv, &reload, bad, sizeof bad) < 0) {
         snprintf(msg, sizeof msg, "open_ofdm: TEST %d/%d not applied: settings not stored (%s%s%s)", idx + 1, plan.n,
                  strerror(errno), bad[0] ? ", " : "", bad);
         tp_log(run_dir, msg);
@@ -499,6 +530,12 @@ int main(int argc, char **argv) {
 
     char band[16]; int gain = 12, osd = 1, open_found = 0;
     read_mod_cfg(cfg_file, band, sizeof band, &gain, &osd, &open_found);
+    {                                                       /* "RF gain at the start" is dev.conf's now */
+        gain = 12;                                          /* not what an older version left in the menu's file */
+        char dev_p[300], dev_t[2048], g[16];
+        snprintf(dev_p, sizeof dev_p, "%s/%s", data_dir && data_dir[0] ? data_dir : "/tmp", OFDM_DEV_FILE);
+        if (tgc_read(dev_p, dev_t, sizeof dev_t) >= 0 && ofdm_conf_value(dev_t, "gain", g, sizeof g)) gain = atoi(g);
+    }
     view_t v = { .saved_freq = conf_path[0] ? read_saved_freq(conf_path) : TG_OPEN_OFDM_DEFAULT_FREQ,
                  .gain = gain, .band = band, .total = NUM_CH, .open_found = open_found };
     ch_row_t rows[NUM_CH];

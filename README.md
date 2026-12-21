@@ -31,16 +31,15 @@
 
 ## Which settings?
 
-Everything new is **off** until you turn it on. The settings are in the mod's page on the goggles.
+The defaults are the settings that flew best here. The settings are on the mod's page on the goggles: **Settings** `Simple` shows the main ones, `Advanced` all of them. **What do these do?** on the same page explains them.
 
-| You want | Reception engine | Also turn on |
+| You want | Engine | Also |
 |---|---|---|
-| **The safest choice** (default) | `E3T` | nothing |
-| **The least latency** | `DSP 4 antennas` | *Weights that follow*, *Panel at camera rate* |
-| **Distance** | `E3T` | try *Receiver* `v4` |
+| **The least latency, the cleanest picture** (default) | `DSP (recommended)` | nothing |
+| **540p60 (narrow band) or distance** | `E3T` | try *E3T receiver* `v4` (Advanced) |
 
-- **`E3T`**, by yi5, works in the goggles' main processor. It has the most flights.
-- **`DSP`**, by earlynerd, works in the radio chip itself, which is faster. `DSP` uses 2 antennas. `DSP 4 antennas` uses all 4 and comes from a branch that earlynerd has not finished. Both are experimental and have flown here only a few times.
+- **`DSP`**, by earlynerd, works in the radio chip itself with all 4 antennas: about 17 ms latency.
+- **`E3T`**, by yi5, works in the goggles' main processor: about 10 ms more, and more glitches.
 - A new engine is used the next time you open a channel: press **BACK**, then open the channel again.
 
 [All settings explained](docs/SETTINGS.md)
@@ -122,7 +121,7 @@ set osd_aux_pos = 2145       # OSD profile 1, column 1, row 3: any place where n
 save
 ```
 
-Make a backup (`diff all`) first, and turn on **Record by radio switch** in the mod's settings. It is off by default because the sign comes with the picture: a picture of somebody else could carry it too. A change of the switch starts or stops the recording; when the link is lost or the battery is changed, the recording goes on; leaving OpenOFDM stops it. Betaflight writes the value once a second, so it takes one to two seconds. The file is a normal `DJI_nnnn.MOV` on the SD card, with the OSD in it; for its frame rate see [above](#what-does-not-work-well-yet).
+Make a backup (`diff all`) first. The goggles always look for the sign; it comes with the picture, so a picture of somebody else could carry it too. A change of the switch starts or stops the recording, and a switch that is already on when the channel opens starts it; what is recorded is the setting **Recording**; when the link is lost or the battery is changed, the recording goes on; leaving OpenOFDM stops it. Betaflight writes the value once a second, so it takes one to two seconds. The file is a normal `DJI_nnnn.MOV` on the SD card, with the OSD in it; for its frame rate see [above](#what-does-not-work-well-yet).
 
 If nothing is recorded, look for `record switch on` / `off` in `open_ofdm.log`. If it is not there, the sign does not reach the goggles: something else may be drawn over its place.
 
