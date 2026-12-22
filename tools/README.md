@@ -45,7 +45,7 @@ The goggles' recorder takes about 50 pictures a second of a 60 fps picture and w
 venv/bin/python sidebyside.py a_60.mp4 b.mp4 -o compare.mp4 --label-a "Goggles 3" --label-b "Other goggles"
 ```
 
-It lines the two files up by what they show, not by their times, and refuses files that do not belong together. Because of that **it does not show latency**.
+It lines the two files up by what they show, not by their times, and refuses files that do not belong together. Because of that **it does not show latency**. The common clock is the camera's: 60 fps, or 90 fps when the clock file runs at about 90 (540p90). When neither file has all of a 540p90 camera's pictures (DJI's recorder keeps about 50 a second), say so with `--source-fps 90`.
 
 ## `latency.py`: how late is the picture?
 
