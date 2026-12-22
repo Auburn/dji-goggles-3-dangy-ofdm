@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* Host test for the lossless recorder: what goes in comes out, in every mode, with a card that stands still, one that
- * fails, and files that were cut off. cc -O2 -D_GNU_SOURCE -Iview -o t test/cells_test.c view/ofdm_blocks.c view/ofdm_tables.c view/ofdm_conceal.c
- * view/ofdm_tables.c -lm && ./t EMPTY_FOLDER */
+ * fails, and files that were cut off; and the camera's rate (90 pictures a second for 540p90) from the record to the video,
+ * also of a file from before the record said it. cc -O2 -D_GNU_SOURCE -Iview -o t test/cells_test.c view/ofdm_blocks.c view/ofdm_tables.c view/ofdm_conceal.c -lm
+ * -lpthread && ./t EMPTY_FOLDER */
 #include <errno.h>
 #include <unistd.h>
 static int g_stall_us, g_fail_after = -1;
@@ -51,7 +52,7 @@ static unsigned look(const char *dir, const char *name, const ofdm_mode_t *m, ui
     unsigned n = 0;
     uint32_t last = 0;
     for (const cells_rec_t *h; (h = next()); n++) {
-        CHECK(mode_of(h) == m);
+        CHECK(mode_of(h) == m && h->period_ns == cells_period_ns(m));
         CHECK(!n || h->seq > last);
         last = h->seq;
         const uint32_t k = h->seq - first;
@@ -64,6 +65,85 @@ static unsigned look(const char *dir, const char *name, const ofdm_mode_t *m, ui
         if (h->osd_cols) for (int r = 0; r < 18; r++) CHECK(!memcmp((const uint8_t *)h + h->osd_at + r * 100, o->cell[r], 100));
     }
     return n;
+}
+
+/* A file of pictures at t_us[k] (seq k), each a record of `m`; period 0: as before 0.2.3 */
+static void write_file(const char *path, const ofdm_mode_t *m, int n, int keep_period) {
+    static uint8_t rec[4u << 20];
+    FILE *f = fopen(path, "wb");
+    CHECK(f != NULL);
+    if (!f) return;
+    for (int k = 0; k < n; k++) {
+        if (k == 30 || k == 31 || k == 32) continue;            /* three never came: the video repeats the one before */
+        const size_t len = picture(m, (uint32_t)k, in);
+        const ofdm_osd_t *o = screen((uint32_t)k);
+        const uint32_t size = cells_put(rec, m, in, len, o->cols ? &o->cell[0][0] : NULL, OFDM_OSD_COLS, o->cols, o->rows,
+                                        (uint32_t)k, 5000000u + (uint64_t)llround(k * (cells_period_ns(m) * 1e-3)) + (uint64_t)(k % 3) * 1500u,
+                                        0);
+        CHECK(size <= cells_room(m, 50 * 18));
+        if (!keep_period) ((cells_rec_t *)(void *)rec)->period_ns = 0;
+        CHECK(fwrite(rec, 1, size, f) == size);
+    }
+    fclose(f);
+}
+
+/* `cells video -o -` of the file: the y4m header's rate and how many pictures */
+static int y4m_of(const char *cells, const char *y4m, char *head, size_t cap, long *frames) {
+    char *one = (char *)cells;
+    I.files = &one; I.n_files = 1; I.at = 0; I.skipped = 0; I.f = NULL;
+    fflush(stdout);
+    const pid_t pid = fork();                                  /* video() closes its standard output: in a child of its own */
+    if (pid == 0) {
+        const int fd = open(y4m, O_CREAT | O_TRUNC | O_WRONLY, 0644);
+        if (fd < 0) _exit(3);
+        dup2(fd, 1); close(fd);
+        _exit(video("-", 1, 0, 0, 1, "16"));
+    }
+    int st = -1;
+    if (pid < 0 || waitpid(pid, &st, 0) != pid) return -1;
+    const int bad = !WIFEXITED(st) || WEXITSTATUS(st);
+    FILE *f = fopen(y4m, "rb");
+    if (!f || !fgets(head, (int)cap, f)) { if (f) fclose(f); return -1; }
+    const char *sz = strstr(head, " W"), *sh = strstr(head, " H");
+    const long w = sz ? atol(sz + 2) : 0, h = sh ? atol(sh + 2) : 0, one_frame = 6 + w * h * 3 / 2;
+    fseek(f, 0, SEEK_END);
+    *frames = one_frame > 6 ? (ftell(f) - (long)strlen(head)) / one_frame : -1;
+    fclose(f);
+    unlink(y4m);
+    return bad;
+}
+
+static int rate_test(const char *dir) {
+    const int before = fails;
+    static const struct { const ofdm_mode_t *m; const char *rate; uint32_t ns, bytes; } R[] = {
+        { &OFDM_MODE_720P60, " F60000:1000 ", 16666920u, 172032u }, { &OFDM_MODE_540P90, " F90000:1000 ", 11111111u, 102400u },
+        { &OFDM_MODE_540P90CROP, " F90000:1000 ", 11111111u, 98304u }, { &OFDM_MODE_1080P30, " F30000:1000 ", 33332444u, 331776u },
+        { &OFDM_MODE_540P60, " F60000:1000 ", 16668235u, 98304u },
+    };
+    char cells[300], y4m[300], head[200];
+    snprintf(cells, sizeof cells, "%s/rate.cells", dir);
+    snprintf(y4m, sizeof y4m, "%s/rate.y4m", dir);
+    for (size_t i = 0; i < sizeof R / sizeof R[0]; i++) {
+        const ofdm_mode_t *m = R[i].m;
+        CHECK(cells_period_ns(m) == R[i].ns);
+        static uint8_t rec[4u << 20];
+        const ofdm_osd_t *o = screen(1);                       /* a whole picture, 50x18 OSD, no doubts */
+        size_t n = ofdm_mode_stream(m);
+        for (size_t c = 0; c < n; c++) in[c] = (uint8_t)(c & 15u);
+        const uint32_t size = cells_put(rec, m, in, n, &o->cell[0][0], OFDM_OSD_COLS, 50, 18, 0, 0, 0);
+        CHECK(size == R[i].bytes);
+        printf("%-11s %8u ns a picture, %6u bytes: %4.0f MB a minute\n", m->name, R[i].ns, size, size * 60e-6 * 1e9 / R[i].ns);
+        for (int keep = 1; keep >= 0; keep--) {                /* the record's period, and one of a file from before */
+            write_file(cells, m, 120, keep);
+            long frames = 0;
+            CHECK(y4m_of(cells, y4m, head, sizeof head, &frames) == 0);
+            CHECK(strstr(head, R[i].rate) != NULL);
+            CHECK(frames == 120);                              /* 117 pictures, the 3 missing as the one before them */
+            if (!strstr(head, R[i].rate) || frames != 120) printf("%s keep %d: %s %ld frames\n", m->name, keep, head, frames);
+        }
+        unlink(cells);
+    }
+    return fails != before;
 }
 
 int main(int argc, char **argv) {
@@ -138,6 +218,14 @@ int main(int argc, char **argv) {
         at = place(&g, 1e9 + k * 16667.0 * 1.0001 + (double)(rnd(&r) % 8000u) - 4000.0);
         CHECK(at == k);
     }
+    g = (grid_t){ .T = 1e6 / 90.0 };                        /* 540p90: the same at 11.1 ms */
+    r = 7;
+    for (int k = 0; k < 20000; k++) {
+        if (k >= 5000 && k <= 5006) continue;
+        at = place(&g, 1e9 + k * (1e6 / 90.0) * 1.0001 + (double)(rnd(&r) % 8000u) - 4000.0);
+        CHECK(at == k);
+    }
+    CHECK(rate_test(dir) == 0);
     printf(fails ? "%d FAILED\n" : "ok\n", fails);
     return fails != 0;
 }

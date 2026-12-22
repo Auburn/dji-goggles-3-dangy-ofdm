@@ -7,11 +7,12 @@
  *   cells video [options] -o out.mp4 OFDM_0001.cells [OFDM_0001_2.cells ...]
  *     -o FILE     made by ffmpeg (in the PATH); "-": y4m to the standard output instead, for a program of your own
  *     --osd       draw the flight controller's letters and digits, as the goggles do
- *     --native    the picture's own pixels (720p60: 960x720 with wide pixels) instead of 16:9
+ *     --native    the picture's own pixels (720p60: 960x720, 540p: 720x536, with wide pixels) instead of 16:9
  *     --crf N     quality of the video, lower is better (default 16)
  *     --soften    draw doubted blocks softer, as the goggles' setting does (needs its marks in the recording)
  *     --hide      replace broken blocks as "Broken blocks: Hide" does; --hide-rows as "Hide rows" (by the sign marks kept)
- * Every picture gets the place its time asks for, at the camera's rate; where one is missing the last one stands. */
+ * Every picture gets the place its time asks for, at the camera's rate (60 pictures a second, 90 for 540p90, 30 for
+ * 1080p30: what the record says, else its mode's); where one is missing the last one stands. */
 #include "cells_file.h"
 #include "ofdm_blocks.h"
 #include "ofdm_conceal.h"
@@ -69,6 +70,10 @@ static const ofdm_mode_t *mode_of(const cells_rec_t *h) {
     return NULL;
 }
 static double period_of(const ofdm_mode_t *m) { return ofdm_mode_cycle(m) * 1056.0 / ofdm_band_msps(m->band) / m->long_every; }
+/* us a picture: the record's own figure (since 0.2.3), else its mode's, as before */
+static double period_rec(const cells_rec_t *h, const ofdm_mode_t *m) {
+    return h->period_ns >= 1000000u && h->period_ns <= 100000000u ? h->period_ns * 1e-3 : period_of(m);
+}
 
 /* Where a picture belongs on the camera's grid; the times it was complete at jitter by a few ms and drift */
 typedef struct { int have; double t0, T; long long n; } grid_t;
@@ -123,7 +128,7 @@ static int info(void) {
     while ((h = next())) {
         const ofdm_mode_t *is = mode_of(h);
         if (!is) { fprintf(stderr, "cells: a picture of a mode this program does not know\n"); continue; }
-        if (is != m) { m = is; printf("%s, %dx%d, %.3f pictures/s\n", m->name, m->w, m->h, 1e6 / period_of(m)); g.have = 0; g.T = period_of(m); }
+        if (is != m) { m = is; g.have = 0; g.T = period_rec(h, m); printf("%s, %dx%d, %.3f pictures/s\n", m->name, m->w, m->h, 1e6 / g.T); }
         const long long was = g.n;
         const int had = g.have;
         const long long at = place(&g, (double)h->t_us);
@@ -178,7 +183,7 @@ static int video(const char *out, int osd, int native, int soften, int conceal, 
         if (!is || (m && is != m)) { fprintf(stderr, "cells: another video mode: not in this video\n"); continue; }
         if (!m) {
             m = is;
-            g.T = period_of(m);
+            g.T = period_rec(h, m);
             ny = (size_t)m->w * (size_t)m->h;
             f = strcmp(out, "-") ? to_ffmpeg(out, m, native, crf, &pid) : stdout;
             if (!f) { perror(out); return 1; }

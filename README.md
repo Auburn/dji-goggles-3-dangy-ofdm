@@ -58,7 +58,7 @@ Advanced settings: [docs/SETTINGS.md](docs/SETTINGS.md)
 
 ## Your recordings as videos
 
-**Lossless 60 fps** is the default: the goggles write every received picture to the SD card (folder `OpenOFDM`, about 620 MB a minute, use a fast card). These `.cells` files do not play in the goggles; one command turns them into normal MP4 videos on your computer, 60 fps, with the OSD in it:
+**Lossless 60 fps** is the default: the goggles write every received picture to the SD card (folder `OpenOFDM`, about 620 MB a minute, use a fast card). These `.cells` files do not play in the goggles; one command turns them into normal MP4 videos on your computer, at the camera's rate (60 fps; 90 fps for 540p90, about 550 MB a minute), with the OSD in it:
 
 1. Put the goggles' SD card into your computer.
 2. Get this repository (`git clone` or **Code → Download ZIP**) and install [ffmpeg](https://ffmpeg.org/download.html) (macOS: `brew install ffmpeg`, Linux: `sudo apt install ffmpeg build-essential`).

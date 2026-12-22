@@ -3,6 +3,14 @@
 All notable changes to OpenOFDM. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions marked `-experimental` are test builds: fly them only where losing the picture is safe.
 
+## [Unreleased] – 540p90 in recordings and tools
+
+- **Lossless recording at 540p90**: all 90 pictures a second (about 550 MB a minute); every record now carries the
+  camera's rate. `tools/cells` and `cells2video.py` make 90 fps videos of them; older files are read as before.
+- Status page names the received mode (540p90, not 540p60).
+- `flight_report.py` counts shown% by the mode's rate; `sidebyside.py` runs its clock at 90 fps for 540p90
+  (`--source-fps`).
+
 ## [v0.2.2] – lossless recording by default, recordings to video in one command
 
 - **Recording: Lossless (60 fps)** is the new default. With *Both*, DJI's own recording often broke up while the

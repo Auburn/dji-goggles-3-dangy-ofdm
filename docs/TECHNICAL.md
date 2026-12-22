@@ -23,6 +23,7 @@ Based on `Auburn/fpvDROID` and `gilankpam/kepyur`:
 
 - **OFDM framing:** 1024-point OFDM (`N = 1024`, cyclic prefix `CP = 32`, symbol length `T = 1056`) over 889 active subcarriers (`K = -444..+444`, DC hole `-8..+3`), 24 continual pilots for timing/carrier PI tracking, 112 comb/scattered pilots for channel equalization, and 16-QAM data cells XOR-scrambled per 4-symbol pilot cycle.
 - **Wideband (`720p60`, `960x720p60`, `540p90`, `540p90 crop`, `1080p30`):** **27 MS/s** OFDM sample rate (**23.41 MHz** occupied bandwidth).
+- **`540p90` (90 pictures a second):** never flown, only tested against synthetic signals. It is told from 720p60 and 540p90 crop only by the VTX status byte of the data link: without that byte no 540p90 picture is shown (on purpose). Display, lossless recording (90 fps, about 550 MB a minute) and the tools handle its rate.
 - **Narrowband (`540p60`):** **17 MS/s** OFDM sample rate (**14.74 MHz** occupied bandwidth).
 - **Data link & OSD:** 3 subcarriers (`K = -9..-11`) carry a rate-1/2 Viterbi-coded stream with CRC8 packets for VTX status (`0xFF`) and Betaflight MSP DisplayPort OSD (`50×18` / `53×20` grid).
 - **Video coding:** Variable-length DCT macroblocks (`16×8` pixels: two `8×8` luma + two `8×8` chroma halves), decoded directly to **NV12** for the Goggles 3 `VIDEO0` display plane.
@@ -88,7 +89,7 @@ The setting **Reception engine: E3T**, `--engine hook` or, without `--engine`, a
 | `chunks/2s` | 32-symbol demodulated chunks received in 2 s | ~1600 at 27 MS/s (~1000 at 17 MS/s); `0` = USB stream stalled |
 | `lost`, `skips`, `resets` | Symbols missing between packets, symbols skipped to catch up, restarts of the demodulator | `0` with a steady signal; each retune and loss of signal resets it |
 | `revived` | Restarts of the radio after its stream stopped | `0` |
-| `pic/2s`, `late` | Pictures shown in 2 s; of those, with a row drawn after the panel read it | ~120 at 60 fps; `0` |
+| `pic/2s`, `late` | Pictures shown in 2 s; of those, with a row drawn after the panel read it | ~120 at 60 fps, ~180 at 540p90; `0` |
 | `usb2pic`, `usb2sync` (both engines) | From the USB block that a picture begins with to its beginning being found, and to the panel's refresh that shows it (mean/longest). What the radio chip takes before is not in it; a block is 0.8 ms of samples with `E3T`, 1.25 ms of symbols with `DSP` | `usb2sync` steady over a flight |
 | `row` (both engines) | From a row's data being there to the row being drawn, mean/longest | under 0.3 ms in the mean |
 | `rdrop` | Host USB ring drops | Should stay `0` |
@@ -186,7 +187,7 @@ c++ -std=c++20 -O2 -w -Iview -I"$FP/tools" -I"$FP/dsp" -I"$FP" -I"$FP/dsp/hdz" t
 
 This runs the receiver `v4`. For `Flown` or `v3`, add `"-DRX_NAME(x)=ofdm_flown_##x" -include view/ofdm_rx_names.h` (or `ofdm_v3_##x`) to the last `c++`. All three end with `RESULT: ALL PASS`.
 
-The rules that need no radio have small tests of their own in `test/` (`agc`, `band_memo`, `engine_select`, `cp_follow`, `genlock`, `panel_first`, `rx_select`, `pair`, `mrc4`, `mend`, `conceal`, `record`, `record_stop`, `record_cells`, `cells`, `rec_times`, `movtime`, `hud_warn`, `osd_font`, `osd_text`, `scan_pick`, `block_late`, `one_view`, `revive`, `s2_stop`); the first lines of most say how to build them. `genlock_test.c` simulates the way from the air to the panel.
+The rules that need no radio have small tests of their own in `test/` (`agc`, `band_memo`, `engine_select`, `cp_follow`, `genlock`, `panel_first`, `rx_select`, `pair`, `mrc4`, `mend`, `conceal`, `record`, `record_stop`, `record_cells`, `cells`, `rec_times`, `movtime`, `hud_warn`, `osd_font`, `osd_text`, `scan_pick`, `block_late`, `one_view`, `revive`, `s2_stop`); the first lines of most say how to build them. `genlock_test.c` simulates the way from the air to the panel; `genlock` and `panel_first` cover the 90 Hz panel of 540p90 too, `cells` the 90 fps of 540p90 from the record to the video, `rec_times` the 22.2 ms slot of a 90 Hz panel.
 
 ### Offline Capture & Replay
 
