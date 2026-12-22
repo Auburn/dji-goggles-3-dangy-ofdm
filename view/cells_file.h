@@ -3,7 +3,9 @@
  * the air. Nothing is decoded or encoded again; tools/cells.c makes a video of it on a computer.
  *
  * A file is a row of records, each a multiple of CELLS_ALIGN long and complete in itself (no index, no end mark): one that
- * was cut off by a pulled battery plays up to there. Little-endian, as both ends are. 720p60: 172032 bytes a picture. */
+ * was cut off by a pulled battery plays up to there. Little-endian, as both ends are. A picture with an OSD of 50x18:
+ * 720p60 172032 bytes (620 MB a minute), 540p90 102400 (553 MB a minute), 540p90 crop 98304, 1080p30 331776, 540p60 98304.
+ * The rate is the mode's (cells_period_ns); since 0.2.3 a record also says it (period_ns, 0 in older files). */
 #ifndef OFDM_CELLS_FILE_H
 #define OFDM_CELLS_FILE_H
 #include <stddef.h>
@@ -33,9 +35,15 @@ typedef struct {
     uint16_t osd_cols, osd_rows;
     uint8_t  doubt_rows[18];             /* bit r: row r has doubted cells (OFDM_DOUBT_SIGN); only with "Soften broken blocks" */
     uint32_t osd_at, cells_at, doubt_at; /* osd: cols * rows uint16_t; doubts: a bit a cell, the marked rows only */
-    uint8_t  zero[40];
+    uint32_t period_ns;                  /* the camera's: 16666667 at 60 pictures a second, 11111111 at 90; 0: not said */
+    uint8_t  zero[36];
 } cells_rec_t;
 _Static_assert(sizeof(cells_rec_t) == 128, "cells_rec_t");
+
+/* ns from one picture to the next at the camera's rate: the mode's symbols a cycle of long_every pictures */
+static inline uint32_t cells_period_ns(const ofdm_mode_t *m) {
+    return (uint32_t)((uint64_t)ofdm_mode_cycle(m) * 1056u * 1000u / (uint64_t)ofdm_band_msps(m->band) / (uint64_t)m->long_every);
+}
 
 static inline uint32_t cells_round(size_t n) { return (uint32_t)((n + CELLS_ALIGN - 1u) & ~(size_t)(CELLS_ALIGN - 1u)); }
 static inline size_t cells_bits(size_t n) { return (n + 7u) / 8u; }
@@ -114,7 +122,7 @@ static inline uint32_t cells_put(uint8_t *to, const ofdm_mode_t *m, const uint8_
     h.size = cells_round(at + 4u); h.seq = seq; h.t_us = t_us; h.unix_us = unix_us; h.n_cells = (uint32_t)n;
     h.w = (uint16_t)m->w; h.h = (uint16_t)m->h; h.rows = (uint16_t)m->rows; h.units = (uint16_t)m->units;
     h.luma = (uint8_t)m->unit.luma; h.chroma = (uint8_t)m->unit.chroma; h.band = (uint8_t)m->band;
-    h.long_every = (uint8_t)m->long_every; h.frame = (uint16_t)m->frame;
+    h.long_every = (uint8_t)m->long_every; h.frame = (uint16_t)m->frame; h.period_ns = cells_period_ns(m);
     memset(to + at, 0, h.size - 4u - at);
     const uint32_t end = CELLS_MAGIC ^ seq;
     memcpy(to + h.size - 4u, &end, 4);

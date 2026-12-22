@@ -16,7 +16,7 @@ python3 tools/cells2video.py /Volumes/SDCARD -o ~/Movies/fpv --small
 python3 tools/cells2video.py OFDM_0007.cells         # single files work too
 ```
 
-Needs only Python 3.8+, `ffmpeg` and, once, a C compiler: it builds [`cells`](#cellsc-a-lossless-recording-to-video) next to itself. Every recording becomes one MP4 at the camera's 60 fps, 1280x720, with the OSD drawn in and broken blocks hidden as the goggles show them; a recording split into parts (`OFDM_0001.cells`, `OFDM_0001_2.cells`) becomes one video. Videos that exist already are skipped (`--force`).
+Needs only Python 3.8+, `ffmpeg` and, once, a C compiler: it builds [`cells`](#cellsc-a-lossless-recording-to-video) next to itself. Every recording becomes one MP4 at the camera's rate (60 fps; 90 fps for 540p90, 30 for 1080p30), 1280x720 (540p: 952x536), with the OSD drawn in and broken blocks hidden as the goggles show them; a recording split into parts (`OFDM_0001.cells`, `OFDM_0001_2.cells`) becomes one video. Videos that exist already are skipped (`--force`).
 
 | Option | |
 |---|---|
@@ -90,12 +90,12 @@ Only DSP: `pwr` power in the band, `ng` symbols the radio calls bad, `pics=a/b` 
 
 ## `cells.c`: a lossless recording to video
 
-With the setting **Lossless recording** the goggles write the received picture data itself to the SD card (folder `OpenOFDM`, 620 MB a minute at 720p60): every picture that was received whole, at its true time, with the flight controller's OSD beside it and not in it. Build the converter in the mod's folder with any C compiler (on an ARM computer such as a newer Mac, `--soften` works as well), then:
+With the setting **Lossless recording** the goggles write the received picture data itself to the SD card (folder `OpenOFDM`, 620 MB a minute at 720p60, about 550 at 540p90): every picture that was received whole, at its true time, with the flight controller's OSD beside it and not in it. Build the converter in the mod's folder with any C compiler (on an ARM computer such as a newer Mac, `--soften` works as well), then:
 
 ```bash
 cc -O3 -D_GNU_SOURCE -Iview -o cells tools/cells.c view/ofdm_blocks.c view/ofdm_tables.c view/ofdm_conceal.c -lm
 ./cells info OFDM_0001.cells
-./cells video -o flight.mp4 OFDM_0001.cells          # --osd draws the OSD, --native keeps 960x720, --hide / --hide-rows as the setting
+./cells video -o flight.mp4 OFDM_0001.cells          # --osd draws the OSD, --native keeps 960x720 (540p: 720x536), --hide / --hide-rows as the setting
 ```
 
 A long recording has several files (`OFDM_0001.cells`, `OFDM_0001_2.cells`, ...): give them all, in order. `info` tells pictures the radio lost from pictures the card was too slow for. A file that was cut off by a pulled battery plays up to there. There is no sound.

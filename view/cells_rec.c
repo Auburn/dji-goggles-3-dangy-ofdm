@@ -22,7 +22,7 @@
 #endif
 
 #define CARD     "/mnt/media_rw/sdcard0"
-#define RING     (12u << 20)            /* 70 pictures of 720p60, 1.1 s: how long the card may stand still */
+#define RING     (12u << 20)            /* 73 pictures of 720p60 (1.2 s), 122 of 540p90 (1.4 s): how long the card may stand still */
 #define CHUNK    (1u << 20)
 #define PART     3900000000ull          /* bytes a file: FAT32 ends at 4 GiB */
 #define FREE_MIN (300ull << 20)         /* bytes left for DJI's recorder */

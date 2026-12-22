@@ -109,7 +109,7 @@
       "default": "Lossless (60 fps)",
       "options": ["Off", "DJI (30 fps)", "Lossless (60 fps)", "Both"],
       "live": true,
-      "help": "What Record and the radio switch start. Lossless: every picture, 620 MB/min, folder OpenOFDM; tools/cells2video.py makes MP4s."
+      "help": "What Record and the radio switch start. Lossless: every picture (60 or 90/s), 620 MB/min, folder OpenOFDM; tools/cells2video.py makes MP4s."
     },
     "rec_start": {
       "type": "enum",
