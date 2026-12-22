@@ -322,8 +322,11 @@ static AP_MRC4_UPDATE_ATTR void ap_mrc4_update(ap_mrc4_t *m, const uint32_t *rin
             const uint32_t n = (g < pa ? pa - g : 0u) + pa / 64u + 1u;
             nz[a] = n;
             rq[a] = ap_mrc4_isqrt(n << 12);                     /* 64 rms, 2^12 at most */
-            if (pa * nz[ref] > (uint32_t)c.p[ref] * n) ref = a; /* the most signal to noise */
         }
+        /* the most signal to noise, once every nz is known (p < 2^12, nz < 2^13: no product passes 2^25) */
+        ref = 0u;
+        for (uint32_t a = 1u; a < 4u; a++)
+            if ((uint32_t)c.p[a] * nz[ref] > (uint32_t)c.p[ref] * nz[a]) ref = a;
         for (uint32_t a = 0u; a < 4u; a++) {
             c.p[a] = (int32_t)((uint32_t)c.p[a] * nz[ref] / nz[a]);
             for (uint32_t b = a + 1u; b < 4u; b++) {

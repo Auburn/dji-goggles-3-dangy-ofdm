@@ -243,12 +243,18 @@ class Fe27:
         return self.fir(mr, mi)
 
 
-def pack_params(sh: int) -> tuple[int, int]:
-    """The 4-bit pack's shift sh (the frame header's) as the FIR's (vsh, rnd); fe27_run.h does the same.
-    sh >= 1: (y + r) >> (sh - 1), r = 2^(sh-2) (0 for sh 1) folded into rnd; sh 0: y << 1. The ARM core then only saturates."""
-    if sh == 0:
-        return 1, 2
-    return -(sh - 1), 2 + ((1 << (sh - 2)) if sh >= 2 else 0)
+LIVE_WGAIN = 89 * 32        # fe27_run.h fe27_w32: the Q7 weights of length AP_MRC4_NORM (89), x 32
+LIVE_WSH = 2                # so the DSP's output is the AP's sum >> 2
+
+
+def pack_params(sh: int, wsh: int = 1) -> tuple[int, int]:
+    """The pack's shift sh (the frame header's) as the FIR's (vsh, rnd), for a DSP output of the AP's sum >> wsh
+    (1: weights x 64, the device tests; 2: x 32, fe27_run.h live). k = sh - wsh >= 1: (y + r) >> k, r = 2^(k-1)
+    folded into rnd; k <= 0: y << -k. The ARM core then only saturates."""
+    k = sh - wsh
+    if k <= 0:
+        return -k, 2
+    return -k, 2 + (1 << (k - 1))
 
 
 def clamp12(yr, yi) -> np.ndarray:
@@ -418,18 +424,67 @@ def run(n_blocks: int = 200, seed: int = 1, rms: float = 18.0, snr=(22, 18, 12, 
     return res
 
 
+def verify_live_scale(verbose: bool = True) -> bool:
+    """fe27_run.h's live scale (weights x 32, pack_params(sh, 2)) against the earlier x 64 (pack_params(sh, 1)):
+    the 6-bit samples nearly as good against the float path at normal levels (one bit less inside the DSP: its roundings
+    cost up to about 0.5 dB on the 6 bits' own 26 dB, about 0.1 dB on a link at -20 dB EVM; the limit is 0.6 dB), and no 16-bit wrap at full scale on all four antennas with a DC step,
+    where x 64 wraps."""
+    ok = True
+    rng = np.random.default_rng(7)
+    nb = 40
+    raw, w = make_raw(nb * BLOCK, rng, 18.0, [22, 18, 12, 6], [1.0, 0.8, 0.5, 0.3])
+    ref = host_dc_mix_resample((raw[:, 0::2] + 1j * raw[:, 1::2]) @ w)
+    skip = len(ref) // 4
+    for sh in (2, 3, 4, 5, 6):
+        snr = []
+        for wg, wsh in ((89 * 64, 1), (LIVE_WGAIN, LIVE_WSH)):
+            fe = Fe27(w, wg)
+            fe.vsh, fe.rnd = pack_params(sh, wsh)
+            y = np.concatenate([fe.block(raw[b * BLOCK:(b + 1) * BLOCK]) for b in range(nb)])
+            q = np.clip(y.real, -32, 31) + 1j * np.clip(y.imag, -32, 31)
+            snr.append((snr_db(ref[skip:], q[skip:]), fe.wraps))
+        good = snr[1][0] >= snr[0][0] - 0.6 and snr[1][1] == 0
+        ok &= good
+        if verbose:
+            print(f"[{'PASS' if good else 'FAIL'}] live scale sh {sh}: 6-bit SNR against float x 32 {snr[1][0]:.2f} dB, "
+                  f"x 64 {snr[0][0]:.2f} dB, wraps {snr[1][1]}")
+    # full scale: the same int8 on all four antennas (one signal, in phase), random signs, after 8 blocks of +127 (the DC
+    # filter's mean high) a swing to -128: the worst the bound allows
+    n = 24 * BLOCK
+    s = rng.choice(np.array([-128, 127]), size=(n, 2))
+    s[:8 * BLOCK] = 127
+    s[8 * BLOCK:12 * BLOCK] = -128
+    raw = np.repeat(s[:, None, :], 4, axis=1).reshape(n, 8).astype(np.int8)
+    wf = np.ones(4, dtype=complex) / 2
+    wr = {}
+    for wg, wsh in ((89 * 64, 1), (LIVE_WGAIN, LIVE_WSH)):
+        fe = Fe27(wf, wg)
+        fe.vsh, fe.rnd = pack_params(2, wsh)
+        for b in range(24):
+            fe.block(raw[b * BLOCK:(b + 1) * BLOCK])
+        wr[wg] = fe.wraps
+    good = wr[LIVE_WGAIN] == 0
+    ok &= good
+    if verbose:
+        print(f"[{'PASS' if good else 'FAIL'}] full scale with a DC step: wraps x 32 (live) {wr[LIVE_WGAIN]}, "
+              f"x 64 (before) {wr[89 * 64]}")
+    return ok
+
+
 def main() -> int:
     ok = True
     base, G, coef = fir_tables()
     steps = np.diff(base)
     print(f"tables: {GROUPS} groups x {LANES} lanes x {FIR_SPAN} taps ({GROUPS * 16 * FIR_SPAN * 2} B as int16), "
           f"group advance {sorted(set(steps.tolist()))}, tap range {coef.min()}..{coef.max()}")
-    for wg in (4096, 8192):
+    for wg in (LIVE_WGAIN, 4096, 89 * 64):
         comb, fin = bound_check(wg)
         safe = comb <= 32767 and fin <= 32767
-        print(f"bound wgain {wg}: combine |.| <= {comb:.0f}, after DC and FIR <= {fin:.0f} -> {'safe' if safe else 'CAN WRAP'}")
-        if wg == 4096 and not safe:
+        print(f"bound wgain {wg}: combine |.| <= {comb:.0f}, after DC and FIR <= {fin:.0f} -> {'safe' if safe else 'CAN WRAP'}"
+              + ("  (live, fe27_run.h)" if wg == LIVE_WGAIN else ""))
+        if wg in (LIVE_WGAIN, 4096) and not safe:
             ok = False
+    ok &= verify_live_scale()
     print("SNR against the float host path (higher is better):")
     cases = [dict(seed=1), dict(seed=2, rms=30.0), dict(seed=3, rms=8.0, snr=(10, 10, 10, 10), gains=(1, 1, 1, 1)),
              dict(seed=4, rms=45.0, snr=(30, 30, 25, 3))]
