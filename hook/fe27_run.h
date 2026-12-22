@@ -95,9 +95,11 @@ __attribute__((noinline)) static void fe27_words_block(const uint32_t *src)
     g_tn = (n + 1u) & 3u;
 }
 
-static inline uint32_t fe27_w64(uint32_t w)     /* [hi:lo] Q7 -> x 64 (W of fe27_kernels: the output half the AP's sum) */
+/* [hi:lo] Q7 -> x 32 (W of fe27_kernels: the output a quarter of the AP's sum). |w| 89 x 32 = 2848: full-scale int8 on
+ * all four antennas, a DC as large, the mix and the FIR stay under 2^15 (fe27_model.bound_check; x 64 could wrap) */
+static inline uint32_t fe27_w32(uint32_t w)
 {
-    const int32_t lo = (int16_t)(w & 0xffffu) * 64, hi = (int16_t)(w >> 16) * 64;
+    const int32_t lo = (int16_t)(w & 0xffffu) * 32, hi = (int16_t)(w >> 16) * 32;
     return ((uint32_t)hi << 16) | ((uint32_t)lo & 0xffffu);
 }
 
@@ -135,7 +137,7 @@ COLD static void fe27_reset(void)
     g_fe.mi = g_fe.mq = 0;
     g_fe.checked = 0u;
     g_fe.dcw = 0u;
-    for (uint32_t v = 0u; v < 4u; v++) g_fe.w[v] = 0x80008000u;    /* |w| <= 89 * 64: never a weight, so written first */
+    for (uint32_t v = 0u; v < 4u; v++) g_fe.w[v] = 0x80008000u;    /* |w| <= 89 * 32: never a weight, so written first */
     g_fe.shw = ~0u;
     __asm__ volatile("dsb sy" ::: "memory");
 }
@@ -146,7 +148,7 @@ static uint32_t fe27_start(uint32_t ring, uint32_t ring_len, uint32_t rd, uint32
 {
     dsp_rpc_mbox_t *const mb = (dsp_rpc_mbox_t *)(uintptr_t)DSP_MBOX_GLOBAL;
     if (mb->magic != DSP_RPC_MAGIC || mb->cmd_op != 0u) { g_fe.why = mb->magic != DSP_RPC_MAGIC ? 1u : 2u; return 0u; }
-    const uint32_t wv[4] = { fe27_w64(m->wr01), fe27_w64(m->wi01), fe27_w64(m->wr23), fe27_w64(m->wi23) };
+    const uint32_t wv[4] = { fe27_w32(m->wr01), fe27_w32(m->wi01), fe27_w32(m->wr23), fe27_w32(m->wi23) };
     uint32_t same = 1u;
     for (uint32_t v = 0u; v < 4u; v++) {        /* DMEM over the bus: only the vectors that changed */
         if (wv[v] == g_fe.w[v]) continue;
@@ -168,8 +170,8 @@ static uint32_t fe27_start(uint32_t ring, uint32_t ring_len, uint32_t rd, uint32
         FE27_D(d + 24u) = FE27_CDESC + 32u * (k + 1u);
         FE27_D(d + 28u) = 0u;
     }
-    if (sh != g_fe.shw) {       /* fe27_model.pack_params: (y + r) >> (sh - 1) on the DSP, r in its rounding; sh 0: y << 1 */
-        const uint32_t vsh = sh ? 1u - sh : 1u, rnd = 2u + (sh >= 2u ? 1u << (sh - 2u) : 0u);
+    if (sh != g_fe.shw) {       /* fe27_model.pack_params(sh, 2): (y + r) >> (sh - 2) on the DSP, r in its rounding; sh < 2: y << (2 - sh) */
+        const uint32_t vsh = 2u - sh, rnd = 2u + (sh >= 3u ? 1u << (sh - 3u) : 0u);
         for (uint32_t s = 0u; s < FE27_SLOTS; s++) FE27_D(FE27_PB_FIR + 32u * s + 20u) = vsh;
         for (uint32_t l = 0u; l < 16u; l++) FE27_D(FE27_RND + 4u * l) = rnd * 0x10001u;
         g_fe.shw = sh;
