@@ -34,7 +34,7 @@ setting that belongs to one engine only is shown with that engine. A hidden sett
 | **DC per radio frame** | On | Only `E3T` with `v3` or `v4`. Removes the receiver's own offset in every radio frame, for weak signals | Gain simulated |
 | **Antennas** | Quad | Only `E3T`. All 4 antennas or only the strongest | Flown |
 | **Glitch cleanup** | `Hide` | `Soften`: draws broken blocks soft instead of as coloured flashes. `Hide`: replaces single odd blocks by the same place of the picture before, or by a smooth patch, only where the reception was uncertain; nothing is more than 2 pictures old. `Hide rows`: also a row with an eighth of its cells in doubt, whole, from the picture before (at most 6 in a row). **With `E3T`, `Hide` and `Hide rows` soften**: E3T could not be flown with them | `Hide` flown with `DSP` |
-| **RF Band** | `Auto` | `Wide` for 720p60, 540p90, 1080p30; `Narrow` for 540p60 (`E3T` only). `DSP` always receives `Wide` | Wide flown |
+| **RF Band** | `Auto` | `Wide` for 720p60, 540p90 (not flown yet; needs the VTX status of the data link), 1080p30; `Narrow` for 540p60 (`E3T` only). `DSP` always receives `Wide` | Wide flown |
 | **Picture** | 16:9 | Full screen, 1:1, or the camera's own shape | 16:9 flown |
 | **Early display** | On | Hands the picture over before its last rows are written | Flown |
 | **Panel at camera rate** | On | Runs the panel at 60 Hz in step with the camera instead of 100 Hz: about 6 ms less latency. The panel goes black for a moment when it changes | Flown |
