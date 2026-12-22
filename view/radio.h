@@ -39,7 +39,7 @@ typedef struct {
     int gain;                           /* theirs, in dB */
     uint32_t pos, run;                  /* the first sample's place in the stream, lost ones counted; a stream begun again is another run */
     int led;                            /* 1: the radio follows the level itself (IQP_F_FAST_GAIN) and `gain` is what it chose */
-    const uint8_t *body;                /* what follows the header: in `u`, or where the radio's transfer put it (radio_direct) */
+    const uint8_t *body;                /* payload following the header in `u.bytes` */
     union { struct iqp_frame_hdr h; uint8_t bytes[RADIO_FRAME_MAX]; } u;
 } radio_frame_t;
 
@@ -78,7 +78,7 @@ void radio_gain_again(int db);          /* with a new window even if it is the g
 /* The oldest frame not taken yet (NULL after timeout_ms); valid until radio_done(). */
 radio_frame_t *radio_next(int timeout_ms);
 void radio_done(void);
-/* From now on every frame goes to `take` in the radio's own thread, as soon as it is there and without a copy; it is valid until
+/* For small pieces, call `take` in the radio thread as soon as the frame is ready. The frame is valid until
  * `take` returns. NULL when the stream has ended. One thread less to wake, 7600 times a second with small pieces */
 void radio_direct(void (*take)(radio_frame_t *));
 int  radio_small(void);                 /* the stream comes in small pieces (IQP_F_CP_OFFLOAD); it can stop doing so, then whole frames go to
