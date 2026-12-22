@@ -61,6 +61,7 @@ everything is as released. A key in `dev.conf` also wins over the same key of th
 | `pair` | `0`, `1` | E3T v4, Quad, wide: the best mix of the antennas for every carrier. Never run on the radio |
 | `ant_fast` | `0`, `1` | E3T v4, 4 antennas: new weights every 0.8 ms instead of 1.6 ms. Simulated |
 | `look_short` | `0`, `1` | E3T v4: 11 symbols looked ahead instead of 15. Simulated |
+| `keep_place` | `0`, `1` | E3T v4: samples lost on the way (`ovr`, `rlost`, `qdrop` in the log), up to 100 symbols in a row, cost the rows they were part of and not the whole picture. Not with `pair`. Tested on recordings, never run on the radio |
 | `c2d` | `Off`, `4 strips`, `9 strips`, `15 strips` | The 2D unit stretches the picture. Never run on the goggles |
 | `panel_rows` | `0`, `1` | With Panel at camera rate: the panel reads its rows faster. Simulated |
 | `direct` | `0`, `1` | Writes every row into the shown picture. Bench only |

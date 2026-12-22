@@ -359,6 +359,13 @@ static int leapt(const ofdm_known_t *k, float d, float pw, float noise, int age)
     return d > (most < all ? most : all);
 }
 
+void ofdm_known_none(ofdm_known_t *k) {
+    const unsigned at = AT(k->n++);
+    memset(k->v[at], 0, sizeof k->v[at]);
+    k->ph[at] = OFDM_KNOWN_NONE;
+    k->seg[at] = 0;
+}
+
 void ofdm_known_push(ofdm_known_t *k, const float x[2][28], int ph, float noise) {
     const int64_t n = k->n++;
     const unsigned at = AT(n);
@@ -373,10 +380,12 @@ void ofdm_known_push(ofdm_known_t *k, const float x[2][28], int ph, float noise)
     noise *= 2.0f * 28.0f;                  /* of a difference */
     if (n < 4) return;
     const float d4 = comb_apart(k->v[at], k->v[AT(n - 4)]), share = d4 < USUAL_MAX * pw ? d4 / pw : USUAL_MAX;
-    const int like = !leapt(k, d4, pw, noise, 4);       /* (before this one counts) */
-    k->usual += (share - k->usual) * (1.0f / 16.0f);
+    const int none = k->ph[AT(n - 4)] == OFDM_KNOWN_NONE;
+    const int like = !none && !leapt(k, d4, pw, noise, 4);      /* (before this one counts) */
+    if (!none) k->usual += (share - k->usual) * (1.0f / 16.0f);
     for (int age = 4; age < OFDM_KNOWN_WIN && age <= n; age += 4) {
         const unsigned was = AT(n - age);
+        if (k->ph[was] == OFDM_KNOWN_NONE) continue;
         if (k->ph[was] != ph) break;        /* (the pilots' place was corrected) */
         if (k->seg[was] != k->cur || !k->cur) continue;
         const float d = age == 4 ? d4 : comb_apart(k->v[at], k->v[was]);

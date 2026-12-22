@@ -30,9 +30,10 @@ float ofdm_channel_gain(const float *h2r, const float *h2i, const float *cnt,
 
 /* The channel from the scattered pilots' known signs (ofdm_channel.c), without the roots' doubt */
 #define OFDM_KNOWN_WIN 32       /* symbols it is taken from */
+#define OFDM_KNOWN_NONE 4
 typedef struct {
     float    v[OFDM_KNOWN_WIN][2][28];  /* by symbol: the 28 comb carriers it carries, their signs off */
-    uint8_t  ph[OFDM_KNOWN_WIN];        /* the first of them */
+    uint8_t  ph[OFDM_KNOWN_WIN];        /* the first of them; OFDM_KNOWN_NONE: the symbol never came */
     uint32_t seg[OFDM_KNOWN_WIN];       /* the piece of time without a leap it belongs to; 0: to none, it came in broken */
     int64_t  n;                         /* symbols so far */
     uint32_t cur;                       /* the newest piece */
@@ -47,6 +48,7 @@ typedef struct {
 void ofdm_known_reset(ofdm_known_t *k);
 /* The next symbol, x its 28 comb carriers from carrier ph on in steps of 4, noise a carrier's noise power */
 void ofdm_known_push(ofdm_known_t *k, const float x[2][28], int ph, float noise);
+void ofdm_known_none(ofdm_known_t *k);          /* the next symbol never came */
 /* The piece at symbol t or next to it, 0: none */
 uint32_t ofdm_known_piece(const ofdm_known_t *k, int64_t t);
 /* as ofdm_channel_gain, half a symbol before symbol t, from the symbols of one piece */

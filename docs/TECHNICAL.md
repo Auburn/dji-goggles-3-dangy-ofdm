@@ -103,6 +103,7 @@ The setting **Reception engine: E3T**, `--engine hook` or, without `--engine`, a
 |---|---|---|
 | `usb/2s` | Raw IQ USB frames in 2 s | ~2500; `0` = hook not streaming |
 | `ovr`, `rlost`, `qdrop` | USB overruns, hook ring loss, decoder queue drops | Growing rapidly = hook or host CPU is falling behind |
+| `gap` | With `keep_place=1`: symbols lost / gaps after which a picture went on in its place / gaps after which its rest was given up | the last one small against the second |
 | `cyc` | Hook packer core cycles/sample | Must stay within M7 core cycle budget |
 | `pk`, `g` | Input peak (of 2047) and gain (dB) | AGC targets `pk` in `180..1650` |
 | `cp` | Cyclic-prefix correlation (`0..1`) | `≥ 0.5` indicates an OpenOFDM-shaped OFDM signal |
@@ -186,7 +187,7 @@ c++ -std=c++20 -O2 -w -Iview -I"$FP/tools" -I"$FP/dsp" -I"$FP" -I"$FP/dsp/hdz" t
 
 This runs the receiver `v4`. For `Flown` or `v3`, add `"-DRX_NAME(x)=ofdm_flown_##x" -include view/ofdm_rx_names.h` (or `ofdm_v3_##x`) to the last `c++`. All three end with `RESULT: ALL PASS`.
 
-The rules that need no radio have small tests of their own in `test/` (`agc`, `band_memo`, `engine_select`, `cp_follow`, `genlock`, `panel_first`, `rx_select`, `pair`, `mrc4`, `mend`, `conceal`, `record`, `record_stop`, `record_cells`, `cells`, `rec_times`, `movtime`, `hud_warn`, `osd_font`, `osd_text`, `scan_pick`, `block_late`, `one_view`, `revive`, `s2_stop`); the first lines of most say how to build them. `genlock_test.c` simulates the way from the air to the panel.
+The rules that need no radio have small tests of their own in `test/` (`agc`, `band_memo`, `engine_select`, `cp_follow`, `genlock`, `panel_first`, `rx_select`, `pair`, `mrc4`, `mend`, `conceal`, `record`, `record_stop`, `record_cells`, `cells`, `rec_times`, `movtime`, `hud_warn`, `osd_font`, `osd_text`, `scan_pick`, `block_late`, `one_view`, `revive`, `s2_stop`, `lost_samples`, `gap_place`); the first lines of most say how to build them. `genlock_test.c` simulates the way from the air to the panel.
 
 ### Offline Capture & Replay
 
@@ -199,7 +200,12 @@ open_ofdm_view --replay /tmp/cap.s2sym
 OFDM_DUMP=/tmp/r.bin open_ofdm_view --engine hook -f 5658 --band narrow --gain 0 --osd 0
 open_ofdm_view --replay /tmp/r.bin --band narrow
 open_ofdm_view --replay recording.cs16 --rate 40000000 --band narrow --ppm frame0.ppm
+# with the samples that the frames' headers say were lost kept in their place (dev.conf keep_place=1)
+open_ofdm_view --replay /tmp/r.bin --keep-place
 ```
+
+Not for a four-antenna `OFDM_DUMP` made before `keep_place` was there: it has `lost` in samples of the radio's ring (30.72 MS/s, not
+27), so its gaps would come out 14 % too long.
 
 ### Tools for recordings
 

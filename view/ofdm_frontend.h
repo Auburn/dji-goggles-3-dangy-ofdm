@@ -81,6 +81,18 @@ uint64_t        ofdm_frontend_row_came(const ofdm_frontend_t *fe);
  * cheaper, for its softening (2). May change at any time. */
 void            ofdm_frontend_set_doubt(ofdm_frontend_t *fe, int on);     /* 3 (v4 only): graded, OFDM_GRADE_* */
 void            ofdm_frontend_set_look(ofdm_frontend_t *fe, int symbols);  /* v4 only, before the first samples: symbols looked ahead (15) */
+/* v4 only, not with ofdm_frontend_push_pair: before the samples pushed next, n never came (of those it is pushed, up to
+ * OFDM_LOST_MOST; more: nothing is done). The symbols they were part of are counted and taken for lost, so the ones after
+ * them are where they belong; without it the receiver finds its place anew and the picture is gone. */
+#define OFDM_LOST_MOST 105600u                  /* 100 symbols: 3.9 ms, in the narrow band 6.2 */
+void            ofdm_frontend_lost(ofdm_frontend_t *fe, size_t n);
+/* Since the start, for the log (not in ofdm_status_t: the other receivers would leave them unset) */
+typedef struct {
+    uint32_t symbols;           /* that never came */
+    uint32_t closed;            /* gaps in a picture after which it went on in its place */
+    uint32_t cut;               /* gaps after which its rest was given up */
+} ofdm_gaps_t;
+void            ofdm_frontend_gaps(const ofdm_frontend_t *fe, ofdm_gaps_t *out);
 /* The equalizer on a thread of its own (frames are then delivered on it); drain waits until it has caught up. */
 int             ofdm_frontend_start_thread(ofdm_frontend_t *fe);
 void            ofdm_frontend_drain(ofdm_frontend_t *fe);

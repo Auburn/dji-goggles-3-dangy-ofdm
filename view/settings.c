@@ -89,6 +89,7 @@ void ofdm_settings_read(const char *path, ofdm_settings_t *s) {
     s->pair = 0;
     s->ant_fast = 0;
     s->look_short = 0;
+    s->keep_place = 0;
     s->follow = 0;
     s->follow_fast = 0;
     s->rx_log = 0;
@@ -126,6 +127,7 @@ void ofdm_settings_read(const char *path, ofdm_settings_t *s) {
     FLAG("pair", pair);
     FLAG("ant_fast", ant_fast);
     FLAG("look_short", look_short);
+    FLAG("keep_place", keep_place);
     FLAG("rx_log", rx_log);
     FLAG("watch_storm", watch_storm);
     FLAG("fly_keep", fly_keep);

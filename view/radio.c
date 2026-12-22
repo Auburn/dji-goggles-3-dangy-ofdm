@@ -315,6 +315,14 @@ static int read_exact(void *dst, unsigned n) {
     return 0;
 }
 
+/* The hook counts what it lost in samples of its ring. That runs at 30.72 MS/s when the CP makes the 27 MS/s of a frame out of
+ * it (always with four antennas combined), so of the frame's own samples they are fewer */
+static uint32_t lost_of(const struct iqp_frame_hdr *h) {
+    const unsigned fmt = h->fmt & IQP_FMT_MASK;
+    const int made = (fmt == IQP_FMT_IQ66_27M || fmt == IQP_FMT_IQ44_27M || fmt == IQP_FMT_IQ88_27M) && !R.st.hw27;
+    return made ? (uint32_t)(((uint64_t)h->lost * 225u + 128u) / 256u) : h->lost;
+}
+
 static int take_frame(unsigned bytes) {
     static radio_frame_t spare;
     const unsigned wr = R.wr;
@@ -324,6 +332,7 @@ static int take_frame(unsigned bytes) {
     if (read_exact(f->u.bytes, bytes) < 0) return -1;
     const unsigned fmt = f->u.h.fmt & IQP_FMT_MASK;
     if (f->u.h.magic != IQP_MAGIC || iqp_payload_bytes(fmt, f->u.h.n) + sizeof f->u.h > bytes) return -1;
+    f->u.h.lost = lost_of(&f->u.h);
     if (R.epoch_wait && --R.epoch_wait == 0) R.epoch++;
     f->gain_epoch = R.epoch;
     if (full) {

@@ -11,7 +11,8 @@
  *       Sweeps every OpenOFDM channel the Sparrow2 can tune (ofdm_channels.h), measures RF power & OpenOFDM
  *       OFDM cyclic-prefix correlation, and writes scan-results.txt.
  *   open_ofdm_view --replay <file.cs16 | OFDM_DUMP file> [--rate <hz>] [--band narrow|wide] [--offset <hz>] [--ppm <out.ppm>]
- *       A file of the radio's frames (OFDM_DUMP=<file> on a live run, or test_ofdm_e2e's) goes the live path.
+ *       A file of the radio's frames (OFDM_DUMP=<file> on a live run, or test_ofdm_e2e's) goes the live path;
+ *       with --keep-place as with dev.conf's keep_place=1.
  *   open_ofdm_view load <hook.bin> | stock
  *
  * Two engines, chosen in the settings (Reception engine) or with --engine: E3T (hook) demodulates raw samples here, DSP
@@ -391,13 +392,14 @@ static int      g_c2d = 0;         /* strips for the 2D unit (c2d.h), 0: upscale
 static int      g_hide = 0;        /* draw blocks received badly softer (ofdm_blocks.h soft) */
 static int      g_conceal = 0;     /* replace single broken blocks (ofdm_conceal.h) */
 static int      g_div_changed = 0;
-/* The receiver (ofdm_rx.h): OFDM_RX_* | RX_DC | RX_ANT_FAST | RX_LOOK_SHORT. Wanted by the settings; run_live changes over to it with a new tune */
+/* The receiver (ofdm_rx.h): OFDM_RX_* | RX_DC | RX_ANT_FAST | RX_LOOK_SHORT | RX_KEEP_PLACE. Wanted by the settings; run_live changes over to it with a new tune */
 #define RX_DC 4
 #define RX_PAIR 8                  /* with v4: two sums from the radio, one per carrier; needs the other hook */
 #define RX_ANT_FAST 16
 #define RX_DSP 32                   /* shown, never wanted: the DSP engine runs, which has no choice of receivers */
 #define RX_LOOK_SHORT 64             /* with v4: fewer symbols looked ahead */
 #define LOOK_SHORT 11
+#define RX_KEEP_PLACE 128            /* with v4: told of the samples lost on the way (ofdm_frontend_lost) */
 #define RX_SHOW_US 12000000u
 static int      g_rx_want = OFDM_RX_FLOWN;
 static const ofdm_rx_t *g_rx = &OFDM_RX[OFDM_RX_V4];    /* the one whose frontend runs: changed only while none does */
@@ -427,7 +429,8 @@ static int rx_wanted(const ofdm_settings_t *set) {
     return set->rx | (set->rx != OFDM_RX_FLOWN && set->dc_frame ? RX_DC : 0)
                    | (set->rx == OFDM_RX_V4 && set->pair && set->diversity ? RX_PAIR : 0)
                    | (set->rx == OFDM_RX_V4 && set->ant_fast ? RX_ANT_FAST : 0)
-                   | (set->rx == OFDM_RX_V4 && set->look_short ? RX_LOOK_SHORT : 0);
+                   | (set->rx == OFDM_RX_V4 && set->look_short ? RX_LOOK_SHORT : 0)
+                   | (set->rx == OFDM_RX_V4 && set->keep_place ? RX_KEEP_PLACE : 0);
 }
 static const char *rx_label(int rx) {
     if (rx == RX_DSP) return "DSP";
@@ -1487,9 +1490,14 @@ static void print_qa_summary(ofdm_nv12_qa_t *qa) {
             qs.inter_med, qs.inter_mean, qs.bad_vis, qs.frozen);
 }
 
+/* With keep_place: the decoder is told of n samples that never came, as many as they would have been after the resampler */
+static size_t lost_resampled(const ofdm_resampler_t *rs, uint32_t n) {
+    return (size_t)(((uint64_t)n * (uint64_t)rs->up + (uint64_t)rs->down / 2u) / (uint64_t)rs->down);
+}
+
 static int run_replay(const char *path, uint32_t in_hz, int band_sel, double offset_hz,
                       const char *ppm_path, const char *best_ppm, const char *worst_ppm,
-                      int save_at, int bench_nv12, int do_qa, int do_video0) {
+                      int save_at, int bench_nv12, int do_qa, int do_video0, int keep_place) {
     const int is_stdin = (strcmp(path, "-") == 0);
     FILE *f = is_stdin ? stdin : fopen(path, "rb");
     if (!f) { fprintf(stderr, "open_ofdm: cannot open %s: %s\n", path, strerror(errno)); return 1; }
@@ -1616,6 +1624,7 @@ static int run_replay(const char *path, uint32_t in_hz, int band_sel, double off
                fread(fr->u.bytes + sizeof fr->u.h, 1, plen, f) == plen) {
             const uint8_t fmt = fr->u.h.fmt & IQP_FMT_MASK;
             uint64_t ta = now_us(), tb;
+            if (keep_place && fr->u.h.lost && fmt != IQP_FMT_PAIR55) ofdm_frontend_lost(fe, lost_resampled(&rs, fr->u.h.lost));
 #if defined(__aarch64__)
             if (fmt == IQP_FMT_PAIR55) {
                 struct iqp_pair_prelude w;
@@ -1824,6 +1833,7 @@ typedef struct {
     uint8_t        *iq_buf[FE_Q_SLOTS];
     uint8_t         iq_shift[FE_Q_SLOTS];
     uint8_t         ant_changed[FE_Q_SLOTS];
+    size_t          lost[FE_Q_SLOTS];               /* with RX_KEEP_PLACE: how many samples never came before these */
     uint64_t        came_us[FE_Q_SLOTS];
     size_t          len[FE_Q_SLOTS];
     size_t          cap;
@@ -1878,6 +1888,7 @@ static void *fe_worker_fn(void *arg) {
 
             g_rx->came(w->fe, w->came_us[idx]);
             if (ant_sw) g_rx->antenna_changed(w->fe);
+            if (w->lost[idx]) ofdm_frontend_lost(w->fe, w->lost[idx]);
             if (w->direct_iq44) {
                 if (w->iq_fmt == IQP_FMT_IQ88_27M)      g_rx->push_iq88_direct(w->fe, w->rs, iq_data, n, iq_sh, on_live_frame, w->pic);
                 else if (w->iq_fmt == IQP_FMT_IQ66_27M) g_rx->push_iq66_direct(w->fe, w->rs, iq_data, n, iq_sh, on_live_frame, w->pic);
@@ -2244,7 +2255,10 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
         ant = cur_ant;
         int pending_ant_sw = 0, div_restart = 0, radio_dead = 0;
         unsigned strange = 0;       /* frames in a row in a format that this tune is not for */
-        fprintf(stderr, "open_ofdm: receiver %s%s%s%s\n", g_rx->name, rx & RX_DC ? ", DC per frame" : "", rx & RX_LOOK_SHORT ? ", looks ahead less" : "",
+        uint32_t owed = 0;          /* samples lost, by the radio, on USB or here, before the block the decoder gets next */
+        const int keep_place = (rx & RX_KEEP_PLACE) && first_fmt != IQP_FMT_PAIR55;
+        fprintf(stderr, "open_ofdm: receiver %s%s%s%s%s\n", g_rx->name, rx & RX_DC ? ", DC per frame" : "", rx & RX_LOOK_SHORT ? ", looks ahead less" : "",
+                keep_place ? ", keeps its place over lost samples" : "",
                 rx & RX_ANT_FAST && cur_div && first_fmt == IQP_FMT_IQ66_27M && !is_hw27 ? ", antenna weights every frame" : "");
         fprintf(stderr, "open_ofdm: tuned %d MHz (%s, %.2f MS/s %s, %s, nco=%d, gain %d dB, %s antenna %d)\n",
                 freq_mhz, ofdm_band_name(band), (double)r_rate / 1e6, fmt_tag, bw_tag,
@@ -2271,6 +2285,7 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
                 bl_block(&late, f->t_us, f->u.h.n, f->u.h.lost, (double)r_rate * 1e-6);
                 n_syms += f->u.h.n * (ofdm_band_msps(band) * 1e6 / r_rate) / OFDM_T;
                 syms_all += f->u.h.n * (ofdm_band_msps(band) * 1e6 / r_rate) / OFDM_T;
+                owed += f->u.h.lost;
             }
             if (!f) {
                 radio_stats_t rst;
@@ -2317,6 +2332,7 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
                 const unsigned is = f->u.h.fmt & IQP_FMT_MASK;
                 radio_done();
                 wk.drops++;
+                owed += n;
                 if (++strange < 256u) continue;
                 fprintf(stderr, "open_ofdm: the radio sends format %u, tuned for %u: tuning anew\n", is, first_fmt);
                 again = 1;
@@ -2357,6 +2373,8 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
                 const uint64_t unpack0 = now_us();
                 wk.ant_changed[slot] = (uint8_t)pending_ant_sw;
                 wk.came_us[slot] = f->t_us;
+                wk.lost[slot] = keep_place ? lost_resampled(&rs, owed) : 0u;
+                owed = 0;
                 pending_ant_sw = 0;
                 if (direct_iq44) {
                     memcpy(wk.iq_buf[slot], f->u.bytes + sizeof(struct iqp_frame_hdr), plen);
@@ -2395,6 +2413,7 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
             } else {
                 radio_done();
                 wk.drops++;
+                owed += n;
             }
 
             /* Periodic HUD snapshot (150 ms); the gain follows every frame (agc.h). */
@@ -2487,7 +2506,7 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
                 uint32_t df = usb_frames - prev_usb; prev_usb = usb_frames;
                 const uint64_t log_shown = __atomic_load_n(&lctx.shown_frames, __ATOMIC_RELAXED);
                 /* cyc: the hook's packer, core cycles a sample; its budget at 620 MHz and 20.48 MS/s is about 30 */
-                char logline[1590], pt[520], lk[128], cost[112];
+                char logline[1590], pt[520], lk[128], cost[152];
                 /* blk: how late the radio's blocks come (block_late.h), mean and longest; cost: the unpacking of a block and the
                  * tracking, turning and equalizing of a symbol, us, with what interrupted them. A symbol lasts 39 us */
                 double late_mean, late_most;
@@ -2496,6 +2515,12 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
                 snprintf(cost, sizeof cost, " blk=%.2f/%.2fms cost=%.0f/%.1f/%.1f/%.1fus", late_mean * 1e-3, late_most * 1e-3,
                          n_unpack ? (double)us_unpack / (double)n_unpack : 0.0, (double)(st.track_us - cost_was.track_us) * per,
                          (double)(st.rot_us - cost_was.rot_us) * per, (double)(st.eq_us - cost_was.eq_us) * per);
+                if (keep_place) {
+                    ofdm_gaps_t gaps;
+                    ofdm_frontend_gaps(fe, &gaps);
+                    const size_t cl = strlen(cost);
+                    snprintf(cost + cl, sizeof cost - cl, " gap=%u/%u/%u", gaps.symbols, gaps.closed, gaps.cut);
+                }
                 cost_was = st;
                 n_syms = 0.0; us_unpack = n_unpack = 0;
                 pic_times(&pic, pt, sizeof pt);
@@ -3207,7 +3232,7 @@ int main(int argc, char **argv) {
     s2_radio_get_opts(&s2_opts);
     int use_l1c_lite = 0; /* WIP opt-in: standalone l1c_ofdm.bin instead of stock l1c.img + cp_ofdm.bin */
     const char *replay_path = NULL, *ppm_path = NULL, *best_ppm = NULL, *worst_ppm = NULL;
-    int bench_nv12 = 0, do_qa = 0, do_video0 = 0, save_at = 0;
+    int bench_nv12 = 0, do_qa = 0, do_video0 = 0, save_at = 0, keep_place = 0;
     uint32_t replay_rate = 40000000u;
     double offset_hz = 0.0;
 
@@ -3247,10 +3272,11 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--bench-nv12") == 0) bench_nv12 = 1;
         else if (strcmp(argv[i], "--qa") == 0) do_qa = 1;
         else if (strcmp(argv[i], "--video0") == 0) do_video0 = 1;
+        else if (strcmp(argv[i], "--keep-place") == 0) keep_place = 1;
     }
 
     if (replay_path) return run_replay(replay_path, replay_rate, band_sel, offset_hz,
-                                       ppm_path, best_ppm, worst_ppm, save_at, bench_nv12, do_qa, do_video0);
+                                       ppm_path, best_ppm, worst_ppm, save_at, bench_nv12, do_qa, do_video0, keep_place);
     if (rf_bw != 0 && rf_bw != 20 && rf_bw != 27 && rf_bw != 270 && rf_bw != 30) {
         fprintf(stderr, "open_ofdm: invalid --bw %d (expected 20, 27, 27cp, or 30)\n", rf_bw);
         return 1;

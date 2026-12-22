@@ -29,6 +29,8 @@ Versions marked `-experimental` are test builds: fly them only where losing the 
   search page comes only after the time chosen (5, 8, 15 or 30 s, never, or at once as before). Rows of pictures that
   never complete no longer keep SIGNAL LOST away. The lossless recording never contains the held picture.
 - **REC counter**: with only the lossless recording running, DJI's REC sign counts up again instead of staying at 0:00.
+- **E3T v4, dev.conf `keep_place=1`** (off): samples lost on the way to the decoder cost the rows they were part of, not the
+  whole picture. Tested on recordings, never run on the radio.
 - Recordings note the engine and radio image; `tools/cells.c` reads old and new files.
 - Known: at mid range the picture can break up for 10-25 s where an HDZero goggle stays clean, and it comes back
   slowly. Flown on R5 only.

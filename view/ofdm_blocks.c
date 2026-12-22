@@ -140,22 +140,22 @@ static int group_odd(bits128_t x, int p, int n, int a, int b) {
     return !(top >> 63);
 }
 
-static int luma_odd(bits128_t x) {
+static int luma_odd(bits128_t x, int end) {       /* end: the block's bits */
     const uint64_t g = bits_from(x, 0);
     const ofdm_lw_t lw = OFDM_LUMA_TAB[win_num(g, 0, 6)];
     const ofdm_ab_t w8 = OFDM_CFIELD[win_num(g, 9, 4)];
     const int w4 = win_num(g, 6, 3), w12 = win_num(g, 13, 3), w16 = win_num(g, 16, 3), w24 = win_num(g, 19, 2);
     int p = 25 + lw.L + 3 * lw.w, odd = 0;
-    if (p > 88) return 1;                       /* (a long block is cut at its end, so only whole groups tell) */
+    if (p > end) return 1;                      /* (a long block is cut at its end, so only whole groups tell) */
     if (lw.w) {
         const uint64_t v = bits_from(x, 25 + lw.L);
         odd = !((v | v << lw.w | v << (2 * lw.w)) >> 63);
     }
-    if (w4) { const int e = p + 4 + 4 * w4; odd |= e <= 88 && group_odd(x, p, 4, w4, w4); p = e; }
+    if (w4) { const int e = p + 4 + 4 * w4; odd |= e <= end && group_odd(x, p, 4, w4, w4); p = e; }
     if (w8.a + w8.b) p += 4 + 2 * (w8.a + w8.b);
-    if (w12) { const int e = p + 4 + 4 * w12; odd |= e <= 88 && group_odd(x, p, 4, w12, w12); p = e; }
-    if (w16) { const int e = p + 8 + 8 * w16; odd |= e <= 88 && group_odd(x, p, 8, w16, w16); p = e; }
-    if (w24) odd |= p + 8 + 8 * w24 <= 88 && group_odd(x, p, 8, w24, w24);
+    if (w12) { const int e = p + 4 + 4 * w12; odd |= e <= end && group_odd(x, p, 4, w12, w12); p = e; }
+    if (w16) { const int e = p + 8 + 8 * w16; odd |= e <= end && group_odd(x, p, 8, w16, w16); p = e; }
+    if (w24) odd |= p + 8 + 8 * w24 <= end && group_odd(x, p, 8, w24, w24);
     return odd;
 }
 
@@ -164,12 +164,22 @@ unsigned ofdm_row_odd(const ofdm_mode_t *mode, const uint8_t *row_cells, size_t 
     const size_t ucells = (size_t)ofdm_unit_cells(mode->unit);
     unsigned odd = 0;
     for (int u = 0; u < mode->units && ((size_t)u + 1) * ucells <= n_cells; u++)
-        for (int j = 0; j < 2; j++) odd += (unsigned)luma_odd(block_bits(row_cells + (size_t)u * ucells + 22 * j, 22));
+        for (int j = 0; j < 2; j++) odd += (unsigned)luma_odd(block_bits(row_cells + (size_t)u * ucells + 22 * j, 22), 88);
     return odd;
 }
 
 int ofdm_luma_odd(const ofdm_mode_t *mode, const uint8_t *block) {
-    return mode->unit.luma == 22 && luma_odd(block_bits(block, 22));
+    return mode->unit.luma == 22 && luma_odd(block_bits(block, 22), 88);
+}
+
+float ofdm_cells_odd(const ofdm_mode_t *mode, const uint8_t *cells, size_t n, size_t at, int *of) {
+    const size_t ucells = (size_t)ofdm_unit_cells(mode->unit);
+    const int lc = mode->unit.luma;
+    int odd = 0;
+    *of = 0;
+    for (size_t u = (ucells - at % ucells) % ucells; u + ucells <= n; u += ucells, *of += 2)
+        for (int j = 0; j < 2; j++) odd += luma_odd(block_bits(cells + u + (size_t)(lc * j), lc), 4 * lc);
+    return *of ? (float)odd / (float)*of : 1.0f;
 }
 
 static int dec_chroma(bits128_t x, int32_t out[16]) {

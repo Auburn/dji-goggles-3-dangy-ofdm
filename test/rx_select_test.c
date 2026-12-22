@@ -57,6 +57,8 @@ int main(void) {
     s = with("rx=v4\nant_fast=1\n");             CHECK(s.rx == 2 && s.ant_fast == 1);
     CHECK(s.look_short == 0);
     s = with("rx=v4\nlook_short=1\n");           CHECK(s.rx == 2 && s.look_short == 1);
+    CHECK(s.keep_place == 0);
+    s = with("rx=v4\nkeep_place=1\n");           CHECK(s.rx == 2 && s.keep_place == 1);
 
     s = with("rx=something\n");                 CHECK(s.rx == 0);
 

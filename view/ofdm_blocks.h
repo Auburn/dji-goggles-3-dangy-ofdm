@@ -15,6 +15,9 @@ void ofdm_blocks_init(void);
  * away like that, whatever the receiver; of a clean picture up to 0.3 % do, by what it shows. */
 unsigned ofdm_row_odd(const ofdm_mode_t *mode, const uint8_t *row_cells, size_t n_cells);
 int ofdm_luma_odd(const ofdm_mode_t *mode, const uint8_t *block);      /* one luma block's cells: 1 if it is such a one */
+/* n cells that follow one another, the first taken for cell `at` of a picture: that share of the luma blocks that lie whole in
+ * them is coded so, of *of blocks. Of any mode (ofdm_gap.h) */
+float ofdm_cells_odd(const ofdm_mode_t *mode, const uint8_t *cells, size_t n, size_t at, int *of);
 /* The harm in levels to be expected from the doubted sign bits of a luma or a chroma block: graded 0: OFDM_DOUBT_SIGN,
  * 1: OFDM_GRADE_* (ofdm_mode.h). Header and mean are in the sign bits. Only on arm64; elsewhere 0. Reads 8 cells at least. */
 float ofdm_luma_harm(const uint8_t *block, int graded);
