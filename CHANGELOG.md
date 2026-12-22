@@ -3,6 +3,20 @@
 All notable changes to OpenOFDM. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions marked `-experimental` are test builds: fly them only where losing the picture is safe.
 
+## [Unreleased] – v0.2.3 (draft)
+
+- **Select Aircraft → OPENOFDM while Analog runs**: asks first, then stops Analog video and opens the channel list
+  once Analog has given the radio back (up to 30 s). BACK keeps Analog. By j4sper (#2).
+- **OPENOFDM has its own picture** in Select Aircraft.
+- **DSP 4 antennas**: the radio's VCO, RX tank and LNA are tuned for the chosen channel instead of fixed for R8
+  (earlynerd's 7d250a6). The rest of the radio programs stay as in v0.2.2.
+- **Radio start**: re-inits the AFE when a warm restart left the stock lock bit set (Spacebug).
+- **Setup D** (Spacebug): adaptive genlock trim, NEON 2:3 upscale for the 540 modes, 5-bin LO canceller.
+- **OSD**: the datalink stays in step with the picture.
+- Recordings note the engine and radio image; `tools/cells.c` reads old and new files.
+- Known: at mid range the picture can break up for 10-25 s where an HDZero goggle stays clean, and it comes back
+  slowly. Flown on R5 only.
+
 ## [v0.2.2] – lossless recording by default, recordings to video in one command
 
 - **Recording: Lossless (60 fps)** is the new default. With *Both*, DJI's own recording often broke up while the
