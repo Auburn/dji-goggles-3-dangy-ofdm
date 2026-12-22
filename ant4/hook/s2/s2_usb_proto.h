@@ -122,7 +122,7 @@ _Static_assert(sizeof(struct s2_ofdm_telem) == 128u, "s2_ofdm_telem size");
 #define S2_OFDM_SYM_FLAG_LOCK_RESET   (1u << 2)
 #define S2_OFDM_SYM_FLAG_SKIP         (1u << 3) /* first packet after a catch-up or skip-ahead bank jump */
 #define S2_OFDM_SYM_FLAG_4ANT_MRC     (1u << 4) /* 4-antenna per-subcarrier CEVA-XC MRC active */
-#define S2_OFDM_SYM_FLAG_AXES         (1u << 5) /* inner_q15 carries signed Q15 axes share [-32767..+32767] */
+/* (1u << 5) is upstream's S2_OFDM_SYM_FLAG_AXES (67d9f44) */
 #define S2_OFDM_SYM_FLAG_DOUBT        (1u << 6) /* S2_AP_DOUBT: the chunk's doubt block holds this symbol's
                                                  * 112 B, ph bits 4..7 = base_f & 15 (ofdm_rx_dsp.c) */
 #define S2_OFDM_DOUBT_BYTES           112u      /* per symbol, after the chunk's 32 packets */
