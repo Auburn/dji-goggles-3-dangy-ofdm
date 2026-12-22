@@ -124,6 +124,28 @@ int main(void) {
     in.evm10 = -140; CHECK(run(&s, &in, 10) == WARN_LOST);
     in.lost = 0; CHECK(run(&s, &in, 1) == WARN_SIGNAL);
     in.level = WARNINGS_OFF; in.lost = 1; CHECK(run(&s, &in, 1) == 0);
+    /* the last picture held (hold.h): SIGNAL LOST with its seconds, also with the warnings off; the rest as before */
+    in.held = 1; CHECK(run(&s, &in, 1) == WARN_HELD);
+    in.level = WARNINGS_SIGNAL; in.batt_pct = 5; CHECK(run(&s, &in, 1) == (WARN_HELD | WARN_BATTERY));
+    in.held = 0; CHECK(run(&s, &in, 1) == (WARN_LOST | WARN_BATTERY));
+    in.lost = 0; in.batt_pct = 80; in.evm10 = -205; CHECK(run(&s, &in, 10) == 0);
+    {
+        char t[32];
+        warn_held_text(t, sizeof t, 4); CHECK(!strcmp(t, "SIGNAL LOST \xc2\xb7 4 S"));
+        warn_held_text(t, sizeof t, 12345); CHECK(!strcmp(t, "SIGNAL LOST \xc2\xb7 999 S"));
+        /* its pill, a new card when the seconds change, the same while they do not */
+        p.side = 3; g3h_update_cache(&c, &p);
+        k1 = warn_card_draw_held(&c, WARN_HELD, NULL, "REC LL 9M LEFT", 3);
+        const int w3 = k1.w;
+        CHECK(k1.valid && k1.px != c.main_px && k1.x >= 0 && k1.x + k1.w <= 1920);
+        k2 = warn_card_draw_held(&c, WARN_HELD, NULL, "REC LL 9M LEFT", 3);
+        CHECK(k2.px == k1.px && k2.w == w3);
+        k2 = warn_card_draw_held(&c, WARN_HELD, NULL, "REC LL 9M LEFT", 12);
+        CHECK(k2.valid && k2.w >= w3);
+        k2 = warn_card_draw_held(&c, WARN_LOST, NULL, "REC LL 9M LEFT", 12);       /* not held: the seconds say nothing */
+        k1 = warn_card_draw_held(&c, WARN_LOST, NULL, "REC LL 9M LEFT", 13);
+        CHECK(k1.px == k2.px && k1.w == k2.w);
+    }
 
     /* DJI REC STOPPED: DJI's ran for this recording and went idle by itself; not before it ran, not once it is not wanted */
     memset(&s, 0, sizeof s);

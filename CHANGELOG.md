@@ -23,6 +23,11 @@ Versions marked `-experimental` are test builds: fly them only where losing the 
 - **Radio start**: re-inits the AFE when a warm restart left the stock lock bit set (Spacebug).
 - **Setup D** (Spacebug): adaptive genlock trim, NEON 2:3 upscale for the 540 modes, 5-bin LO canceller.
 - **OSD**: the datalink stays in step with the picture.
+- **On signal loss** (new setting, default `Last picture 8 s`): a lost picture no longer throws you onto the search
+  page after 1.5 s, nor does a start of the stream anew (watchdog, radio restart). The last picture stays with
+  SIGNAL LOST and the seconds since the last complete picture in the HUD while the receiver searches behind it; the
+  search page comes only after the time chosen (5, 8, 15 or 30 s, never, or at once as before). Rows of pictures that
+  never complete no longer keep SIGNAL LOST away. The lossless recording never contains the held picture.
 - **REC counter**: with only the lossless recording running, DJI's REC sign counts up again instead of staying at 0:00.
 - Recordings note the engine and radio image; `tools/cells.c` reads old and new files.
 - Known: at mid range the picture can break up for 10-25 s where an HDZero goggle stays clean, and it comes back

@@ -25,6 +25,7 @@ typedef struct {
     int batt_charging;      /* 0 or 1 */
     int armed, rec_switch;  /* warn_in_t (hud_warn.h) */
     int lost;               /* 1: no new picture for WARN_LOST_US (SIGNAL LOST, with the warnings) */
+    int held, held_s;       /* 1: the last picture is held (hold.h), for held_s seconds: SIGNAL LOST · N S, also without warnings */
 } hud_in_t;
 
 #define HUD_BATTERY_MISSED 7

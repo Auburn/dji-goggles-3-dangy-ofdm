@@ -81,6 +81,7 @@
 #include "settings.h"
 #include "scan_pick.h"
 #include "dsp_watch.h"
+#include "hold.h"
 #include "../hook/dsp_offload.h"
 
 static volatile int g_stop = 0;
@@ -271,6 +272,8 @@ typedef struct {
     uint64_t shown_frames;
     uint64_t last_frame_us;
     uint64_t tuned_us;
+    uint64_t pic_us;                 /* the last complete picture of this channel, kept over restarts of the stream (hold.h);
+                                      * not last_frame_us, which rows of pictures that never become whole keep fresh too */
 } live_ctx_t;
 
 /* What the status screen shows besides its headline; NULL before the stream runs */
@@ -481,7 +484,8 @@ static void hud_update_state(uint32_t peak, int gain_db, int ant, int locked, co
 }
 
 #define HUD_MODE_US 4000000u
-static int g_sig_lost;              /* no new picture for WARN_US: SIGNAL LOST, in the HUD with the warnings (panel_fn) */
+static uint64_t g_hold_us = HOLD_DEFAULT_S * 1000000ull;     /* setting "On signal loss" (hold.h) */
+static int g_pic_on_panel;          /* what the panel shows is a received picture, not a status page */
 static void hud_sample(hud_in_t *in) {
     const uint64_t w = __atomic_load_n(&g_hud_word, __ATOMIC_ACQUIRE);
     const uint32_t peak = (uint32_t)(w & 0xffffu);
@@ -510,7 +514,14 @@ static void hud_sample(hud_in_t *in) {
     else if (!locked_at) locked_at = now;
     const int rx = __atomic_load_n(&g_rx_shown, __ATOMIC_RELAXED);
     if (rx >= 0 && !(locked && mode_id && now - locked_at < HUD_MODE_US)) snprintf(in->mode_tag, sizeof in->mode_tag, "%s", rx_hud_tag(rx));
-    in->lost = __atomic_load_n(&g_sig_lost, __ATOMIC_RELAXED);
+    /* no new picture for WARN_LOST_US: SIGNAL LOST, or while the last one is held SIGNAL LOST and its seconds (hold.h). Counted from
+     * the last picture of this channel, also while the stream starts anew */
+    const live_ctx_t *l = __atomic_load_n(&g_live, __ATOMIC_ACQUIRE);
+    const uint64_t pic = l ? __atomic_load_n(&l->pic_us, __ATOMIC_ACQUIRE) : 0u;
+    in->lost = pic && now > pic + WARN_LOST_US;
+    const int on_panel = __atomic_load_n(&g_pic_on_panel, __ATOMIC_RELAXED) && !screen_is_away();
+    in->held_s = hold_seconds(pic, now, __atomic_load_n(&g_hold_us, __ATOMIC_RELAXED), on_panel, WARN_LOST_US);
+    in->held = in->held_s >= 0;
     if (__atomic_load_n(&G.rec, __ATOMIC_RELAXED) == REC_WAITS) snprintf(in->mode_tag, sizeof in->mode_tag, "WAIT");     /* not recording yet */
 }
 
@@ -525,6 +536,7 @@ static void on_hud_settings(const ofdm_settings_t *set) {
     __atomic_store_n(&g_match_first, set->match_first, __ATOMIC_RELAXED);
     __atomic_store_n(&g_direct, set->direct, __ATOMIC_RELAXED);
     __atomic_store_n(&g_lost, set->lost, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_hold_us, hold_us_of(set->hold), __ATOMIC_RELAXED);
     __atomic_store_n(&g_hide, set->hide, __ATOMIC_RELAXED);
     __atomic_store_n(&g_conceal, set->conceal, __ATOMIC_RELAXED);
     __atomic_store_n(&g_doubt_cells, set->doubt_cells, __ATOMIC_RELAXED);
@@ -664,7 +676,30 @@ static void draw_status_screen(live_ctx_t *ctx, const char *headline, hud_color_
     hud_fill(Y, UV, W, H, S, ix, H - 58, iw, 2, HUD_LINE);
     hud_text(Y, W, H, S, ix, H - 40, 2, "UP/DOWN channel   BACK exit", 150);
     screen_push(b);
+    __atomic_store_n(&g_pic_on_panel, 0, __ATOMIC_RELAXED);
     pthread_mutex_unlock(&ctx->screen_mu);
+}
+
+/* hold.h: the last picture is held on the panel, with SIGNAL LOST and its seconds in the HUD, and status pages that only say that the picture
+ * is gone or the stream starts anew are not drawn over it */
+static int view_holds(live_ctx_t *ctx) {
+    const uint64_t pic = __atomic_load_n(&ctx->pic_us, __ATOMIC_ACQUIRE), hold = __atomic_load_n(&g_hold_us, __ATOMIC_RELAXED);
+    if (!hold_keeps(pic, now_us(), hold, 1)) return 0;
+    pthread_mutex_lock(&ctx->screen_mu);
+    /* (DJI's camera view, or a new size, took the picture away: screen_front() has none) */
+    const int on = ctx->screen_ok && __atomic_load_n(&g_pic_on_panel, __ATOMIC_RELAXED) && screen_front() != NULL;
+    pthread_mutex_unlock(&ctx->screen_mu);
+    return on;
+}
+
+/* A status page of the receiver's own, unless the last picture is held (view_holds) */
+static void status_unless_held(live_ctx_t *ctx, const char *headline, hud_color_t tone, const char *subline, const live_info_t *in) {
+    if (!view_holds(ctx)) draw_status_screen(ctx, headline, tone, subline, in);
+}
+
+/* A new tune: the picture of another channel is not held */
+static void hold_channel(live_ctx_t *ctx, int freq_mhz) {
+    if (ctx->freq_mhz != freq_mhz) __atomic_store_n(&ctx->pic_us, 0u, __ATOMIC_RELEASE);
 }
 
 /* The flight controller's OSD (MSP DisplayPort) in the 5x7 font: letters, digits and the few signs it has;
@@ -741,6 +776,7 @@ static void finish_picture_rows(live_ctx_t *ctx, screen_buf_t *b, const ofdm_mod
     else screen_push(b);
     __atomic_fetch_add(&ctx->shown_frames, 1u, __ATOMIC_RELAXED);
     __atomic_store_n(&ctx->last_frame_us, now_us(), __ATOMIC_RELEASE);
+    __atomic_store_n(&g_pic_on_panel, 1, __ATOMIC_RELAXED);
     pthread_mutex_unlock(&ctx->screen_mu);
 }
 
@@ -905,7 +941,7 @@ static void rate_save(int last) {
 }
 
 static void *panel_fn(void *arg) {
-    live_ctx_t *ctx = (live_ctx_t *)arg;
+    (void)arg;                                  /* (the live context: its pictures are hud_sample's now) */
     pin_core(-1);
     first_in_line(7);                                          /* nearly always asleep */
     uint64_t watched = 0;
@@ -916,9 +952,7 @@ static void *panel_fn(void *arg) {
     int was_direct = __atomic_load_n(&g_direct, __ATOMIC_RELAXED);
     for (;;) {
         usleep(50000);
-        const uint64_t last = __atomic_load_n(&ctx->last_frame_us, __ATOMIC_ACQUIRE), now = now_us();
-        /* told by the HUD's warnings, over the picture: nothing is drawn into it here */
-        __atomic_store_n(&g_sig_lost, last && now > last + WARN_US, __ATOMIC_RELAXED);
+        const uint64_t now = now_us();       /* (SIGNAL LOST: hud_sample, from the last picture) */
         /* while DJI's camera view has the screen the panel is DJI's: as with the setting off, learnt anew after it */
         const int ours = screen_is_ours(), want = __atomic_load_n(&g_match, __ATOMIC_RELAXED) && !screen_is_away();
         const int direct = __atomic_load_n(&g_direct, __ATOMIC_RELAXED);
@@ -1132,7 +1166,9 @@ static void *pic_worker_fn(void *arg) {
             const int into = bands && !job.have_helper && mode->frame <= 600 &&        /* not at 30 a second: it tears */
                              __atomic_load_n(&g_direct, __ATOMIC_RELAXED);
             early.into = early.hidden && into;
-            early.whole = !early.hidden && __atomic_load_n(&g_lost, __ATOMIC_RELAXED) && now_us() > last + WARN_US;
+            /* (also while the last picture is held, hold.h: it is not to be broken by the beginnings that the noise makes) */
+            early.whole = !early.hidden && (__atomic_load_n(&g_lost, __ATOMIC_RELAXED) || __atomic_load_n(&g_hold_us, __ATOMIC_RELAXED)) &&
+                          (now_us() > last + WARN_US || now_us() > __atomic_load_n(&w->lctx->pic_us, __ATOMIC_ACQUIRE) + WARN_US);
             const int direct = !early.whole && !early.hidden && early.on && into;
             cur = direct ? pic_front(w->lctx, shown_mode.w, shown_mode.h) : NULL;
             early.direct = cur != NULL;
@@ -1188,7 +1224,10 @@ static void *pic_worker_fn(void *arg) {
             } else if (early.direct) {
                 __atomic_fetch_add(&w->lctx->shown_frames, 1u, __ATOMIC_RELAXED);
                 __atomic_store_n(&w->lctx->last_frame_us, now_us(), __ATOMIC_RELEASE);
+                __atomic_store_n(&g_pic_on_panel, 1, __ATOMIC_RELAXED);
             }
+            /* a complete picture (hold.h, SIGNAL LOST): only these, never single rows, say the signal is there */
+            if (!early.hidden) __atomic_store_n(&w->lctx->pic_us, now_us(), __ATOMIC_RELEASE);
             const uint64_t t = now_us();
             const uint32_t tail = t > t_end ? (uint32_t)(t - t_end) : 0u;
             pthread_mutex_lock(&w->mu);
@@ -1889,7 +1928,7 @@ static void message_for(int ms) {
 static int live_revive(live_ctx_t *ctx, revive_t *rv, const char *hook_path, const char *detail, int *loaded_here) {
     fprintf(stderr, "open_ofdm: the radio stopped, starting it again (%u)\n", rv->all + 1u);
     write_home_status("amber", "Radio restart", detail, "Wait", 0);
-    draw_status_screen(ctx, "RADIO RESTARTS", HUD_RED, "Starting the radio again - the picture comes back by itself in about 8 s", NULL);
+    status_unless_held(ctx, "RADIO RESTARTS", HUD_RED, "Starting the radio again - the picture comes back by itself in about 8 s", NULL);
     *loaded_here = 1;                       /* whatever comes of it, the stock firmware has to be put back at the end */
     const uint64_t t0 = now_us();
     const int r = radio_revive(rv, hook_path, &g_stop);
@@ -2018,6 +2057,7 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
     int cur_gain = gain_db; /* kept over a new antenna: the AGC took seconds to come back up */
 
     while (!g_stop) {
+        hold_channel(&lctx, freq_mhz);
         lctx.freq_mhz = freq_mhz;
         lctx.tuned_us = now_us();
         /* no frontend runs here: the receiver may change */
@@ -2028,7 +2068,7 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
         if (armed.freq != freq_mhz) __atomic_store_n(&g_armed, -1, __ATOMIC_RELAXED);      /* another quad */
         snprintf(detail, sizeof detail, "%s %d MHz (%s)", ofdm_ch_label(freq_mhz), freq_mhz, ofdm_band_name(band));
         if (!again) {
-            draw_status_screen(&lctx, "TUNING", HUD_WHITE, "Tuning to the channel...", NULL);
+            status_unless_held(&lctx, "TUNING", HUD_WHITE, "Tuning to the channel...", NULL);
             cur_gain = gain_db;
         }
         again = 0;
@@ -2244,7 +2284,7 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
                 const uint64_t t = now_us(), shown_at = __atomic_load_n(&lctx.last_frame_us, __ATOMIC_ACQUIRE);
                 if (t > shown_at && t - shown_at >= 700000u && t - last_ui >= 250000u) {
                     last_ui = t;
-                    draw_status_screen(&lctx, "PICTURE LOST", HUD_RED, "The radio went silent - waiting for it...", NULL);
+                    status_unless_held(&lctx, "PICTURE LOST", HUD_RED, "The radio went silent - waiting for it...", NULL);
                 }
                 continue;
             }
@@ -2421,8 +2461,9 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
             const uint64_t last_f = __atomic_load_n(&lctx.last_frame_us, __ATOMIC_ACQUIRE);
             const uint64_t shown_f = __atomic_load_n(&lctx.shown_frames, __ATOMIC_RELAXED);
             const uint64_t grace_us = shown_f ? 1500000u : 500000u;
-            if (now_ui - last_ui >= 250000u && (last_f == 0u || (now_ui > last_f && now_ui - last_f >= grace_us))) {
-                last_ui = now_ui;
+            const int due = now_ui - last_ui >= 250000u && (last_f == 0u || (now_ui > last_f && now_ui - last_f >= grace_us));
+            if (due) last_ui = now_ui;
+            if (due && !view_holds(&lctx)) {
                 ofdm_status_t st;
                 g_rx->status(fe, &st);
                 live_info_t in = { .gain_db = cur_gain, .peak = last_peak, .sync = st.acq_cp >= 0.5f,
@@ -2586,10 +2627,10 @@ static int dsp_load(live_ctx_t *ctx, const dsp_files_t *f) {
     for (int t = 1; t <= 3 && !g_stop; t++) {
         fprintf(stderr, "open_ofdm (s2): loading %s, %s, try %d of 3\n", f->ap, f->l1c ? f->l1c : f->cp, t);
         if (dsp_load_files(f) == 0) {
-            draw_status_screen(ctx, "STARTING", HUD_WHITE, "Starting the DSP engine...", NULL);
+            status_unless_held(ctx, "STARTING", HUD_WHITE, "Starting the DSP engine...", NULL);
             if (s2_radio_open(f->boot, f->rpc) == 0) return 0;
         }
-        if (t < 3 && !g_stop) draw_status_screen(ctx, "STARTING", HUD_WHITE, "Starting the radio again...", NULL);
+        if (t < 3 && !g_stop) status_unless_held(ctx, "STARTING", HUD_WHITE, "Starting the radio again...", NULL);
     }
     return -1;
 }
@@ -2690,6 +2731,7 @@ static int run_live_dsp(int freq_mhz, int band_sel, int use_nco, int gain_db, in
 
     armed_t armed = { 0 };
     while (!g_stop) {
+        hold_channel(&lctx, freq_mhz);
         lctx.freq_mhz = freq_mhz;
         lctx.band = band;
         lctx.tuned_us = now_us();
@@ -2701,7 +2743,7 @@ static int run_live_dsp(int freq_mhz, int band_sel, int use_nco, int gain_db, in
         if (armed.freq != freq_mhz) __atomic_store_n(&g_armed, -1, __ATOMIC_RELAXED);      /* another quad */
         hud_update_state(0u, gain_db, 2, 0, NULL, 0.0, ch_idx);
         snprintf(detail, sizeof detail, "%s %d MHz (%s %s)", ofdm_ch_label(freq_mhz), freq_mhz, ofdm_band_name(band), eng);
-        draw_status_screen(&lctx, "TUNING", HUD_WHITE, "Tuning to the channel...", NULL);
+        status_unless_held(&lctx, "TUNING", HUD_WHITE, "Tuning to the channel...", NULL);
 
         int dead = s2_radio_tune(freq_mhz, band == OFDM_BAND_NARROW, ant_mode, gain_db, use_nco, 1) < 0 ||
                    s2_radio_start(ant_mode, 1) < 0;
@@ -2775,7 +2817,7 @@ static int run_live_dsp(int freq_mhz, int band_sel, int use_nco, int gain_db, in
                     const uint64_t t = now_us(), shown_at = __atomic_load_n(&lctx.last_frame_us, __ATOMIC_ACQUIRE);
                     if (t > shown_at && t - shown_at >= 700000u && t - last_ui >= 250000u) {
                         last_ui = t;
-                        draw_status_screen(&lctx, "PICTURE LOST", HUD_RED, "The radio went silent - waiting for it...", NULL);
+                        status_unless_held(&lctx, "PICTURE LOST", HUD_RED, "The radio went silent - waiting for it...", NULL);
                     }
                     continue;
                 }
@@ -2858,8 +2900,9 @@ static int run_live_dsp(int freq_mhz, int band_sel, int use_nco, int gain_db, in
                 const uint64_t last_f = __atomic_load_n(&lctx.last_frame_us, __ATOMIC_ACQUIRE);
                 const uint64_t shown_f = __atomic_load_n(&lctx.shown_frames, __ATOMIC_RELAXED);
                 const uint64_t grace_us = shown_f ? 1500000u : 500000u;
-                if (now - last_ui >= 250000u && (last_f == 0u || (now > last_f && now - last_f >= grace_us))) {
-                    last_ui = now;
+                const int due = now - last_ui >= 250000u && (last_f == 0u || (now > last_f && now - last_f >= grace_us));
+                if (due) last_ui = now;
+                if (due && !view_holds(&lctx)) {
                     ofdm_dsp_status(fe, &st);
                     live_info_t in = { .gain_db = gain_db, .peak = level, .sync = st.locked,
                                        .locked = st.locked, .video = 0, .evm_db = st.evm_db, .cp = st.acq_cp };
@@ -2950,7 +2993,7 @@ static int run_live_dsp(int freq_mhz, int band_sel, int use_nco, int gain_db, in
             fprintf(stderr, "open_ofdm (s2): the radio stopped after %.1f s, starting it again (%u)\n",
                     (double)(now_us() - loaded_us) * 1e-6, revived);
             write_home_status("amber", "Radio restart", detail, "Wait", 0);
-            draw_status_screen(&lctx, "RADIO RESTARTS", HUD_RED, "Starting the radio again - the picture comes back by itself in about 10 s", NULL);
+            status_unless_held(&lctx, "RADIO RESTARTS", HUD_RED, "Starting the radio again - the picture comes back by itself in about 10 s", NULL);
             if (dsp_load(&lctx, files) < 0) { dsp_failed(&lctx, "the radio does not start again"); break; }
             loaded_us = now_us();
             continue;

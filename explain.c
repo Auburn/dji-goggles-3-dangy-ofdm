@@ -44,6 +44,8 @@ static const topic_t TOPICS[] = {
     { "Recording", NULL, "DJI: small files, 30 fps. Lossless: every picture, 60 fps, about 620 MB a minute, plays on a "
       "computer (tools/cells). Both: the two at once." },
     { "Resume last channel", NULL, "Opens the channel you flew last when the goggles start." },
+    { "On signal loss", NULL, "The last picture stays with SIGNAL LOST and the seconds since it while the goggles search; the "
+      "picture goes on when it comes back. The search page only after the time set (8 s)." },
     { "Settings", NULL, "Simple shows these; Advanced shows all." },
 };
 #define NTOPICS (int)(sizeof TOPICS / sizeof TOPICS[0])

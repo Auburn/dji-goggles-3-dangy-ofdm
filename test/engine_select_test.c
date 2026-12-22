@@ -36,6 +36,15 @@ int main(void) {
     CHECK(!s.hide && s.conceal == 1 && s.recording == OFDM_REC_LOSSLESS && s.cells == 2 && s.rec_start == OFDM_REC_START_SWITCH);
     CHECK(s.osd && s.hud_side == 3 && s.early && s.match && s.warnings == 1 && s.lost && s.aspect == 0 && s.rec_switch);
     CHECK(!s.testmode && !s.rx_log && !s.pair && !s.c2d && !s.direct && !s.panel_rows);
+    CHECK(s.hold == 8);                                 /* On signal loss: Last picture 8 s */
+    s = with("hold=Last picture 8 s\n");     CHECK(s.hold == 8);
+    s = with("hold=Last picture 15 s\n");    CHECK(s.hold == 15);
+    s = with("hold=Search page at once\n");  CHECK(s.hold == 0);
+    s = with("hold=Last picture 5 s\n");     CHECK(s.hold == 5);
+    s = with("hold=Last picture 30 s\n");    CHECK(s.hold == 30);
+    s = with("hold=Last picture always\n");  CHECK(s.hold == -1);
+    s = with("hold=something else\n");       CHECK(s.hold == 8);
+    s = with("hold=Last picture 10 s\n");    CHECK(s.hold == 8);      /* (a value of the first draft) */
     s = with("osd=1\n");                    CHECK(s.read && s.engine == DSP4);      /* saved by an older version */
     s = with("engine=E3T\n");               CHECK(s.engine == E3T && !s.follow);
     s = with("engine=DSP (recommended)\n"); CHECK(s.engine == DSP4 && s.follow && s.follow_fast);

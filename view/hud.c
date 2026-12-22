@@ -308,7 +308,7 @@ static void *run(void *arg) {
         const int rec = set.warnings != WARNINGS_ALL || word < 0 || set.recording == OFDM_REC_OFF ? -1 : dji_wanted && warn_rec(word) >= 0 ? dji : warn_rec(word);
         const warn_in_t wi = { .level = set.warnings, .locked = in.locked, .evm10 = in.evm_db_x10, .armed = in.armed, .rec_switch = in.rec_switch,
                                .rec = rec, .card_mb = card_mb, .batt_pct = in.batt_pct, .batt_charging = in.batt_charging,
-                               .lost = in.lost, .dji = dji, .dji_wanted = dji_wanted };
+                               .lost = in.lost, .held = in.held, .dji = dji, .dji_wanted = dji_wanted };
         const unsigned w = warn_step(&warn, &wi);
         if (w != warned) fprintf(stderr, "hud: warnings 0x%02x (evm %.1f, armed %d, switch %d, recorder %d, card %ld MB, battery %d)\n", w,
                                  wi.evm10 * 0.1, wi.armed, wi.rec_switch, wi.rec, wi.card_mb, wi.batt_pct);
@@ -318,7 +318,7 @@ static void *run(void *arg) {
         rec_label(rec_s, sizeof rec_s, kind, card_mb);
         /* DJI's camera view has the screen (screen_away): no card over it, and the UI shows its own battery */
         const int away = screen_is_away();
-        const hud_card_t card = away ? (hud_card_t){ 0 } : warn_card_draw_all(&g_cache, w, toast, rec_s);
+        const hud_card_t card = away ? (hud_card_t){ 0 } : warn_card_draw_held(&g_cache, w, toast, rec_s, in.held_s);
         const int published = hud_publish(&out, &card) >= 0;
         __atomic_store_n(&g_battery, !away && published && g_cache.main_valid && batt.pct >= 0, __ATOMIC_RELAXED);
         if (wait_quit()) break;

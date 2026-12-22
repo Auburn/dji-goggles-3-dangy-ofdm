@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "dev_conf.h"
+#include "hold.h"
 #include "rec_mode.h"
 
 const char *ofdm_settings_dev_path = OFDM_DEV_PATH;
@@ -33,6 +34,10 @@ static const int C2D_STRIPS[] = { 0, 4, 9, 15 };
 static const char *const ASPECT[] = { "16:9 Fullscreen", "Native (1:1)", "Camera shape", NULL };
 static const char *const WEIGHTS[] = { "Off", "On", "Faster", "On + corrected", "Faster + corrected", "Steadier", "Steadier + corrected",
                                         "Steadier (short)", "Steadier (short) + corrected", NULL };
+/* "On signal loss" (hold.h): seconds the last picture stays, -1 always */
+static const char *const HOLD[] = { "Search page at once", "Last picture 5 s", "Last picture 8 s", "Last picture 15 s",
+                                    "Last picture 30 s", "Last picture always", NULL };
+static const int HOLD_S[] = { 0, 5, 8, 15, 30, -1 };
 static const char *const BROKEN[] = { "Show", "Soften", "Hide", "Soften + hide", "Hide rows", "Hide (cells)", NULL };
 
 #define CONF_MAX 8192
@@ -70,6 +75,7 @@ void ofdm_settings_read(const char *path, ofdm_settings_t *s) {
     s->panel_rows = 0;
     s->match_first = 0;
     s->lost = 1;        /* with Warnings */
+    s->hold = HOLD_DEFAULT_S;
     s->hide = 0;
     s->conceal = 1;     /* Glitch cleanup: Hide */
     s->doubt_cells = 0; /* not "Hide (cells)" */
@@ -112,6 +118,7 @@ void ofdm_settings_read(const char *path, ofdm_settings_t *s) {
     FLAG("panel_rows", panel_rows);
     FLAG("match_first", match_first);
     FLAG("lost", lost);
+    if (get(&c, "hold", v, sizeof v)) s->hold = HOLD_S[choice(v, HOLD, 2)];       /* (unknown: 8 s) */
     if (get(&c, "c2d", v, sizeof v)) s->c2d = C2D_STRIPS[choice(v, C2D, 0)];
     FLAG("rec_switch", rec_switch);
     PICK("rx", rx, RX);
