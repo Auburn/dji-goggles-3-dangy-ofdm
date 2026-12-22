@@ -5,15 +5,18 @@
 [earlynerd/tinkerglass-mod-open-ofdm](https://github.com/earlynerd/tinkerglass-mod-open-ofdm), branch
 `phase-d/4ant-mrc-preflight` (AGPL-3.0-or-later; files marked so are MIT). That branch is not finished.
 Only the files that the 4-antenna firmware is built from are here. `hook/` was taken at `8d7c166` and is now based on
-upstream `87dfa7f`, with `7d250a6` in `hook/l1c/rfic.c` (full hashes in `COMMIT`): his `1d34efe`, `67d9f44`, `e607670` and
-`7d250a6` are ported into it. To see what was changed here, compare `hook/` with `87dfa7f` (`rfic.c` with `7d250a6`).
+upstream `bb55fd9`, with `7d250a6` in `hook/l1c/rfic.c` (full hashes in `COMMIT`): his `1d34efe`, `67d9f44`, `e607670` and
+`7d250a6` are ported into it. To see what was changed here, compare `hook/` with `bb55fd9` (`rfic.c` with `7d250a6`).
 `assets/` are upstream's images of `8d7c166`, byte for byte, kept for comparison; no setting loads them any more.
 
-On top of that, from the same branch: `bd6bf91` (no stall while the CP is polled, a faster 8-tap Wiener build) and `87dfa7f`
-(with no signal the AP searched for the cyclic prefix for 6 ms, longer than the radio's ring holds, and overran some 45 times
-in 2 s; now in two stages, under 0.7 ms and every 80 ms, with more AGC headroom and a quick way out when a VTX close by
-saturates the input). Here, the overrun guard gives the following weights back after 2.6 s without overruns while the
-pilots hold.
+On top of that, from the same branch: `bd6bf91` (no stall while the CP is polled, a faster 8-tap Wiener build) and
+`87dfa7f` (with no signal the AP searched for the cyclic prefix for 6 ms, longer than the radio's ring holds, and
+overran some 45 times in 2 s; now in two stages, under 0.7 ms and every 80 ms, with more AGC headroom and a quick way
+out when a VTX close by saturates the input). And `bb55fd9` (after a drop the relock restart waited on the CP for up to
+2.3 ms, the ring wrapped and the symbol start was lost again, for 6 to 28 s even with a strong signal; now the CP gives
+a stale weight build up at once, the relock keeps the symbol start, and with no signal the NCO is held still instead of
+drifting up to 79 kHz away). Here, the overrun guard gives the following weights back after 2.6 s without overruns while
+the pilots hold.
 
 ### From upstream since 8d7c166
 

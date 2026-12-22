@@ -10,9 +10,11 @@ Versions marked `-experimental` are test builds: fly them only where losing the 
 - **OPENOFDM has its own picture** in Select Aircraft.
 - **DSP 4 antennas**: the radio's VCO, RX tank and LNA are tuned for the chosen channel instead of fixed for R8
   (earlynerd's 7d250a6).
-- **DSP 4 antennas, radio programs**: earlynerd's newer AP and CP (1d34efe, 67d9f44, e607670, bd6bf91, 87dfa7f). With no
+- **DSP 4 antennas, radio programs**: earlynerd's newer AP and CP (1d34efe, 67d9f44, e607670, bd6bf91, 87dfa7f, bb55fd9). With no
   signal they no longer overrun: before, the search for a signal took longer than the radio's buffer holds, some 45 times
-  in 2 s, and the following weights were switched off. The guard gives them back after 2.6 s without overruns.
+  in 2 s, and the following weights were switched off. The guard gives them back after 2.6 s without overruns. After a
+  drop the picture comes back instead of hanging for 6 to 28 s at full signal, and the first lock after power-on no longer
+  waits for a drifted NCO.
 - **Radio start**: re-inits the AFE when a warm restart left the stock lock bit set (Spacebug).
 - **Setup D** (Spacebug): adaptive genlock trim, NEON 2:3 upscale for the 540 modes, 5-bin LO canceller.
 - **OSD**: the datalink stays in step with the picture.
