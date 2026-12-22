@@ -3407,7 +3407,8 @@ static void handle_usb_cmd(const struct s2_usb_cmd *c)
         g_ofdm_dem.need_lock_flag = 1u;
         struct s2_catchup     cu = { catchup, 1u };
         struct s2_keep        kp = { keepsh, 0u, 0u, 0 };
-        struct s2_track_guard tg = { 0u, 0u, 0u };
+        struct s2_track_guard tg = { 0u, 0u, 0u, 0u, 0u, 0u };
+        const uint32_t        track_asked = track;     /* what the host asked: the guard's dropped bits come back to it */
         {
             uint32_t wp = s2_rxdfe_write_ptr();
             if (wp >= rx_ring_base && wp < rx_ring_base + rx_ring_len) {
@@ -3850,8 +3851,15 @@ static void handle_usb_cmd(const struct s2_usb_cmd *c)
             if (!ck_restarted) {
                 const uint32_t fol  = (ants == 4u) ? (track & S2_DEMOD_TRACK_FOLLOW) : 0u;
                 const uint32_t kept = s2_track_guard_of(&tg, k, overruns, track, fol ? fol : S2_TRACK_HEAVY);
-                if (kept != track) {
-                    if (fol) tg = (struct s2_track_guard){ k, overruns, 0u };
+                if (kept == track && track != track_asked &&
+                    s2_track_guard_back(&tg, k, overruns, !g_ofdm_dem.lost_ref) && good_k >= 4u) {
+                    tg               = (struct s2_track_guard){ k, overruns, 0u, 0u, k, overruns };
+                    track            = track_asked;
+                    g_ofdm_dem.track = track;
+                    (void)s2_stream_restart(mb, cur_b ^ 1u, ants, &kp, do_auto_fe ? &fe : 0);
+                    ck_restarted     = 1;
+                } else if (kept != track) {
+                    if (fol) tg = (struct s2_track_guard){ k, overruns, 0u, 0u, k, overruns };
                     track            = kept;
                     g_ofdm_dem.track = track;
                     (void)s2_stream_restart(mb, cur_b ^ 1u, ants, &kp, do_auto_fe ? &fe : 0);
