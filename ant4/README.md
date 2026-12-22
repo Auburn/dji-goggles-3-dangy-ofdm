@@ -1,40 +1,14 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # 4-antenna firmware of the DSP engine
 
-`dsp/` is an unchanged copy, `hook/` a changed one, from
+`assets/` and `dsp/` are unchanged copies, `hook/` is a changed one, from
 [earlynerd/tinkerglass-mod-open-ofdm](https://github.com/earlynerd/tinkerglass-mod-open-ofdm), branch
-`phase-d/4ant-mrc-preflight` (AGPL-3.0-or-later; files marked so are MIT). That branch is not finished.
-Only the files that the 4-antenna firmware is built from are here. `hook/` was taken at `8d7c166` and is now based on
-upstream `e607670`, with `7d250a6` in `hook/l1c/rfic.c` (full hashes in `COMMIT`): his `1d34efe`, `67d9f44`, `e607670` and
-`7d250a6` are ported into it. To see what was changed here, compare `hook/` with `e607670` (`rfic.c` with `7d250a6`).
-`assets/` are upstream's images of `8d7c166`, byte for byte, kept for comparison; no setting loads them any more.
+`phase-d/4ant-mrc-preflight`, commit `8d7c166` (AGPL-3.0-or-later; files marked so are MIT). That branch is not finished.
+Only the files that the 4-antenna firmware is built from are here. To see what was changed, compare `hook/` with that commit.
 
-### From upstream since 8d7c166
-
-Taken: what `1d34efe`, `67d9f44` and `e607670` changed in the AP and CP (demodulator, CP combining, acquisition, AGC,
-re-lock), and `7d250a6` (the RFIC's VCO, RX tank and LNA resonator set by channel instead of fixed for R8, 5917 MHz).
-Not taken: `2ddbbad` (per-antenna telemetry in the packets' spare word, which `S2_RXLOG` uses; per-port RC calibration,
-gain trims and DC offset calibration in the L1C), the 17 MS/s resampler of `1d34efe` in the L1C, and his view changes
-except the thresholds below. The L1C needs nothing new for the ported AP: per-antenna gain uses `S2_AMT_LITE_SET_GAIN`
-with a pair mask, which it already takes.
-
-Kept from here where both changed the same lines: the continual pilots on comb places are not scaled by 4/3 (also in his
-new linear comb path); an AGC or LNA step does not reseed the pilot reference while the weights follow (otherwise only an
-LNA step does, his way, and the CP ring is flushed); while following, the slicing level comes from the symbol's own pilots,
-otherwise from his averaged pilot level; the symbols that wait (`S2_DEM_DELAY`) read their spectra from their own place for
-his 4-antenna shift detection.
-
-`S2_AP_NO_FOLLOW` (target `ap-plain`) builds the image for *DSP 4 antennas* without a setting, `../assets/ap_ofdm4.bin`: the
-view asks every 4-antenna image for track 15, whose bit 2 means "follow" here, so this image clears it. With it runs
-`../assets/cp_ofdm4.bin` (target `cp`, the same as `cp_ofdm4f2.bin`).
-
-The images are larger now: AP up to 168 KiB, CP up to 70 KiB. The view takes up to 192 KiB and 96 KiB (`../view/load.c`);
-the AP has ITCM up to 0x57000 and the CP up to 0x6e000 (`hook/*.ld`). The builder's limits are the same.
-
-The view (`../view/ofdm_rx_dsp.c`): packets with `S2_OFDM_SYM_FLAG_AXES` (this AP and his of `67d9f44`) give the share
-of points on the axes, which the symbol kinds use. For this AP, whose error is now measured against the pilots' level,
-`BAD_SYM` is 0.065 and 0.115 while the sequences are known, and a picture begun on the sequences is not dropped for noise
-alone, as his `view/ofdm_frontend.c` of `e607670`; *Keep pictures* (`fly_keep`, `BAD_KEEP`) still comes first.
+`hook/l1c/rfic.c` is newer: it has upstream's `7d250a6` (the RFIC's VCO, RX tank and LNA resonator set by channel instead
+of fixed for R8, 5917 MHz). Upstream's AP and CP changes of `1d34efe`, `67d9f44` and `e607670` were tried and taken out
+again: in our build they overran with no signal, which switched the following weights off, and the picture was worse.
 
 ## Changed here
 
@@ -123,7 +97,7 @@ that the CP mostly publishes every 2nd bank anyway (147 us a build, a bank is 15
 longer; with this image it stays every 2nd. It uses the first 64 KiB of the DSP memory above (`0x5c000` to `0x6bfff`).
 In the radio chip's own sources simulated on real.bin (14 to 22 dB, 0 to 300 Hz, three channels): at 200 Hz 48 to 52 % of
 the cells wrong that *Faster* gets wrong, with the correction; standing still the same. The setting is **Steadier (short)**,
-with or without *corrected* (off by default). In QEMU the CP needed some 53,000 instructions a bank (before the port of e607670).
+with or without *corrected* (off by default). The CP image is 98 % full; in QEMU it needs some 53,000 instructions a bank.
 Only simulated, never run on the radio.
 
 ### Correct after combining
@@ -153,8 +127,6 @@ replaced by itself. `../view` uses `hook/s2/s2_usb_proto.h`, `s2_cp_mrc.h` and
 `python3 ant4/dsp/build_dsp.py` rebuilds `assets/dsp_*.bin`. `python3 ant4/hook/build_ap_ofdm.py --toolchain ndk` builds the images that belong
 into `follow/`, but writes them to `assets/`: move them and restore upstream's.
 
-The package knows file names only, no directories, so it takes `../assets/ap_ofdm4.bin` (target `ap-plain`), `cp_ofdm4.bin`
-(`cp`) and `dsp_rpc4.bin` (the same as `assets/dsp_rpc.bin` here) for *DSP 4 antennas* without a setting; the images of the
-settings are listed under "Together". `ap_ofdm4f.bin`, `cp_ofdm4f.bin`, `cp_ofdm4g.bin` and `ap_ofdm4fl.bin` are the same
-as `ap_ofdm.bin`, `cp_ofdm.bin`, `cp_ofdm_fast.bin` and `ap_ofdm_log.bin` in `follow/`, from before the window step fix, and
-no setting loads them. `dsp_boot.bin` is the same file for both.
+The package knows file names only, no directories, so it takes the copies `../assets/ap_ofdm4.bin`, `cp_ofdm4.bin` and
+`dsp_rpc4.bin` (the same as `assets/` here), `ap_ofdm4f.bin`, `cp_ofdm4f.bin`, `cp_ofdm4g.bin` and `ap_ofdm4fl.bin` (the same as
+`ap_ofdm.bin`, `cp_ofdm.bin`, `cp_ofdm_fast.bin` and `ap_ofdm_log.bin` in `follow/`). `dsp_boot.bin` is the same file for both.
