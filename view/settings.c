@@ -32,6 +32,7 @@ static const char *const C2D[] = { "Off", "4 strips", "9 strips", "15 strips", N
 static const int C2D_STRIPS[] = { 0, 4, 9, 15 };
 static const char *const ASPECT[] = { "16:9 Fullscreen", "Native (1:1)", "Camera shape", NULL };
 static const char *const WEIGHTS[] = { "Off", "On", "Faster", "On + corrected", "Faster + corrected", "Steadier", "Steadier + corrected", NULL };
+static const char *const VIDEO_MODE[] = { "Auto", "720p60", "1080p30", "540p90", NULL };
 static const char *const BROKEN[] = { "Show", "Soften", "Hide", "Soften + hide", "Hide rows", NULL };
 
 #define CONF_MAX 8192
@@ -69,6 +70,7 @@ void ofdm_settings_read(const char *path, ofdm_settings_t *s) {
     s->panel_rows = 0;
     s->match_first = 0;
     s->panel_90 = 0;
+    s->video_mode = 0;
     s->lost = 1;        /* with Warnings */
     s->hide = 0;
     s->conceal = 1;     /* Glitch cleanup: Hide */
@@ -109,6 +111,8 @@ void ofdm_settings_read(const char *path, ofdm_settings_t *s) {
     FLAG("panel_rows", panel_rows);
     FLAG("match_first", match_first);
     FLAG("panel_90", panel_90);
+    PICK("video_mode", video_mode, VIDEO_MODE);
+    if (s->video_mode == 3) s->panel_90 = 1;    /* 540p90 chosen: the panel at 90 Hz too */
     FLAG("lost", lost);
     if (get(&c, "c2d", v, sizeof v)) s->c2d = C2D_STRIPS[choice(v, C2D, 0)];
     FLAG("rec_switch", rec_switch);

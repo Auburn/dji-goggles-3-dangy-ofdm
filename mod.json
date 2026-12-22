@@ -150,6 +150,14 @@
       "help": "Auto detects Wide (720p60, 540p90, 1080p30) or Narrow (540p60); DSP: Wide.",
       "when": { "ui_mode": "Advanced" }
     },
+    "video_mode": {
+      "type": "enum",
+      "label": "Video mode",
+      "default": "Auto",
+      "options": ["Auto", "720p60", "1080p30", "540p90"],
+      "live": true,
+      "help": "Auto: the mode the VTX sends. A fixed mode is decoded even before the VTX names it; if the VTX names another, that one counts. 540p90: panel at 90 Hz. 540p90 needs a 90 fps VTX and camera (Race V3 + Nano 90). Not flown."
+    },
     "aspect": {
       "type": "enum",
       "label": "Picture",

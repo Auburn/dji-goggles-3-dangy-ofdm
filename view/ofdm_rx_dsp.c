@@ -444,6 +444,7 @@ struct ofdm_frontend {
 
     int                seq_on;                          /* 0: as it was (OFDM_SEQ=0 in the environment) */
     int                upstream;                        /* ofdm_dsp_set_upstream */
+    const ofdm_mode_t *want;                            /* ofdm_dsp_set_mode */
     int                seq_left, seq_run, seq_not;      /* SEQ_KEEP; SEQ_FILLs in a row up to this symbol */
     uint64_t           sync_at;                         /* 1 + the last symbol that was SEQ_SYNC; 0: none since the reset */
     int                ph_next, ph_odd, ph_odd_n;       /* the pilot phase due, -1: not known; another one and how often */
@@ -696,6 +697,11 @@ void ofdm_dsp_set_doubt(ofdm_frontend_t *fe, int on) {
 
 void ofdm_dsp_set_upstream(ofdm_frontend_t *fe, int on) { if (fe) fe->upstream = on != 0; }
 
+void ofdm_dsp_set_mode(ofdm_frontend_t *fe, int which) {
+    static const ofdm_mode_t *const CHOSEN[] = { NULL, &OFDM_MODE_720P60, &OFDM_MODE_1080P30, &OFDM_MODE_540P90 };
+    if (fe) __atomic_store_n(&fe->want, which > 0 && which < 4 ? CHOSEN[which] : NULL, __ATOMIC_RELAXED);
+}
+
 void ofdm_dsp_count(const ofdm_frontend_t *fe, ofdm_dsp_count_t *out) { *out = fe->count; }
 
 int ofdm_dsp_last(const ofdm_frontend_t *fe, double *err) { *err = fe->verdict_err; return fe->verdict; }
@@ -871,6 +877,15 @@ void ofdm_dsp_push(ofdm_frontend_t *fe, uint32_t sym_idx, uint8_t ph, uint8_t fl
                 deliver = 1;
             }
         }
+    }
+
+    /* the mode chosen in the menu, as long as the VTX has not named one: then its word counts */
+    const ofdm_mode_t *want = __atomic_load_n(&fe->want, __ATOMIC_RELAXED);
+    if (want && want->band == fe->band && !told_mode_from_osd(&fe->dl.osd, fe->band) &&
+        vm_told(&fe->vtx_mode, want)) {
+        if (fe->in_frame) { fe->in_frame = 0; fe->dropped++; }
+        fe_mode_changed(fe);
+        return;
     }
 
     if (fe->dl.osd.packets != fe->told_packets) {

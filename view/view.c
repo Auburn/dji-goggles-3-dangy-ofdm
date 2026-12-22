@@ -303,6 +303,7 @@ static int      g_aspect = 0;      /* 0 = 16:9 fullscreen (1920x1080), 1 = nativ
 static int      g_match = 0;       /* the panel at the camera's rate (genlock.h) */
 static int      g_rows = 0;        /* which of the panel's timings at that rate: gl_timing_rows */
 static int      g_match_first = 0; /* the panel before the pictures and the recorder (panel_first.h) */
+static int      g_video_mode = 0;  /* menu Video mode, ofdm_dsp_set_mode */
 static int      g_panel_90 = 0;    /* 540p90 gets a panel of 90 Hz too (gl_can) */
 static int      g_direct = 0;      /* rows go into the picture that is on the panel */
 static int      g_early = 1;       /* hand pictures to the display before their last rows are written */
@@ -441,6 +442,7 @@ static void on_hud_settings(const ofdm_settings_t *set) {
     __atomic_store_n(&g_rows, set->panel_rows, __ATOMIC_RELAXED);
     __atomic_store_n(&g_match_first, set->match_first, __ATOMIC_RELAXED);
     __atomic_store_n(&g_panel_90, set->panel_90, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_video_mode, set->video_mode, __ATOMIC_RELAXED);
     __atomic_store_n(&g_direct, set->direct, __ATOMIC_RELAXED);
     __atomic_store_n(&g_lost, set->lost, __ATOMIC_RELAXED);
     __atomic_store_n(&g_hide, set->hide, __ATOMIC_RELAXED);
@@ -2590,6 +2592,7 @@ static int run_live_dsp(int freq_mhz, int band_sel, int use_nco, int gain_db, in
         ofdm_frontend_t *fe = dead ? NULL : ofdm_dsp_create(band);
         if (!dead && !fe) break;
         ofdm_dsp_set_upstream(fe, files->upstream);
+        ofdm_dsp_set_mode(fe, __atomic_load_n(&g_video_mode, __ATOMIC_RELAXED));
         int div_restart = 0;
         if (!dead) {
             lctx.fe = fe;
@@ -2700,6 +2703,7 @@ static int run_live_dsp(int freq_mhz, int band_sel, int use_nco, int gain_db, in
                 if (now - last_hud >= 150000u) {
                     last_hud = now;
                     ofdm_dsp_set_doubt(fe, doubt_mode());
+                    ofdm_dsp_set_mode(fe, __atomic_load_n(&g_video_mode, __ATOMIC_RELAXED));
                     cells_rec_poll(cells_wish, __atomic_load_n(&g_cells, __ATOMIC_RELAXED));
                     ofdm_dsp_status(fe, &st);
                     hud_update_state(level, gain_db, 2, st.locked, st.mode, st.evm_db, ch_idx);

@@ -23,6 +23,7 @@ typedef struct {
     int lost;       /* 1 = SIGNAL LOST on the last picture after 0.3 s, and only a whole picture ends it */
     int panel_rows; /* with match: the panel reads its rows faster than they come (gl_timing_rows) */
     int match_first; /* with match: the panel is set before the pictures are shown and the recorder starts (panel_first.h) */
+    int video_mode; /* 0 Auto (what the VTX says), 1 720p60, 2 1080p30, 3 540p90: decoded so until the VTX names another */
     int panel_90;   /* with match: 540p90 too gets the camera's rate, 90 Hz (gl_can); never tried on the goggles, dev.conf only */
     int osd_font;   /* OSD_FONT_* (osd_font.h): 1 = Betaflight's symbols, 2 = its letters too */
     int warnings;   /* WARNINGS_* (hud_warn.h) */
