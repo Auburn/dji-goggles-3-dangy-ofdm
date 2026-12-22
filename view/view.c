@@ -215,7 +215,7 @@ static int est_dbm(uint32_t peak, int gain_db) {
 }
 
 /* Lock-free snapshot read every 200 ms by the HUD overlay thread (single writer: run_live loop). */
-static uint64_t g_hud_word;   /* peak (0..15) | (gain+128)<<16 | ant<<24 | locked<<26 | mode_id<<28 */
+static uint64_t g_hud_word;   /* peak (0..15) | (gain+128)<<16 | ant<<24 | locked<<26 | mode_id<<28 (3 bits, hud_mode_id) */
 static int      g_hud_evm10;
 static int      g_hud_ch_idx = -1;
 static uint32_t g_hud_ant_pwr[4];
@@ -351,13 +351,13 @@ static const char *rx_label(int rx) {
 static const char *rx_hud_tag(int rx) { return rx == RX_DSP ? "DSP" : "E3T"; }
 static const char *rx_engine(void) { return __atomic_load_n(&g_rx_shown, __ATOMIC_RELAXED) == RX_DSP ? "DSP" : "E3T"; }
 
+/* 1 + its place in OFDM_MODES, by name (each file has its own copies of the modes); 0: none */
 static int hud_mode_id(const ofdm_mode_t *mode) {
     if (!mode || !mode->name) return 0;
-    if (!strncmp(mode->name, "720", 3)) return 2;
-    if (!strncmp(mode->name, "540", 3)) return 1;
-    if (!strncmp(mode->name, "1080", 4)) return 3;
+    for (int i = 0; i < OFDM_NUM_MODES; i++) if (!strcmp(mode->name, OFDM_MODES[i]->name)) return i + 1;
     return 0;
 }
+static const char *hud_mode_name(int id) { return id > 0 && id <= OFDM_NUM_MODES ? OFDM_MODES[id - 1]->name : NULL; }
 
 /* The panel at the camera's rate, see genlock.h. The picture's thread measures (always, for the log), this one sets. */
 static struct {
@@ -375,9 +375,9 @@ static struct {
     rates_t rates;
 } G = { .mu = PTHREAD_MUTEX_INITIALIZER };
 
-static const char *hud_mode_tag(int id) {
-    static const char *const T[4] = { "OFDM", "540P", "720P", "1080" };
-    return T[id & 3];
+static const char *hud_mode_tag(int id) {     /* four letters: 540p60 and 540p90 both "540P" */
+    const char *n = hud_mode_name(id);
+    return !n ? "OFDM" : !strncmp(n, "1080", 4) ? "1080" : !strncmp(n, "540", 3) ? "540P" : "720P";
 }
 
 static void hud_update_state(uint32_t peak, int gain_db, int ant, int locked, const ofdm_mode_t *mode,
@@ -404,7 +404,7 @@ static void hud_sample(hud_in_t *in) {
     const int gain = (int)((w >> 16) & 0xffu) - 128;
     const unsigned ant = (unsigned)((w >> 24) & 3u);
     const int locked = (int)((w >> 26) & 1u);
-    const int mode_id = (int)((w >> 28) & 3u);
+    const int mode_id = (int)((w >> 28) & 7u);
     const int ch = __atomic_load_n(&g_hud_ch_idx, __ATOMIC_RELAXED);
     ch_remember(ch, locked);
     memset(in, 0, sizeof *in);
@@ -481,8 +481,7 @@ static const char *hint_no_picture(char *out, size_t n, int freq_mhz) {
 /* The picture's mode for the status page: the one received, else the band's usual one */
 static const char *status_mode(const live_ctx_t *ctx) {
     const uint64_t w = __atomic_load_n(&g_hud_word, __ATOMIC_ACQUIRE);
-    static const char *const M[4] = { NULL, "540p60", "720p60", "1080p30" };
-    const char *m = (w >> 26) & 1u ? M[(w >> 28) & 3u] : NULL;
+    const char *m = (w >> 26) & 1u ? hud_mode_name((int)((w >> 28) & 7u)) : NULL;   /* "540p90", not the band's 540p60 */
     return m ? m : ctx->band == OFDM_BAND_NARROW ? "540p60" : "720p60";
 }
 
