@@ -68,6 +68,7 @@ void ofdm_settings_read(const char *path, ofdm_settings_t *s) {
     s->direct = 0;
     s->panel_rows = 0;
     s->match_first = 0;
+    s->panel_90 = 0;
     s->lost = 1;        /* with Warnings */
     s->hide = 0;
     s->conceal = 1;     /* Glitch cleanup: Hide */
@@ -107,6 +108,7 @@ void ofdm_settings_read(const char *path, ofdm_settings_t *s) {
     FLAG("direct", direct);
     FLAG("panel_rows", panel_rows);
     FLAG("match_first", match_first);
+    FLAG("panel_90", panel_90);
     FLAG("lost", lost);
     if (get(&c, "c2d", v, sizeof v)) s->c2d = C2D_STRIPS[choice(v, C2D, 0)];
     FLAG("rec_switch", rec_switch);

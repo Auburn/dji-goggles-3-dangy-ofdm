@@ -303,6 +303,7 @@ static int      g_aspect = 0;      /* 0 = 16:9 fullscreen (1920x1080), 1 = nativ
 static int      g_match = 0;       /* the panel at the camera's rate (genlock.h) */
 static int      g_rows = 0;        /* which of the panel's timings at that rate: gl_timing_rows */
 static int      g_match_first = 0; /* the panel before the pictures and the recorder (panel_first.h) */
+static int      g_panel_90 = 0;    /* 540p90 gets a panel of 90 Hz too (gl_can) */
 static int      g_direct = 0;      /* rows go into the picture that is on the panel */
 static int      g_early = 1;       /* hand pictures to the display before their last rows are written */
 static int      g_lost = 0;        /* after a lost signal only a whole picture is shown (SIGNAL LOST itself: hud_warn.h) */
@@ -439,6 +440,7 @@ static void on_hud_settings(const ofdm_settings_t *set) {
     __atomic_store_n(&g_match, set->match, __ATOMIC_RELAXED);
     __atomic_store_n(&g_rows, set->panel_rows, __ATOMIC_RELAXED);
     __atomic_store_n(&g_match_first, set->match_first, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_panel_90, set->panel_90, __ATOMIC_RELAXED);
     __atomic_store_n(&g_direct, set->direct, __ATOMIC_RELAXED);
     __atomic_store_n(&g_lost, set->lost, __ATOMIC_RELAXED);
     __atomic_store_n(&g_hide, set->hide, __ATOMIC_RELAXED);
@@ -861,7 +863,7 @@ static double panel_cycle_us(const ofdm_mode_t *m) { return mode_cycle_us(m) / p
 static void panel_measure(const ofdm_mode_t *m, uint64_t t_begin, double need, double in) {
     const double T0 = panel_cycle_us(m);
     pthread_mutex_lock(&G.mu);
-    G.plain = T0 < 16000.0 || T0 > 17400.0;                    /* 60 Hz is what the panel is known to do */
+    G.plain = !gl_can(T0, __atomic_load_n(&g_panel_90, __ATOMIC_RELAXED));     /* 60 Hz, or 90 with dev.conf's panel_90 */
     if (G.plain) { pthread_mutex_unlock(&G.mu); return; }
     const int other = T0 != G.g.T0;
     double ppm;
