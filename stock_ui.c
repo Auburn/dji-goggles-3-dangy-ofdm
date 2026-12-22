@@ -138,6 +138,9 @@ static struct {
     int (*idle_state)(void *), (*has_reason)(void *);
     void *(*load_str)(const void *), *rec_literals;
     void (*rec_flicker)(void *, void *, unsigned char);
+    void *liveview, *liveview_class;
+    unsigned (*rec_time_get)(void *);
+    void (*rec_time_set)(void *, unsigned);
 } U;
 
 #define REC_OF_GOGGLES 0x5e0            /* after __vmt_DuOSDRecStateGroup */
@@ -147,6 +150,21 @@ static void show_rec(void *indicators, int rec)
     g_rec = rec;
     if (rec) U.rec_flicker(indicators, U.load_str((char *)U.rec_literals + REC_OF_GOGGLES), 0);
     else DuOSDRecordIndicators_hideBothRec(indicators);
+}
+
+/* The time next to it is DJI's goggles recording time, DeviceMiscLiveview.RecordTime in seconds (flickerTopRec binds the
+ * label's formatter to it, DuOSDRecordIndicators__Init). Only DJI's recorder counts it: with the lossless recording alone
+ * it would stay at 0:00, so then it gets that one's time, and 0 again once it is over. With DJI's recorder running
+ * (alone or both) it is left to DJI. Looked at every round, as DJI's UI may put it back to 0 (resetTimeValue). */
+static int g_fed;                       /* UI thread: the time is ours */
+static void rec_time(int secs)
+{
+    if (!U.rec_time_set || (secs < 0 && !g_fed)) return;
+    void *lv = U.auto_object(U.liveview, U.liveview_class);
+    if (!lv) return;
+    const unsigned want = secs < 0 ? 0u : (unsigned)secs;
+    if (U.rec_time_get(lv) != want) U.rec_time_set(lv, want);
+    g_fed = secs >= 0;
 }
 
 static const char *const KEEP[] = {
@@ -258,6 +276,7 @@ static void apply(void *arg)
         const int rec = on && U.rec_flicker && ofdm_record_runs();
         ofdm_bgview_tick(&g_rec_card, rec, child(indicators, U.sd, 0), U.get_opacity, U.set_opacity);
         show_rec(indicators, rec);
+        rec_time(rec ? ofdm_record_cells_secs() : -1);
         if (on != was) {
             void *notes = child(root, U.notes, 0);
             void *c = child(notes, U.capsule, 0);
@@ -267,7 +286,7 @@ static void apply(void *arg)
             TG_LOG(H, TG_INFO, "the stock UI's O4 parts are %s", on ? "hidden" : "back");
             was = on;
         }
-        if (!on && !g_batt.s.suppressed && !g_card.s.suppressed && !g_rec_card.s.suppressed && !g_ngone)
+        if (!on && !g_batt.s.suppressed && !g_card.s.suppressed && !g_rec_card.s.suppressed && !g_ngone && !g_fed)
             __atomic_store_n(&g_settled, 1, __ATOMIC_RELAXED);
     }
     __atomic_store_n(&g_pending, 0, __ATOMIC_RELEASE);
@@ -325,6 +344,11 @@ void ofdm_stock_ui_start(const tg_host *host)
     *(void **)&U.load_str = dlsym(RTLD_DEFAULT, "EwLoadString");
     U.rec_literals = dlsym(RTLD_DEFAULT, "__vmt_DuOSDRecStateGroup");
     if (U.load_str && U.rec_literals) *(void **)&U.rec_flicker = dlsym(RTLD_DEFAULT, "DuOSDRecordIndicators_flickerTopRec");
+    U.liveview = dlsym(RTLD_DEFAULT, "DeviceMiscgLiveview");
+    U.liveview_class = dlsym(RTLD_DEFAULT, "__vmt_DeviceMiscLiveview");
+    *(void **)&U.rec_time_get = dlsym(RTLD_DEFAULT, "DeviceMiscLiveview_OnGetRecordTime");
+    if (U.rec_flicker && U.auto_object && U.liveview && U.liveview_class && U.rec_time_get)
+        *(void **)&U.rec_time_set = dlsym(RTLD_DEFAULT, "DeviceMiscLiveview_Update_RecordTime");     /* notifies the label */
     const tg_display_api *d = host->service_get(TG_SERVICE_DISPLAY, 2);
     if (!ok || !d) {
         TG_LOG(H, TG_WARN, "the stock UI keeps its O4 parts: missing %s", d ? "symbols" : "core.display");

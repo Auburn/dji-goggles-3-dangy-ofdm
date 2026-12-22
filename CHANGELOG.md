@@ -18,6 +18,7 @@ Versions marked `-experimental` are test builds: fly them only where losing the 
 - **Radio start**: re-inits the AFE when a warm restart left the stock lock bit set (Spacebug).
 - **Setup D** (Spacebug): adaptive genlock trim, NEON 2:3 upscale for the 540 modes, 5-bin LO canceller.
 - **OSD**: the datalink stays in step with the picture.
+- **REC counter**: with only the lossless recording running, DJI's REC sign counts up again instead of staying at 0:00.
 - Recordings note the engine and radio image; `tools/cells.c` reads old and new files.
 - Known: at mid range the picture can break up for 10-25 s where an HDZero goggle stays clean, and it comes back
   slowly. Flown on R5 only.

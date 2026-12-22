@@ -224,6 +224,19 @@ void ofdm_record_files(const char *run)
     snprintf(g_recorder, sizeof g_recorder, "%.200s/%s", run, RECORDER_FILE);
 }
 
+/* How long the lossless recording runs, for DJI's REC counter while it is the only one (stock_ui.c): DJI's recorder is
+ * idle then and its counter would stay at 0:00. Counted from the round it was first seen, also when DJI's ran beside it. */
+static int64_t g_cells_t0;              /* ms, monotonic; 0: none runs */
+static volatile int g_cells_secs = -1;  /* -1: not REC_CELLS */
+static int64_t mono_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
+static void cells_clock(int runs, int only)
+{
+    const int64_t now = mono_ms();
+    if (!runs) g_cells_t0 = 0;
+    else if (!g_cells_t0) g_cells_t0 = now > 0 ? now : 1;
+    __atomic_store_n(&g_cells_secs, runs && only ? (int)((now - g_cells_t0) / 1000) : -1, __ATOMIC_RELAXED);
+}
+
 /* To the viewer; now and then again, the file may be gone */
 static void tell(int v)
 {
@@ -364,9 +377,14 @@ void ofdm_record_step(int on, int sw, int refresh)
     step(on, sw, refresh);
     if (state() != IDLE) g_starts = 0;
     else if (g_starts > 0) g_starts--;
-    tell(state() != IDLE || g_starts > 0 ? REC_RUNS : g_gate.pending ? REC_WAITS : cells_runs() ? REC_CELLS : REC_OFF);
+    const int cells = cells_runs(), word = state() != IDLE || g_starts > 0 ? REC_RUNS : g_gate.pending ? REC_WAITS :
+                                               cells ? REC_CELLS : REC_OFF;
+    tell(word);
+    cells_clock(cells, word == REC_CELLS);
     pthread_mutex_unlock(&g_mu);
 }
+
+int ofdm_record_cells_secs(void) { return __atomic_load_n(&g_cells_secs, __ATOMIC_RELAXED); }
 
 void ofdm_record_start(const tg_host *host)
 {
