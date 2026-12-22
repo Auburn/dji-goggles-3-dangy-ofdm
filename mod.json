@@ -172,7 +172,7 @@
       "label": "Panel at camera rate",
       "default": true,
       "live": true,
-      "help": "Panel at the camera's 60 Hz: about 6 ms less latency. Black for a moment when set, only while DISARMED if it can.",
+      "help": "Panel at the camera's 60 Hz: about 6 ms less latency. Black for a moment when set, only while DISARMED if it can. 540p90: 100 Hz.",
       "when": { "ui_mode": "Advanced" }
     },
     "match_first": {

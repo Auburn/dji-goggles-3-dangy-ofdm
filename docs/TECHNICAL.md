@@ -88,7 +88,7 @@ The setting **Reception engine: E3T**, `--engine hook` or, without `--engine`, a
 | `chunks/2s` | 32-symbol demodulated chunks received in 2 s | ~1600 at 27 MS/s (~1000 at 17 MS/s); `0` = USB stream stalled |
 | `lost`, `skips`, `resets` | Symbols missing between packets, symbols skipped to catch up, restarts of the demodulator | `0` with a steady signal; each retune and loss of signal resets it |
 | `revived` | Restarts of the radio after its stream stopped | `0` |
-| `pic/2s`, `late` | Pictures shown in 2 s; of those, with a row drawn after the panel read it | ~120 at 60 fps; `0` |
+| `pic/2s`, `late` | Pictures shown in 2 s; of those, with a row drawn after the panel read it | ~120 at 60 fps, ~180 at 540p90; `0` |
 | `usb2pic`, `usb2sync` (both engines) | From the USB block that a picture begins with to its beginning being found, and to the panel's refresh that shows it (mean/longest). What the radio chip takes before is not in it; a block is 0.8 ms of samples with `E3T`, 1.25 ms of symbols with `DSP` | `usb2sync` steady over a flight |
 | `row` (both engines) | From a row's data being there to the row being drawn, mean/longest | under 0.3 ms in the mean |
 | `rdrop` | Host USB ring drops | Should stay `0` |
@@ -186,7 +186,7 @@ c++ -std=c++20 -O2 -w -Iview -I"$FP/tools" -I"$FP/dsp" -I"$FP" -I"$FP/dsp/hdz" t
 
 This runs the receiver `v4`. For `Flown` or `v3`, add `"-DRX_NAME(x)=ofdm_flown_##x" -include view/ofdm_rx_names.h` (or `ofdm_v3_##x`) to the last `c++`. All three end with `RESULT: ALL PASS`.
 
-The rules that need no radio have small tests of their own in `test/` (`agc`, `band_memo`, `engine_select`, `cp_follow`, `genlock`, `panel_first`, `rx_select`, `pair`, `mrc4`, `mend`, `conceal`, `record`, `record_stop`, `record_cells`, `cells`, `rec_times`, `movtime`, `hud_warn`, `osd_font`, `osd_text`, `scan_pick`, `block_late`, `one_view`, `revive`, `s2_stop`); the first lines of most say how to build them. `genlock_test.c` simulates the way from the air to the panel.
+The rules that need no radio have small tests of their own in `test/` (`agc`, `band_memo`, `engine_select`, `cp_follow`, `genlock`, `panel_first`, `rx_select`, `pair`, `mrc4`, `mend`, `conceal`, `record`, `record_stop`, `record_cells`, `cells`, `rec_times`, `movtime`, `hud_warn`, `osd_font`, `osd_text`, `scan_pick`, `block_late`, `one_view`, `revive`, `s2_stop`); the first lines of most say how to build them. `genlock_test.c` simulates the way from the air to the panel; `genlock` and `panel_first` cover the 90 Hz panel of 540p90 too, `cells` the 90 fps of 540p90 from the record to the video, `rec_times` the 22.2 ms slot of a 90 Hz panel.
 
 ### Offline Capture & Replay
 
