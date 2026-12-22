@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /*
  * entry.c — tinkerglass preload module for OpenOFDM.
- * Runs inside dji_glasses: wires background-clip poll caching, hides O4 UI clutter
- * and keeps the goggles awake while open_ofdm_view holds its run lock.
+ * Runs inside dji_glasses: wires background-clip poll caching, hides O4 UI clutter,
+ * keeps the goggles awake while open_ofdm_view holds its run lock, and makes way for DJI's camera view (see_through.c).
  */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
@@ -23,6 +23,7 @@
 #include "stock_ui.h"
 #include "aircraft.h"
 #include "record.h"
+#include "see_through.h"
 
 TG_MOD("open_ofdm");
 
@@ -167,6 +168,7 @@ static void *worker(void *arg) {
         ofdm_stock_ui_set(on, batt);
         ofdm_record_live(live);
         ofdm_record_step(on, sw, refresh);
+        ofdm_see_through_step(on);
         open_at_power_on(on, live);
         usleep(250 * 1000);
     }
@@ -182,6 +184,7 @@ int tg_mod_init(const tg_host *h) {
         snprintf(g_status, sizeof g_status, "%s/status", run);
         snprintf(g_log, sizeof g_log, "%s/%s", run, TG_OPEN_OFDM_LOG_FILE);
         ofdm_record_files(run);
+        ofdm_see_through_start(h, run);
     }
     char data[200] = "";
     if (h->path(TG_PATH_KIND_DATA, NULL, data, sizeof data) > 0)

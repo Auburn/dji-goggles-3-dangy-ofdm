@@ -44,6 +44,17 @@ int  screen_own_rate(void);             /* back to the panel's 100 Hz, if it has
 #define SCREEN_H100 2135                /* what those are */
 #define SCREEN_V100 1112
 void screen_close(void);
+/* DJI's camera view (camera_view.h). screen_away: the panel back at the rate it had when we came, VIDEO0 released, the UI
+ * shown (the lease given back). Pictures are still drawn and handed over, but none reaches the panel; screen_front() has
+ * none. Before screen_open() it only keeps that from taking plane and lease. -1: the panel would keep our timing, the
+ * screen stays ours. screen_back: all of it taken again; -1: not yet (DJI's liveview still has VIDEO0, or another app the
+ * screen), try again. */
+int  screen_away(void);
+int  screen_back(void);
+int  screen_is_away(void);
+/* Around a change of the panel's timing (screen_stop/start, screen_own_rate): -1 while away, nothing to change then */
+int  screen_panel_begin(void);
+void screen_panel_end(void);
 void *screen_ion(void);                 /* the HAL's memory device and a buffer's frame, for c2d.c */
 void *screen_frame(screen_buf_t *b);
 int  screen_c2d_test(void);             /* the 2D unit on buffers of its own: no panel, no radio; how fast, and which filter */

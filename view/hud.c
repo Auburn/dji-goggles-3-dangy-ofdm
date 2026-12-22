@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #endif
 #include "hud.h"
+#include "screen.h"
 #include "rec_mode.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -315,9 +316,11 @@ static void *run(void *arg) {
         char toast[48], rec_s[48];
         toast_now(toast, sizeof toast);
         rec_label(rec_s, sizeof rec_s, kind, card_mb);
-        const hud_card_t card = warn_card_draw_all(&g_cache, w, toast, rec_s);
+        /* DJI's camera view has the screen (screen_away): no card over it, and the UI shows its own battery */
+        const int away = screen_is_away();
+        const hud_card_t card = away ? (hud_card_t){ 0 } : warn_card_draw_all(&g_cache, w, toast, rec_s);
         const int published = hud_publish(&out, &card) >= 0;
-        __atomic_store_n(&g_battery, published && g_cache.main_valid && batt.pct >= 0, __ATOMIC_RELAXED);
+        __atomic_store_n(&g_battery, !away && published && g_cache.main_valid && batt.pct >= 0, __ATOMIC_RELAXED);
         if (wait_quit()) break;
     }
     __atomic_store_n(&g_battery, 0, __ATOMIC_RELAXED);

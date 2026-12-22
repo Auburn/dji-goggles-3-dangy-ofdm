@@ -5,6 +5,11 @@ Versions marked `-experimental` are test builds: fly them only where losing the 
 
 ## [Unreleased] – v0.2.3 (draft)
 
+- **DJI's camera view (double tap) works while OpenOFDM runs**: the tap that opens it waits until OpenOFDM has given the
+  screen up (panel back at its own rate, video plane released, HUD hidden); reception and lossless recording go on
+  behind it. The tap that closes it brings the picture and the HUD back. Before, the view took the plane OpenOFDM
+  held, and closing it made DJI's media service abort again and again. Not while DJI's recording runs with the panel
+  at the camera's rate: then the tap is ignored, as in the Analog mod.
 - **Select Aircraft → OPENOFDM while Analog runs**: asks first, then stops Analog video and opens the channel list
   once Analog has given the radio back (up to 30 s). BACK keeps Analog. By j4sper (#2).
 - **OPENOFDM has its own picture** in Select Aircraft.

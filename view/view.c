@@ -74,6 +74,7 @@
 #include "screen.h"
 #include "upscale.h"
 #include "c2d.h"
+#include "camera_view.h"
 #include "picstream.h"
 #include "genlock.h"
 #include "ofdm_tables.h"
@@ -98,6 +99,7 @@ static int screen_wait_cb(void) {
 static pthread_t g_key_th;
 static int g_key_started = 0;
 static volatile int g_keys_quit = 0;   /* ends the key thread without stopping the receiver (fallback path) */
+static volatile int g_cam_view = 0;    /* DJI's camera view has the screen (cam_fn): the buttons are DJI's */
 
 /* Ignore key presses while DJI menus, system panels, or a tinkerglass popup hold focus. */
 static int buttons_taken(void) {
@@ -134,7 +136,7 @@ static void *key_thread(void *arg) {
             ssize_t n = read(pfds[k].fd, ev, sizeof ev);
             for (ssize_t i = 0; i < n / (ssize_t)sizeof ev[0]; i++) {
                 if (ev[i].type != EV_KEY || ev[i].value != 1) continue;
-                if (buttons_taken()) continue;
+                if (buttons_taken() || __atomic_load_n(&g_cam_view, __ATOMIC_RELAXED)) continue;
                 if (ev[i].code == TG_KEY_BACK_CODE) { g_stop = 1; break; }
                 if (ev[i].code == TG_KEY_UP_CODE)   __atomic_fetch_add(&g_ch_delta, -1, __ATOMIC_RELAXED);
                 if (ev[i].code == TG_KEY_DOWN_CODE) __atomic_fetch_add(&g_ch_delta, +1, __ATOMIC_RELAXED);
@@ -152,6 +154,80 @@ static void keys_start(void) {
 
 static void keys_stop(void) {
     if (g_key_started) { g_keys_quit = 1; pthread_join(g_key_th, NULL); g_key_started = 0; g_keys_quit = 0; }
+}
+
+/* ---- DJI's camera view (camera_view.h): the screen given up while it is open ---- */
+static pthread_t g_cam_th;
+static int g_cam_started = 0;
+static volatile int g_cam_quit = 0;
+static char g_cam_want[300], g_cam_ack[300], g_cam_rec[300];
+static int g_cam_acked;                 /* what CAMVIEW_ACK says */
+
+static const char *cam_path(char *out, size_t n, const char *name) {
+    const char *d = getenv("TG_RUN_DIR");
+    snprintf(out, n, "%s/%s", d && *d ? d : "/tmp", name);
+    return out;
+}
+
+static void cam_ack(int v) {
+    if (v != g_cam_acked && cv_write(g_cam_ack, v) == 0) g_cam_acked = v;
+}
+
+/* One look at what the UI asks; 1: still on the way back */
+static int cam_round(int *waited) {
+    const int want = cv_read(g_cam_want);
+    if (want > 0) {
+        if (g_cam_acked == want || g_cam_acked == -want) return 0;
+        /* DJI's recorder keeps the panel as it is: at the camera's rate DJI's view would get a timing of ours */
+        const int busy = !screen_is_away() && screen_is_ours() && word_read(g_cam_rec) == REC_RUNS;
+        const int r = busy ? -1 : screen_away();
+        __atomic_store_n(&g_cam_view, screen_is_away(), __ATOMIC_RELAXED);
+        fprintf(stderr, "open_ofdm: DJI's camera view: %s (%d)\n", r == 0 ? "the screen is DJI's, receiving goes on" : busy ?
+                "not now, DJI's recording runs with the panel at the camera's rate" : "the screen stays ours", want);
+        cam_ack(r == 0 ? want : -want);
+        *waited = 0;
+        return 0;
+    }
+    if (screen_is_away()) {
+        if (screen_back() < 0) {
+            if (!(*waited)++) fprintf(stderr, "open_ofdm: DJI's camera view closed, waiting for the video plane\n");
+            return 1;
+        }
+        fprintf(stderr, "open_ofdm: DJI's camera view closed, the screen is ours again%s\n", *waited ? " (waited for the plane)" : "");
+        *waited = 0;
+    }
+    __atomic_store_n(&g_cam_view, 0, __ATOMIC_RELAXED);
+    cam_ack(0);
+    return 0;
+}
+
+static void *cam_fn(void *arg) {
+    (void)arg;
+    int waited = 0;
+    while (!g_stop && !__atomic_load_n(&g_cam_quit, __ATOMIC_RELAXED)) {
+        usleep(cam_round(&waited) ? 200000 : 50000);
+    }
+    return NULL;
+}
+
+/* Before the screen is opened: a view that is open already keeps it from taking the plane */
+static void cam_start(void) {
+    if (g_cam_started) return;
+    cam_path(g_cam_want, sizeof g_cam_want, CAMVIEW_FILE);
+    cam_path(g_cam_ack, sizeof g_cam_ack, CAMVIEW_ACK);
+    cam_path(g_cam_rec, sizeof g_cam_rec, RECORDER_FILE);
+    g_cam_acked = 1 << 30;              /* written anew in the first round */
+    int waited = 0;
+    cam_round(&waited);
+    g_cam_quit = 0;
+    g_cam_started = pthread_create(&g_cam_th, NULL, cam_fn, NULL) == 0;
+}
+
+/* Before the screen is closed */
+static void cam_stop(void) {
+    if (g_cam_started) { g_cam_quit = 1; pthread_join(g_cam_th, NULL); g_cam_started = 0; }
+    __atomic_store_n(&g_cam_view, 0, __ATOMIC_RELAXED);
+    if (g_cam_ack[0]) cam_ack(0);
 }
 
 /* ---- Status file for tinkerglass console Home ---- */
@@ -732,7 +808,7 @@ static const char *rates_path(char *out, size_t n) {
 
 /* Caller holds G.mu. The rate is known from before, so the panel can be set soon after the first pictures */
 static int panel_soon(uint64_t now) {
-    return __atomic_load_n(&g_match, __ATOMIC_RELAXED) && __atomic_load_n(&g_match_first, __ATOMIC_RELAXED) && (G.g.known || G.has_rate) &&
+    return __atomic_load_n(&g_match, __ATOMIC_RELAXED) && !screen_is_away() && __atomic_load_n(&g_match_first, __ATOMIC_RELAXED) && (G.g.known || G.has_rate) &&
            !G.g.set && !G.g.off && !G.plain && G.first && now - G.first < PF_SOON && __atomic_load_n(&g_ground, __ATOMIC_RELAXED) != 0;
 }
 
@@ -751,6 +827,7 @@ static void panel_set(void) {
     double t[PANEL_SYNCS], missed = 0.0, first = 0.0, trim_fast = 0.0, trim_slow = 0.0;
     int ok = 0, tries = 0, fast = 0, took = 1, have_fast = 0, have_slow = 0;
     char all[96] = "";
+    if (screen_panel_begin() < 0) return;                     /* DJI's camera view has the panel */
     pthread_mutex_lock(&G.mu);
     gl_take(&G.g);
     const int h = G.g.h, v = G.g.v;
@@ -799,6 +876,7 @@ static void panel_set(void) {
     } while (++tries < PANEL_STARTS && ok && took && !__atomic_load_n(&G.quit, __ATOMIC_RELAXED) && (missed < -250.0 || missed > 550.0));
     screen_rhythm(ok ? T : 0.0);
     if (!ok || !took) screen_own_rate();
+    screen_panel_end();
     pthread_mutex_lock(&G.mu);
     if (took) gl_done(&G.g, ok);
     else { gl_refused(&G.g); pf_refused(&G.pf, now_us()); }
@@ -841,7 +919,8 @@ static void *panel_fn(void *arg) {
         const uint64_t last = __atomic_load_n(&ctx->last_frame_us, __ATOMIC_ACQUIRE), now = now_us();
         /* told by the HUD's warnings, over the picture: nothing is drawn into it here */
         __atomic_store_n(&g_sig_lost, last && now > last + WARN_US, __ATOMIC_RELAXED);
-        const int ours = screen_is_ours(), want = __atomic_load_n(&g_match, __ATOMIC_RELAXED);
+        /* while DJI's camera view has the screen the panel is DJI's: as with the setting off, learnt anew after it */
+        const int ours = screen_is_ours(), want = __atomic_load_n(&g_match, __ATOMIC_RELAXED) && !screen_is_away();
         const int direct = __atomic_load_n(&g_direct, __ATOMIC_RELAXED);
         beam_t bm;
         if (direct) screen_tick();                             /* nothing is handed over that would tell the rhythm */
@@ -880,7 +959,10 @@ static void *panel_fn(void *arg) {
                 word_write(panel_file, PANEL_PAUSE);
                 for (int i = 0; i < 30 && word_read(rec_file) == REC_RUNS; i++) usleep(50000);
             }
-            if (screen_own_rate() == 0) fprintf(stderr, "open_ofdm: panel back to 100 Hz\n");
+            if (screen_panel_begin() == 0) {
+                if (screen_own_rate() == 0) fprintf(stderr, "open_ofdm: panel back to 100 Hz\n");
+                screen_panel_end();
+            }
         }
         if (quit) return NULL;
     }
@@ -1861,6 +1943,7 @@ static int run_live(int freq_mhz, int band_sel, int rf_bw, int use_nco, int gain
     live_ctx_t lctx = { .freq_mhz = freq_mhz, .band = band };
     pthread_mutex_init(&lctx.screen_mu, NULL);
     keys_start();
+    cam_start();
     later_start();
     first_in_line(7);
     draw_status_screen(&lctx, "STARTING", HUD_WHITE, "Starting the radio...", NULL);
@@ -2457,6 +2540,7 @@ out_screen:
     cells_rec_stop();
     hud_stop();
     __atomic_store_n(&g_live, NULL, __ATOMIC_RELEASE);
+    cam_stop();
     if (lctx.screen_ok) screen_close();
     pthread_mutex_destroy(&lctx.screen_mu);
     keys_stop();
@@ -2570,6 +2654,7 @@ static int run_live_dsp(int freq_mhz, int band_sel, int use_nco, int gain_db, in
     live_ctx_t lctx = { .freq_mhz = freq_mhz, .band = band };
     pthread_mutex_init(&lctx.screen_mu, NULL);
     keys_start();
+    cam_start();
     later_start();
     first_in_line(6);
     draw_status_screen(&lctx, "STARTING", HUD_WHITE, "Starting the radio...", NULL);
@@ -2909,6 +2994,7 @@ out_screen:
     cells_rec_stop();
     hud_stop();
     __atomic_store_n(&g_live, NULL, __ATOMIC_RELEASE);
+    cam_stop();
     if (lctx.screen_ok) screen_close();
     pthread_mutex_destroy(&lctx.screen_mu);
     keys_stop();
